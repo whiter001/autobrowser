@@ -207,7 +207,13 @@ export function createCommandRouter({
   const workspaceManager = createWorkspaceManager({ state, getTargetTab, createTab, listTabs })
   const { handleBatchCommand } = createBatchCommandHandler(executeCommand)
   const { buildCommandMeta, attachCommandMeta } = createCommandMetaBuilder({ state, getTargetTab })
-  const { handleDiagnosticsCommand } = createDiagnosticsCommandHandler({ state, tracing, video })
+  const { handleDiagnosticsCommand } = createDiagnosticsCommandHandler({
+    state,
+    tracing,
+    video,
+    commandQueue,
+    listTabs,
+  })
   const { handleNetworkCommand } = createNetworkCommandHandler({ state, network })
   const { handleSessionCommand } = createSessionCommandHandler({ state, session })
   const { handleTabsCommand } = createTabsCommandHandler({
@@ -387,6 +393,8 @@ export function createCommandRouter({
     'tab.close',
     'target',
     'command',
+    // diagnose 是只读控制面：不进页面 FIFO，也不绑定/自动认领任何标签页。
+    'diagnose',
   ])
   const AUTO_SNAPSHOT_COMMANDS = new Set([
     'goto',
@@ -471,8 +479,6 @@ export function createCommandRouter({
         }),
       }
     }
-    validateCommandArgs(command, args)
-
     const requestedTabId = readTabInputArg(args, 'tabId')
     const handle = readTabInputArg(args, 'handle')
     const explicitTabTarget = handle || requestedTabId
@@ -494,6 +500,8 @@ export function createCommandRouter({
       command === 'network' && action === 'har' && ['stop', 'status', 'recover'].includes(subaction)
     let pinnedTabId: number | null = null
     let autoAttachedTabId: number | null = null
+    let tabId: TabInput = explicitTabTarget
+    let queryTargetTabId: number | null = legacyQueryTargetTabId
     // 自动认领只在该命令的首次 resolve 时报告；后续 lease/重试的 resolve 不再重复标记
     const trackAutoAttachment = (tabId: number): number => {
       if (workspace && workspaceManager.consumeAutoAttachment(workspace, tabId)) {
@@ -501,57 +509,98 @@ export function createCommandRouter({
       }
       return tabId
     }
-    if (workspace) {
-      const workspaceGlobalCommand = [
-        'workspace',
-        'status',
-        'extension',
-        'tab.list',
-        'tab.new',
-        'tab.attach',
-        'tab.detach',
-      ].includes(command)
-      const workspaceTargetCommand =
-        commandSupportsTabTarget(command) ||
-        command === 'open' ||
-        ['tab.select', 'tab.close'].includes(command) ||
-        (command === 'target' && action === 'set') ||
-        (command === 'command' && action === 'reset')
-      if (
-        !workspaceGlobalCommand &&
-        workspaceTargetCommand &&
-        !(command === 'window' && action === 'new')
-      ) {
-        if (command === 'open') {
-          try {
+
+    /**
+     * 记录没有进入 FIFO 的失败。
+     *
+     * 入队前失败（参数校验、workspace/目标解析、对话框阻塞）与控制面 skipQueue 失败
+     * 都不会出现在命令历史里，但 agent 仍然拿着它们的 id 来 diagnose；
+     * 已入队的失败由命令队列自己记录，这里不重复保存，也不覆盖原时间线。
+     */
+    const recordCommandFailure = (error: unknown, key: string): void => {
+      // diagnose 自己失败时不需要被诊断。
+      if (command === 'diagnose') return
+      const id = request?.id
+      if (!id) return
+      if (commandQueue.list().some((entry) => entry.id === id)) return
+      const failure = error as { code?: unknown; message?: unknown }
+      commandQueue.recordFailure({
+        id,
+        key,
+        command,
+        workspace,
+        ...(request?.requestedAt ? { requestedAt: request.requestedAt } : {}),
+        ...(request?.receivedAt ? { receivedAt: request.receivedAt } : {}),
+        error: typeof failure?.message === 'string' ? failure.message : String(error),
+        errorCode: typeof failure?.code === 'string' ? failure.code : null,
+      })
+    }
+
+    try {
+      validateCommandArgs(command, args)
+
+      if (workspace) {
+        const workspaceGlobalCommand = [
+          'workspace',
+          'status',
+          'extension',
+          'tab.list',
+          'tab.new',
+          'tab.attach',
+          'tab.detach',
+        ].includes(command)
+        const workspaceTargetCommand =
+          commandSupportsTabTarget(command) ||
+          command === 'open' ||
+          ['tab.select', 'tab.close'].includes(command) ||
+          (command === 'target' && action === 'set') ||
+          (command === 'command' && action === 'reset')
+        if (
+          !workspaceGlobalCommand &&
+          workspaceTargetCommand &&
+          !(command === 'window' && action === 'new')
+        ) {
+          if (command === 'open') {
+            try {
+              pinnedTabId = trackAutoAttachment(
+                await workspaceManager.resolveCommandTab(
+                  workspace,
+                  command,
+                  args,
+                  explicitTabTarget,
+                ),
+              )
+            } catch (error) {
+              if ((error as ErrorWithCode).code !== 'WORKSPACE_TARGET_REQUIRED') throw error
+              const created = await workspaceManager.createWorkspaceTab(workspace, url)
+              const tab = isRecord(created.tab) ? created.tab : {}
+              if (typeof tab.id !== 'number')
+                throw new Error('workspace open created no target tab')
+              pinnedTabId = tab.id
+            }
+          } else {
             pinnedTabId = trackAutoAttachment(
               await workspaceManager.resolveCommandTab(workspace, command, args, explicitTabTarget),
             )
-          } catch (error) {
-            if ((error as ErrorWithCode).code !== 'WORKSPACE_TARGET_REQUIRED') throw error
-            const created = await workspaceManager.createWorkspaceTab(workspace, url)
-            const tab = isRecord(created.tab) ? created.tab : {}
-            if (typeof tab.id !== 'number') throw new Error('workspace open created no target tab')
-            pinnedTabId = tab.id
           }
-        } else {
-          pinnedTabId = trackAutoAttachment(
-            await workspaceManager.resolveCommandTab(workspace, command, args, explicitTabTarget),
-          )
         }
+      } else {
+        pinnedTabId =
+          CONTROL_COMMANDS.has(command) || networkControl
+            ? null
+            : await pinCommandTargetTabId(command, explicitTabTarget)
       }
-    } else {
-      pinnedTabId =
-        CONTROL_COMMANDS.has(command) || networkControl
-          ? null
-          : await pinCommandTargetTabId(command, explicitTabTarget)
-    }
-    const tabId: TabInput = typeof pinnedTabId === 'number' ? pinnedTabId : explicitTabTarget
-    const queryTargetTabId = workspace
-      ? (pinnedTabId ?? legacyQueryTargetTabId)
-      : legacyQueryTargetTabId
+      tabId = typeof pinnedTabId === 'number' ? pinnedTabId : explicitTabTarget
+      queryTargetTabId = workspace
+        ? (pinnedTabId ?? legacyQueryTargetTabId)
+        : legacyQueryTargetTabId
 
-    await assertNoOpenDialog(command, tabId)
+      await assertNoOpenDialog(command, tabId)
+    } catch (error) {
+      // 入队前的失败不会进 FIFO，必须单独留痕，否则 diagnose 查不到这条命令。
+      recordCommandFailure(error, resolveCommandQueueKey(pinnedTabId ?? explicitTabTarget))
+      throw error
+    }
 
     // 入队时的 raw frame 只作为缺省值；真正的来源解析推迟到 runWithMeta（队列内、执行前）。
     const scope: CommandRunScope = {
@@ -649,6 +698,8 @@ export function createCommandRouter({
           }
         }
       }
+      // diagnose 的报告已在诊断域内整体限长；不能再附加未经裁剪的通用 meta（尤其 workspace）。
+      if (command === 'diagnose') return result
       const metaFrame =
         command === 'frame' && typeof tabId === 'number'
           ? resolveEffectiveFrameSelector(state, { id: tabId }, null)
@@ -717,6 +768,8 @@ export function createCommandRouter({
         false,
         error,
       )
+      // 控制面（skipQueue）失败不会进 FIFO；已入队的失败队列已经记过，这里不重复。
+      recordCommandFailure(error, resolveCommandQueueKey(tabId))
       throw error
     }
   }

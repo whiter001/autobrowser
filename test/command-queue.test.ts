@@ -491,6 +491,85 @@ describe('command queue', () => {
     expect(entry.workspace).toBeUndefined()
   })
 
+  test('records failures that never entered the FIFO without touching the command history', async () => {
+    const queue = createCommandQueue()
+
+    queue.recordFailure({
+      id: 'cmd-pre-queue',
+      key: 'tab:7',
+      command: 'click',
+      workspace: 'ai-a',
+      requestedAt: '2026-11-17T07:24:24.893Z',
+      receivedAt: '2026-11-17T07:24:24.900Z',
+      error: 'page has an open confirm dialog',
+      errorCode: 'MODAL_OPEN',
+    })
+
+    // 失败历史独立保存，不进命令历史（command list 的语义不变）
+    expect(queue.list()).toEqual([])
+    expect(queue.failures()).toEqual([
+      expect.objectContaining({
+        id: 'cmd-pre-queue',
+        key: 'tab:7',
+        command: 'click',
+        workspace: 'ai-a',
+        state: 'failed',
+        error: 'page has an open confirm dialog',
+        errorCode: 'MODAL_OPEN',
+        requestedAt: '2026-11-17T07:24:24.893Z',
+        receivedAt: '2026-11-17T07:24:24.900Z',
+      }),
+    ])
+    expect(queue.failures()[0]?.finishedAt).toBeString()
+    expect(queue.wasEvicted('cmd-pre-queue')).toBe(false)
+  })
+
+  test('bounds the failure history and reports evicted ids', async () => {
+    const queue = createCommandQueue()
+    for (let index = 0; index < 205; index += 1) {
+      queue.recordFailure({ id: `fail-${index}`, key: 'tab:1', command: 'click', error: 'boom' })
+    }
+
+    expect(queue.failures()).toHaveLength(200)
+    expect(queue.failures()[0]?.id).toBe('fail-5')
+    expect(queue.wasEvicted('fail-0')).toBe(true)
+    expect(queue.wasEvicted('fail-5')).toBe(false)
+  })
+
+  test('persists and restores the failure history', async () => {
+    const stored: Record<string, unknown> = {}
+    const storage = {
+      get: async () => stored,
+      set: async (items: Record<string, unknown>) => {
+        Object.assign(stored, items)
+      },
+    }
+    const queue = createCommandQueue({ storage })
+    await queue.ready()
+    queue.recordFailure({
+      id: 'cmd-failed',
+      key: 'tab:3',
+      command: 'tab.select',
+      error: 'tab not found: t99',
+      errorCode: 'STALE_TAB_HANDLE',
+    })
+    await flush(0)
+
+    const restored = createCommandQueue({ storage })
+    await restored.ready()
+    expect(restored.failures()).toEqual([
+      expect.objectContaining({
+        id: 'cmd-failed',
+        key: 'tab:3',
+        command: 'tab.select',
+        state: 'failed',
+        errorCode: 'STALE_TAB_HANDLE',
+      }),
+    ])
+    // 失败历史不混进命令历史
+    expect(restored.list()).toEqual([])
+  })
+
   test('restores terminal history and marks pre-restart work as interrupted', async () => {
     const stored: Record<string, unknown> = {
       'autobrowser.command-history.v1': {

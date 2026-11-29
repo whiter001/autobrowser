@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { normalizeCollectExpect, type CollectExpect } from './quality.js'
 
 export interface FeedCollectSpec {
   selector?: string
@@ -25,6 +26,8 @@ export interface CollectSpec {
   maxPages?: number
   feed?: FeedCollectSpec
   network?: NetworkCollectSpec
+  /** 数据质量闸门断言；省略时 collect 的行为与之前完全一致。 */
+  expect?: CollectExpect
 }
 
 interface CollectItemMeta {
@@ -154,6 +157,8 @@ export function normalizeCollectSpec(value: unknown): CollectSpec {
       ? { startUrl: value.startUrl.trim() }
       : {}),
   }
+  const expect = normalizeCollectExpect(value.expect)
+  if (expect) spec.expect = expect
   if (mode === 'feed') {
     if (value.feed !== undefined && !isCollectRecord(value.feed)) {
       throw new Error('collect spec feed must be an object')

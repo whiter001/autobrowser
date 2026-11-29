@@ -1,6 +1,7 @@
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { CliUsageError } from '../cli-error.js'
 import { isRecord } from '../client.js'
 import { parseOptionalNumberArg, parsePaginationArgs } from '../parse.js'
 import { createActionCommand, parseOrThrow, requestAndWrite, throwCommandError } from './shared.js'
@@ -170,8 +171,88 @@ const handleActions = createActionCommand({
   },
 })
 
+/**
+ * diagnose <commandId> [--output <path>]
+ *
+ * 只读控制面：把失败命令 id 交给扩展，换回失败瞬间的现场与此刻的页面状态。
+ * 不会绑定标签页、不会重放目标命令，因此可以放心在失败后立刻执行。
+ */
+async function handleDiagnose(rest: string[], context: CommandContext): Promise<number> {
+  let commandId: string | undefined
+  let outputPath: string | undefined
+
+  for (let index = 0; index < rest.length; index += 1) {
+    const value = rest[index]!
+
+    if (value === '--output') {
+      const raw = rest[index + 1]
+      if (raw === undefined) {
+        throw new CliUsageError('missing value for --output', {
+          details: { path: 'diagnose', option: '--output' },
+        })
+      }
+      if (outputPath !== undefined) {
+        throw new CliUsageError('duplicate --output', {
+          details: { path: 'diagnose', option: '--output' },
+        })
+      }
+      outputPath = raw
+      index += 1
+      continue
+    }
+
+    if (value.startsWith('--')) {
+      throw new CliUsageError(`unsupported diagnose option: ${value}`, {
+        details: { path: 'diagnose', option: value },
+      })
+    }
+
+    if (commandId !== undefined) {
+      throw new CliUsageError(`unexpected extra argument for diagnose: ${value}`, {
+        details: { path: 'diagnose' },
+      })
+    }
+
+    commandId = value
+  }
+
+  if (!commandId) {
+    throw new CliUsageError('missing command id for diagnose', {
+      details: { path: 'diagnose' },
+      suggestedAction:
+        "Run 'autobrowser diagnose <commandId>' with the id reported in the failed command's error details.",
+    })
+  }
+
+  const payload = await context.requestCommand(context.flags.server, 'diagnose', { commandId })
+  if (payload.ok === false) {
+    // 失败不落盘：诊断文件必须是一份完整的成功诊断快照
+    context.writeResult(payload)
+    return 1
+  }
+
+  if (outputPath === undefined) {
+    context.writeResult(payload)
+    return 0
+  }
+
+  const content = `${JSON.stringify(payload.result ?? null, null, 2)}\n`
+  await writeFile(outputPath, content, 'utf8')
+  context.writeResult({
+    ok: true,
+    result: {
+      path: outputPath,
+      format: 'json',
+      bytes: Buffer.byteLength(content, 'utf8'),
+      commandId,
+    },
+  })
+  return 0
+}
+
 export const diagnosticsCommandRegistry: CommandRegistry = {
   tracing: handleTracing,
   video: handleVideo,
   actions: handleActions,
+  diagnose: handleDiagnose,
 }

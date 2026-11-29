@@ -35,6 +35,7 @@
 - 历史是所有 AI 共用的一份，默认按最旧优先返回，第一页往往不是刚跑过的命令。找自己的最近命令用 `command list --sort newest`（最近的排前面），只看某个标签页用 `command list --for-tab <tN>`（接受 `tN` 句柄或裸 tabId），只看某个 workspace 用 `command list --for-workspace <id>`；显式指定全局 `--workspace <id>` 时也会自动按该 workspace 过滤，默认 auto workspace 不改变全局视图。这些条件可同时使用，筛选条件不同导致的 cursor 不可混用。
 - 同一标签的命令按 FIFO 串行，前面的长等待会挡住同 tab 后续命令。不要并发堆积多个长等待；条件已变化时用 `command cancel <id>` 或让等待按时结束，再发下一条。
 - 命令超时或结果未知时，先 `command status <id>` 看最终状态，再用 `get url`、`eval document.readyState` 或 `snapshot` 核对页面；确认副作用前不要重发写操作。
+- 需要失败现场时用 `diagnose <commandId>`：它按原命令 id、tab 和时间窗聚合 actions、console error、页面异常及网络错误。`atFailure` 是历史日志，`current` 是实时查询，不能混用；URL 去掉 query/hash，默认不含 DOM 正文、请求头和响应体。诊断只读、不重放，详细 JSON 可用 `--output <path>` 落盘。
 - 写操作（click/fill/type/扣款、提交、删除）前核对 URL 和页面内容，尤其是在复用来的共享标签上；不要假设页面仍停留在上一次操作的状态。
 - `extension reload`、`extension reconnect`、`server stop` 是全局操作，会影响所有 AI；执行前先确认其他 workspace 是否在用。
 - 后台标签页的定时器和轮询可能被浏览器节流，导致当前页面任务延迟；多 AI 切换活动页会间接放大这种漂移。依赖可见性或定时器结果的验证可 `tab select` 保持前台，或改用独立 `--session`；`set focus on` 只做 CDP 焦点仿真，不能保证消除后台定时器节流。

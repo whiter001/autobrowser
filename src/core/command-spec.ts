@@ -24,6 +24,14 @@ export function commandSupportsTabTarget(command: string): boolean {
   return command === 'run' || catalogCommandSupportsTabTarget(command)
 }
 
+/**
+ * diagnose 允许的参数：命令 id 加上控制面内部字段。
+ *
+ * diagnose 是只读控制面，不绑定标签页、不透传任何参数；
+ * 放行 tabId/handle/frame 会让它看起来像页面命令，实际只会带来误用。
+ */
+const DIAGNOSE_ALLOWED_ARGS = new Set(['commandId', 'workspace', 'autoAttach'])
+
 interface CommandArgsValidationError extends Error {
   code?: string
   details?: unknown
@@ -1433,6 +1441,20 @@ function validateCommandArgsShape(command: string, args: unknown): void {
       readStringField(normalizedArgs, 'action', command)
       readTabInputField(normalizedArgs, 'handle', command)
       return
+    case 'diagnose': {
+      // diagnose 只认一个命令 id：tab 目标、selector、脚本、请求头等一律拒绝。
+      // workspace/autoAttach 是控制面内部字段（CLI 的 workspace 模式会带上），必须放行。
+      readStringField(normalizedArgs, 'commandId', command)
+      for (const key of Object.keys(normalizedArgs)) {
+        if (!DIAGNOSE_ALLOWED_ARGS.has(key)) {
+          throw createCommandArgsValidationError(command, `unexpected argument: ${key}`, {
+            field: key,
+            allowed: [...DIAGNOSE_ALLOWED_ARGS],
+          })
+        }
+      }
+      return
+    }
     case 'command':
       readStringField(normalizedArgs, 'action', command)
       readStringField(normalizedArgs, 'commandId', command, { required: false })

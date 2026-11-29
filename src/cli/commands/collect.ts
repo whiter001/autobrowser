@@ -13,7 +13,18 @@ import {
   type CollectSpec,
   type CollectStatus,
 } from '../../core/collect.js'
-import { isRecord } from '../client.js'
+import {
+  describeFinalQualityActual,
+  describeItemQualityActual,
+  describeQualityFailures,
+  evaluateFinalQuality,
+  evaluateItemQuality,
+  FinalQualityEvaluator,
+  QUALITY_GATE_FAILED,
+  type CollectFinalExpect,
+  type FinalQualityEvaluation,
+} from '../../core/quality.js'
+import { isRecord, type CommandResponse } from '../client.js'
 import { helpRequested } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'
 
@@ -113,6 +124,15 @@ interface OutputScan {
   fragmentBytes: number
 }
 
+/** 一次流式扫描输出 JSONL 的结果（不含去重指纹）。 */
+interface CollectJsonlScan {
+  itemCount: number
+  validBytes: number
+  endsWithNewline: boolean
+  droppedFragment: boolean
+  fragmentBytes: number
+}
+
 function parseJsonlRecord(
   text: string,
   outputPath: string,
@@ -140,7 +160,7 @@ function parseJsonlRecord(
 }
 
 /**
- * 流式扫描输出 JSONL，一次读完重建去重指纹与条目计数。
+ * 流式读取输出 JSONL，一次读完重建去重指纹与条目计数。
  *
  * 只用 readline 风格的增量解析：文件按块读入，逐行处理，绝不把整个文件读进内存，
  * 否则大任务的 resume 会把内存吃满。空行忽略；中间损坏的记录直接报错；
@@ -148,6 +168,22 @@ function parseJsonlRecord(
  */
 async function scanCollectOutput(outputPath: string): Promise<OutputScan> {
   const keys = new Set<string>()
+  const scan = await readCollectJsonl(outputPath, (record) => {
+    keys.add(collectItemHash(record))
+  })
+  return { keys, ...scan }
+}
+
+/**
+ * 流式读一遍输出 JSONL，把每条记录交给回调。
+ *
+ * resume 重建去重基线与最终质量闸门都走这里：两条路径对"哪些记录算有效"的判断
+ * 必须完全一致，否则最终闸门数出来的条目会和 checkpoint 里的 itemCount 对不上。
+ */
+async function readCollectJsonl(
+  outputPath: string,
+  onRecord: (record: Record<string, unknown>) => void,
+): Promise<CollectJsonlScan> {
   let itemCount = 0
   let validBytes = 0
   let lineNumber = 0
@@ -164,7 +200,7 @@ async function scanCollectOutput(outputPath: string): Promise<OutputScan> {
       validBytes += index + 1
       const text = stripBom(line.toString('utf8')).trim()
       if (text) {
-        keys.add(collectItemHash(parseJsonlRecord(text, outputPath, lineNumber)))
+        onRecord(parseJsonlRecord(text, outputPath, lineNumber))
         itemCount += 1
       }
       index = buffer.indexOf(0x0a)
@@ -176,7 +212,6 @@ async function scanCollectOutput(outputPath: string): Promise<OutputScan> {
   const fragment = buffer
   if (fragment.length === 0) {
     return {
-      keys,
       itemCount,
       validBytes,
       endsWithNewline: true,
@@ -187,7 +222,6 @@ async function scanCollectOutput(outputPath: string): Promise<OutputScan> {
   const fragmentText = stripBom(fragment.toString('utf8')).trim()
   if (!fragmentText) {
     return {
-      keys,
       itemCount,
       validBytes,
       endsWithNewline: false,
@@ -195,27 +229,27 @@ async function scanCollectOutput(outputPath: string): Promise<OutputScan> {
       fragmentBytes: 0,
     }
   }
+  let parsedFragment: Record<string, unknown>
   try {
     const parsed = JSON.parse(fragmentText)
     if (!isCollectRecord(parsed)) throw new Error('not an object')
-    keys.add(collectItemHash(parsed))
-    return {
-      keys,
-      itemCount: itemCount + 1,
-      validBytes: validBytes + fragment.length,
-      endsWithNewline: false,
-      droppedFragment: false,
-      fragmentBytes: 0,
-    }
+    parsedFragment = parsed
   } catch {
     return {
-      keys,
       itemCount,
       validBytes,
       endsWithNewline: true,
       droppedFragment: true,
       fragmentBytes: fragment.length,
     }
+  }
+  onRecord(parsedFragment)
+  return {
+    itemCount: itemCount + 1,
+    validBytes: validBytes + fragment.length,
+    endsWithNewline: false,
+    droppedFragment: false,
+    fragmentBytes: 0,
   }
 }
 
@@ -256,17 +290,21 @@ async function writeCollectCheckpoint(session: CollectSession): Promise<void> {
 }
 
 /**
- * 生成本页条目并就地更新去重指纹。
- * 已落盘的条目在这里被跳过，重复抓取同一页不会产生重复行。
+ * 生成本页条目：只做去重判断，不改动 session.keys。
+ *
+ * 去重键必须等追加成功之后再提交：追加失败时如果先把键写进集合，
+ * 这些条目会被当成"已经采集过"而永远跳过，等于丢数据。
  */
-function pageItems(
+function buildPageItems(
   session: CollectSession,
+  seen: Set<string>,
   values: unknown[],
   sourceUrl: string,
   requestId?: string,
   pageEpoch?: number,
-): CollectItem[] {
+): { items: CollectItem[]; keys: string[] } {
   const items: CollectItem[] = []
+  const keys: string[] = []
   for (const value of values) {
     if (!isCollectRecord(value)) continue
     const item: CollectItem = {
@@ -281,11 +319,17 @@ function pageItems(
       },
     }
     const key = collectItemHash(item)
-    if (session.keys.has(key)) continue
-    session.keys.add(key)
+    if (session.keys.has(key) || seen.has(key)) continue
+    seen.add(key)
+    keys.push(key)
     items.push(item)
   }
-  return items
+  return { items, keys }
+}
+
+/** 追加成功后提交本页的去重键。 */
+function commitPageKeys(session: CollectSession, keys: string[]): void {
+  for (const key of keys) session.keys.add(key)
 }
 
 /**
@@ -385,6 +429,47 @@ async function readFeedListSignature(context: CommandContext, selector: string):
   return signature
 }
 
+/**
+ * 质量闸门失败：错误码固定为 QUALITY_GATE_FAILED，details 里带上 expect 与 actual。
+ *
+ * 与普通失败区分开：闸门失败是"数据不达标"，不是"命令跑不动"，恢复办法也不同
+ * （修数据或改断言，而不是重试同一条命令）。
+ */
+function qualityGateError(message: string, details: unknown): Error {
+  const error = new Error(message) as Error & {
+    code?: string
+    details?: unknown
+    qualityGate?: boolean
+  }
+  error.code = QUALITY_GATE_FAILED
+  error.details = details
+  error.qualityGate = true
+  return error
+}
+
+function isQualityGateError(error: unknown): boolean {
+  return (error as { qualityGate?: unknown } | null | undefined)?.qualityGate === true
+}
+
+/**
+ * 页级质量闸门：在本页的原始候选对象集合上评估一次。
+ *
+ * 评估对象是抓到的原始候选（去重前），不是本页新增条目：重复抓同一页时原始候选
+ * 数量不变，用新增集评估会把"重复页"误判成"数据变少"。
+ * 闸门在追加与提交去重键之前跑，失败时本页什么都不落盘。
+ */
+function assertPageQuality(session: CollectSession, candidates: unknown[]): void {
+  const expect = session.spec.expect?.page
+  if (!expect) return
+  const items = candidates.filter(isCollectRecord)
+  const evaluation = evaluateItemQuality(items, expect)
+  if (evaluation.ok) return
+  throw qualityGateError(
+    `collect page quality gate failed on page ${session.nextPage}: ${describeQualityFailures(evaluation.failures)}`,
+    { expect, actual: describeItemQualityActual(evaluation) },
+  )
+}
+
 async function collectFeedPage(context: CommandContext, session: CollectSession): Promise<void> {
   const sourceUrl = session.nextUrl
   if (sourceUrl) await request(context, 'goto', { url: sourceUrl })
@@ -399,8 +484,11 @@ async function collectFeedPage(context: CommandContext, session: CollectSession)
   })
   const values = Array.isArray(result.items) ? result.items : []
   const pageEpoch = typeof result.pageEpoch === 'number' ? result.pageEpoch : undefined
-  const items = pageItems(session, values, sourceUrl, undefined, pageEpoch)
+  assertPageQuality(session, values)
+  const seen = new Set<string>()
+  const { items, keys } = buildPageItems(session, seen, values, sourceUrl, undefined, pageEpoch)
   await appendCollectItems(session, items)
+  commitPageKeys(session, keys)
 
   // 翻页动作成功之后才推进游标：中途失败时 checkpoint 仍停在本页，
   // resume 会重抓这一页，并按已落盘内容跳过重复条目。
@@ -450,7 +538,9 @@ async function collectNetworkPage(context: CommandContext, session: CollectSessi
   const requests = Array.isArray(listed.requests) ? listed.requests.filter(isCollectRecord) : []
   let matchedResponses = 0
   let nextUrl = ''
-  const items: CollectItem[] = []
+  // 一页里可能命中多个响应：候选先聚合，再统一评估一次页级闸门。
+  const groups: Array<{ values: unknown[]; requestId?: string; pageEpoch?: number }> = []
+  const candidates: unknown[] = []
   for (const summary of requests) {
     const requestId = typeof summary.id === 'string' ? summary.id : ''
     const detailResult = requestId
@@ -463,7 +553,8 @@ async function collectNetworkPage(context: CommandContext, session: CollectSessi
     if (!Array.isArray(values)) continue
     const pageEpoch = typeof detail.pageEpoch === 'number' ? detail.pageEpoch : undefined
     matchedResponses += 1
-    items.push(...pageItems(session, values, sourceUrl, requestId || undefined, pageEpoch))
+    groups.push({ values, requestId: requestId || undefined, pageEpoch })
+    candidates.push(...values)
     if (network.nextPath) {
       const next = readJsonPath(body, network.nextPath)
       if (typeof next === 'string' && next.trim()) {
@@ -478,7 +569,24 @@ async function collectNetworkPage(context: CommandContext, session: CollectSessi
       'Check the page request chain, urlPattern and itemsPath, or use feed mode for DOM collection.',
     )
   }
+  assertPageQuality(session, candidates)
+  const seen = new Set<string>()
+  const items: CollectItem[] = []
+  const keys: string[] = []
+  for (const group of groups) {
+    const built = buildPageItems(
+      session,
+      seen,
+      group.values,
+      sourceUrl,
+      group.requestId,
+      group.pageEpoch,
+    )
+    items.push(...built.items)
+    keys.push(...built.keys)
+  }
   await appendCollectItems(session, items)
+  commitPageKeys(session, keys)
   session.nextPage += 1
   session.nextUrl = nextUrl
   if (!nextUrl || session.nextPage > (session.spec.maxPages || 1)) {
@@ -500,17 +608,78 @@ function summary(session: CollectSession): Record<string, unknown> {
   }
 }
 
+/**
+ * v2 完成态的最终闸门建议：权威数据是输出 JSONL。
+ */
+const FINAL_GATE_ACTION_OUTPUT =
+  'Fix the collected output or relax the expect.final assertions, then run collect resume again; the output file was left untouched.'
+
+/**
+ * v1 完成态的最终闸门建议：权威数据是 checkpoint.items。
+ *
+ * v1 把全部条目存在 checkpoint 里，最终闸门评的就是 checkpoint.items，输出文件可能
+ * 根本不存在。照搬 v2 的"修输出文件"建议会让人去改一个不被读取的文件，必须分开写。
+ */
+const FINAL_GATE_ACTION_V1_CHECKPOINT =
+  'This version 1 checkpoint keeps the collected items in checkpoint.items: fix those items or relax the expect.final assertions (or migrate the checkpoint to version 2 / start a new collect run), then run collect resume again; editing the output file does not change the evaluated items.'
+
+/**
+ * 最终质量闸门：流式扫描输出 JSONL，评估整份输出的断言。
+ *
+ * 只有 spec.expect.final 存在时才会扫描输出；没有最终断言时 collect 不做任何额外扫描，
+ * 完成态 resume 仍然是零成本的 no-op。
+ */
+async function evaluateFinalGate(
+  outputPath: string,
+  expect: CollectFinalExpect,
+): Promise<FinalQualityEvaluation> {
+  const evaluator = new FinalQualityEvaluator(expect)
+  await readCollectJsonl(outputPath, (record) => evaluator.add(record))
+  return evaluator.finish()
+}
+
+/**
+ * 采集完成后的收尾：跑最终闸门，通过才算成功。
+ *
+ * 最终闸门失败不改 completed、不重写输出：数据已经采完，失败的是"质量"而不是"采集"，
+ * 把它伪装成采集中断会让用户以为要重跑整轮采集。
+ */
+async function finishCollect(session: CollectSession): Promise<CommandResponse> {
+  const expect = session.spec.expect?.final
+  if (!expect) return { ok: true, result: summary(session) }
+
+  const evaluation = await evaluateFinalGate(session.outputPath, expect)
+  const currentSummary = summary(session)
+  if (!evaluation.ok) {
+    return {
+      ok: false,
+      error: {
+        code: QUALITY_GATE_FAILED,
+        message: `collect final quality gate failed: ${describeQualityFailures(evaluation.failures)}`,
+        retryable: false,
+        suggestedAction: FINAL_GATE_ACTION_OUTPUT,
+        details: {
+          ...currentSummary,
+          expect,
+          actual: describeFinalQualityActual(evaluation),
+        },
+      },
+      result: { ...currentSummary, gate: evaluation },
+    }
+  }
+  return { ok: true, result: { ...currentSummary, gate: evaluation } }
+}
+
 async function executeCollect(
   context: CommandContext,
   session: CollectSession,
-): Promise<Record<string, unknown>> {
+): Promise<CommandResponse> {
   try {
     while (session.status !== 'completed') {
       if (session.spec.mode === 'feed') await collectFeedPage(context, session)
       else await collectNetworkPage(context, session)
       await writeCollectCheckpoint(session)
     }
-    return { ok: true, result: summary(session) }
   } catch (error) {
     session.status = 'failed'
     session.failures.push({
@@ -524,16 +693,22 @@ async function executeCollect(
           : 'COLLECT_TASK_FAILED',
     })
     await writeCollectCheckpoint(session)
+    const gate = isQualityGateError(error)
+      ? ((error as { details?: unknown }).details as Record<string, unknown> | undefined)
+      : undefined
     return {
       ok: false,
       error: {
-        code: 'COLLECT_TASK_FAILED',
+        code: isQualityGateError(error) ? QUALITY_GATE_FAILED : 'COLLECT_TASK_FAILED',
         message: error instanceof Error ? error.message : String(error),
-        suggestedAction: `Fix the failing step, then run collect resume ${session.checkpointPath}`,
-        details: summary(session),
+        suggestedAction: isQualityGateError(error)
+          ? `Fix the collected data or relax the expect.page assertions, then run collect resume ${session.checkpointPath}; the failed page was not appended.`
+          : `Fix the failing step, then run collect resume ${session.checkpointPath}`,
+        details: { ...summary(session), ...gate },
       },
     }
   }
+  return await finishCollect(session)
 }
 
 function readCheckpointStatus(raw: Record<string, unknown>): CollectStatus {
@@ -632,20 +807,45 @@ async function resumeCollect(
     }
     const items = raw.items.filter(isCollectRecord) as CollectItem[]
     if (status === 'completed') {
-      context.writeResult({
-        ok: true,
-        result: {
-          name: spec.name,
-          mode: spec.mode,
-          status,
-          itemCount: items.length,
-          pageCount: Math.max(0, readCheckpointNextPage(raw) - 1),
-          failureCount: readCheckpointFailures(raw).length,
-          output: outputPath,
-          checkpoint: path.resolve(checkpointPath),
-          warnings: [],
-        },
-      })
+      const completedResult = {
+        name: spec.name,
+        mode: spec.mode,
+        status,
+        itemCount: items.length,
+        pageCount: Math.max(0, readCheckpointNextPage(raw) - 1),
+        failureCount: readCheckpointFailures(raw).length,
+        output: outputPath,
+        checkpoint: path.resolve(checkpointPath),
+        warnings: [],
+      }
+      // v1 的权威数据在 checkpoint.items 里，输出文件可能还不存在，
+      // 因此最终闸门直接评估 checkpoint 里的条目。
+      const finalExpect = spec.expect?.final
+      if (finalExpect) {
+        const evaluation = evaluateFinalQuality(items, finalExpect)
+        if (!evaluation.ok) {
+          context.writeResult({
+            ok: false,
+            error: {
+              code: QUALITY_GATE_FAILED,
+              message: `collect final quality gate failed: ${describeQualityFailures(evaluation.failures)}`,
+              retryable: false,
+              // 建议必须指向 checkpoint.items：v1 评的不是输出文件。
+              suggestedAction: FINAL_GATE_ACTION_V1_CHECKPOINT,
+              details: {
+                ...completedResult,
+                expect: finalExpect,
+                actual: describeFinalQualityActual(evaluation),
+              },
+            },
+            result: { ...completedResult, gate: evaluation },
+          })
+          return 1
+        }
+        context.writeResult({ ok: true, result: { ...completedResult, gate: evaluation } })
+        return 0
+      }
+      context.writeResult({ ok: true, result: completedResult })
       return 0
     }
     const session = await migrateV1Checkpoint(checkpointPath, raw, spec)
@@ -673,20 +873,44 @@ async function resumeCollect(
   }
 
   if (status === 'completed') {
-    context.writeResult({
-      ok: true,
-      result: {
-        name: spec.name,
-        mode: spec.mode,
-        status,
-        itemCount,
-        pageCount: Math.max(0, readCheckpointNextPage(raw) - 1),
-        failureCount: readCheckpointFailures(raw).length,
-        output: outputPath,
-        checkpoint: path.resolve(checkpointPath),
-        warnings: readCheckpointWarnings(raw),
-      },
-    })
+    const completedResult = {
+      name: spec.name,
+      mode: spec.mode,
+      status,
+      itemCount,
+      pageCount: Math.max(0, readCheckpointNextPage(raw) - 1),
+      failureCount: readCheckpointFailures(raw).length,
+      output: outputPath,
+      checkpoint: path.resolve(checkpointPath),
+      warnings: readCheckpointWarnings(raw),
+    }
+    // 完成态 resume 不是无条件的 no-op：有最终断言时必须重新扫描输出再判定一次，
+    // 否则用户修好输出文件后仍然拿不到成功。
+    const finalExpect = spec.expect?.final
+    if (finalExpect) {
+      const evaluation = await evaluateFinalGate(outputPath, finalExpect)
+      if (!evaluation.ok) {
+        context.writeResult({
+          ok: false,
+          error: {
+            code: QUALITY_GATE_FAILED,
+            message: `collect final quality gate failed: ${describeQualityFailures(evaluation.failures)}`,
+            retryable: false,
+            suggestedAction: FINAL_GATE_ACTION_OUTPUT,
+            details: {
+              ...completedResult,
+              expect: finalExpect,
+              actual: describeFinalQualityActual(evaluation),
+            },
+          },
+          result: { ...completedResult, gate: evaluation },
+        })
+        return 1
+      }
+      context.writeResult({ ok: true, result: { ...completedResult, gate: evaluation } })
+      return 0
+    }
+    context.writeResult({ ok: true, result: completedResult })
     return 0
   }
 

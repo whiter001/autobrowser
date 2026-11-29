@@ -7,7 +7,27 @@ import {
   readStringArg,
   type CommandRunScope,
 } from './command-router-context.js'
-import type { ConsoleMessageRecord, ExtensionState, FrameSelector, TabInput } from './types.js'
+import {
+  DIAGNOSE_COMMAND_NOT_FOUND,
+  DIAGNOSE_COMMAND_NOT_FOUND_ACTION,
+  DIAGNOSE_LIMITS,
+  DIAGNOSE_MAX_REPORT_BYTES,
+  DIAGNOSE_MAX_SHORT_TEXT_LENGTH,
+  DIAGNOSE_MAX_TEXT_LENGTH,
+  DIAGNOSE_MAX_URL_LENGTH,
+  DIAGNOSE_MAX_WORKSPACE_LENGTH,
+  sanitizeDiagnoseUrl,
+  truncateDiagnoseText,
+  utf8ByteLength,
+} from '../../src/core/diagnose.js'
+import type { CommandQueue } from './command-queue.js'
+import type {
+  ConsoleMessageRecord,
+  ExtensionState,
+  FrameSelector,
+  TabInput,
+  TabSummary,
+} from './types.js'
 
 export interface TracingDomain {
   start: (tabId: TabInput) => Promise<unknown>
@@ -43,7 +63,14 @@ interface DiagnosticsCommandDependencies {
   state: ExtensionState
   tracing: TracingDomain
   video: VideoDomain
+  /** 命令队列：diagnose 用它按 id 找回原命令的历史条目 */
+  commandQueue: CommandQueue
+  /** 只读标签页列表：diagnose 用它查目标 tab 此刻的 url/title */
+  listTabs: () => Promise<TabSummary[]>
 }
+
+/** 命令队列的历史条目；字段由 command-queue 定义，这里只取诊断需要的子集。 */
+type DiagnoseQueueEntry = ReturnType<CommandQueue['list']>[number]
 
 type FoldedConsoleMessage = ConsoleMessageRecord & { repeatCount?: number }
 
@@ -62,15 +89,356 @@ function foldConsoleMessages(messages: ConsoleMessageRecord[]): FoldedConsoleMes
   return folded
 }
 
+/** 短错误文本：诊断里的错误只需要一句话，不能把整个异常栈塞进 JSON。 */
+function shortErrorText(error: unknown, max = 120): string {
+  const message = error instanceof Error ? error.message : String(error)
+  return message.length > max ? message.slice(0, max) : message
+}
+
+/** 可选文本字段：缺失就是 null（不是空串），并且一律有长度上限。 */
+function optionalText(value: unknown, max: number): string | null {
+  if (typeof value !== 'string') {
+    return null
+  }
+
+  return truncateDiagnoseText(value, max)
+}
+
+/** 诊断报告的形状；字段上限由构造处保证，这里只描述结构。 */
+interface DiagnoseReportShape {
+  command: Record<string, unknown>
+  atFailure: {
+    window: { start: string | null; end: string | null }
+    actions: Array<Record<string, unknown>>
+    consoleErrors: Array<Record<string, unknown>>
+    pageErrors: Array<Record<string, unknown>>
+    networkErrors: Array<Record<string, unknown>>
+  }
+  current: Record<string, unknown>
+  truncated: Record<string, boolean>
+}
+
+function parseTimestamp(value: string | null | undefined): number | null {
+  if (typeof value !== 'string' || !value) {
+    return null
+  }
+
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+/** 命令时间窗前后各留的容差；console/网络事件可能比命令返回稍晚才落进缓冲。 */
+const DIAGNOSE_WINDOW_TOLERANCE_MS = 2_000
+
+/** 命令队列 key 形如 tab:<tabId>；只有这种 key 能还原出目标标签页。 */
+function parseTabIdFromQueueKey(key: string): number | null {
+  const match = /^tab:(\d+)$/.exec(key)
+  if (!match) {
+    return null
+  }
+
+  const tabId = Number(match[1])
+  return Number.isInteger(tabId) && tabId > 0 ? tabId : null
+}
+
+/** 统计满足条件的条数；只用于判断是否被上限截断。 */
+function countMatching<T>(items: T[], predicate: (item: T) => boolean): number {
+  let total = 0
+  for (const item of items) {
+    if (predicate(item)) {
+      total += 1
+    }
+  }
+
+  return total
+}
+
 /** 诊断域命令：动作时间线、追踪/录像录制状态与页面错误、console 查询 */
 export function createDiagnosticsCommandHandler({
   state,
   tracing,
   video,
+  commandQueue,
+  listTabs,
 }: DiagnosticsCommandDependencies) {
+  /**
+   * 读取失败瞬间附近的现场：动作时间线、console 错误、页面错误与失败请求。
+   *
+   * 只读历史缓冲，不重放目标命令，也不重新触发页面动作。
+   */
+  async function handleDiagnoseCommand(scope: CommandRunScope): Promise<unknown> {
+    const commandId = readStringArg(scope.args, 'commandId').trim()
+    if (!commandId) {
+      throw new Error('diagnose requires a command id')
+    }
+
+    await commandQueue.ready()
+    // 命令历史（已入队的命令）优先；没有入队的失败在失败历史里，两边不会重复。
+    const entry =
+      commandQueue.list().find((candidate) => candidate.id === commandId) ??
+      commandQueue.failures().find((candidate) => candidate.id === commandId)
+    if (!entry) {
+      const error = new Error(`command not found: ${commandId}`) as Error & {
+        code?: string
+        details?: unknown
+        suggestedAction?: string
+      }
+      error.code = DIAGNOSE_COMMAND_NOT_FOUND
+      error.details = { commandId, evicted: commandQueue.wasEvicted(commandId) }
+      error.suggestedAction = DIAGNOSE_COMMAND_NOT_FOUND_ACTION
+      throw error
+    }
+
+    return await buildDiagnoseReport(entry)
+  }
+
+  /** 网络请求缓冲：诊断命令不能因为缓冲缺失而整体失败。 */
+  function networkRequests(): ExtensionState['network']['requests'] {
+    return Array.isArray(state.network?.requests) ? state.network.requests : []
+  }
+
+  async function buildDiagnoseReport(entry: DiagnoseQueueEntry): Promise<unknown> {
+    // 命令时间窗前后各留一点容差：console/网络事件常常比命令返回稍晚到达，
+    // 没有容差就会把真正的现场证据判成"窗外"。
+    const windowStart =
+      (parseTimestamp(entry.startedAt) ?? parseTimestamp(entry.enqueuedAt) ?? 0) -
+      DIAGNOSE_WINDOW_TOLERANCE_MS
+    const windowEnd =
+      (parseTimestamp(entry.finishedAt) ?? Date.now()) + DIAGNOSE_WINDOW_TOLERANCE_MS
+    const inWindow = (value: number | null): boolean =>
+      value === null ? false : value >= windowStart && value <= windowEnd
+
+    const sameCommandActions = state.session.actionLog.filter((action) => action.id === entry.id)
+    const targetTabId = resolveDiagnoseTargetTabId(entry, sameCommandActions)
+    const neighbourActions = state.session.actionLog.filter(
+      (action) =>
+        action.id !== entry.id &&
+        action.tabId === targetTabId &&
+        inWindow(parseTimestamp(action.startedAt)),
+    )
+    const allActions = [...sameCommandActions, ...neighbourActions]
+    const actions = allActions.slice(0, DIAGNOSE_LIMITS.actions).map((action) => ({
+      id: optionalText(action.id, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+      command: optionalText(action.command, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+      tabId: action.tabId,
+      frame: optionalText(action.frame, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+      startedAt: optionalText(action.startedAt, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+      finishedAt: optionalText(action.finishedAt, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+      durationMs: action.durationMs,
+      ok: action.ok,
+      error: optionalText(action.error, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+    }))
+
+    const consoleErrors = state.session.consoleMessages
+      .filter(
+        (message) =>
+          message.type === 'error' && message.tabId === targetTabId && inWindow(message.timestamp),
+      )
+      .slice(-DIAGNOSE_LIMITS.consoleErrors)
+      .map((message) => ({
+        type: 'error',
+        timestamp: message.timestamp,
+        text: truncateDiagnoseText(message.text, DIAGNOSE_MAX_TEXT_LENGTH),
+      }))
+
+    const pageErrors = state.session.pageErrors
+      .filter((error) => error.tabId === targetTabId && inWindow(error.timestamp))
+      .slice(-DIAGNOSE_LIMITS.pageErrors)
+      .map((error) => ({
+        timestamp: error.timestamp,
+        error: truncateDiagnoseText(error.error, DIAGNOSE_MAX_TEXT_LENGTH),
+        url: sanitizeDiagnoseUrl(error.url, DIAGNOSE_MAX_URL_LENGTH),
+      }))
+
+    // 网络失败的时间点优先取 finishedAt（实际失败/完成时间），再回退 startedAt；
+    // 两者都缺失或非法时不默认算窗内——没有时间证据的记录不该被算成现场证据。
+    const failedRequests = networkRequests().filter((request) => {
+      if (request.tabId !== targetTabId) {
+        return false
+      }
+      const status = typeof request.status === 'number' ? request.status : null
+      const failed = (status !== null && status >= 400) || Boolean(request.errorText)
+      if (!failed) {
+        return false
+      }
+      const failureAt = parseTimestamp(request.finishedAt) ?? parseTimestamp(request.startedAt)
+      return inWindow(failureAt)
+    })
+    const networkErrors = failedRequests.slice(-DIAGNOSE_LIMITS.networkErrors).map((request) => ({
+      ...(typeof request.ref === 'string'
+        ? { ref: truncateDiagnoseText(request.ref, DIAGNOSE_MAX_SHORT_TEXT_LENGTH) }
+        : {}),
+      ...(typeof request.method === 'string'
+        ? { method: truncateDiagnoseText(request.method, DIAGNOSE_MAX_SHORT_TEXT_LENGTH) }
+        : {}),
+      ...(typeof request.status === 'number' ? { status: request.status } : {}),
+      ...(typeof request.statusText === 'string'
+        ? { statusText: truncateDiagnoseText(request.statusText, DIAGNOSE_MAX_SHORT_TEXT_LENGTH) }
+        : {}),
+      ...(typeof request.errorText === 'string'
+        ? { errorText: truncateDiagnoseText(request.errorText, DIAGNOSE_MAX_SHORT_TEXT_LENGTH) }
+        : {}),
+      ...(typeof request.startedAt === 'string'
+        ? { startedAt: truncateDiagnoseText(request.startedAt, DIAGNOSE_MAX_SHORT_TEXT_LENGTH) }
+        : {}),
+      ...(typeof request.finishedAt === 'string'
+        ? { finishedAt: truncateDiagnoseText(request.finishedAt, DIAGNOSE_MAX_SHORT_TEXT_LENGTH) }
+        : {}),
+      url: sanitizeDiagnoseUrl(request.url, DIAGNOSE_MAX_URL_LENGTH),
+    }))
+
+    const report = {
+      command: {
+        id: optionalText(entry.id, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+        command: optionalText(entry.command, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+        workspace: optionalText(entry.workspace, DIAGNOSE_MAX_WORKSPACE_LENGTH),
+        state: optionalText(entry.state, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+        errorCode: optionalText(entry.errorCode, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+        requestedAt: optionalText(entry.requestedAt, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+        receivedAt: optionalText(entry.receivedAt, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+        enqueuedAt: optionalText(entry.enqueuedAt, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+        startedAt: optionalText(entry.startedAt, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+        deadlineAt: optionalText(entry.deadlineAt, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+        finishedAt: optionalText(entry.finishedAt, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+        error: optionalText(entry.error, DIAGNOSE_MAX_TEXT_LENGTH),
+        resultEvicted: entry.resultEvicted === true,
+      },
+      atFailure: {
+        // 过滤用的时间窗（含前后容差）；current.observedAt 是另一个时间点，两者不可混用。
+        window: {
+          start: optionalText(new Date(windowStart).toISOString(), DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+          end: optionalText(new Date(windowEnd).toISOString(), DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+        },
+        actions,
+        consoleErrors,
+        pageErrors,
+        networkErrors,
+      },
+      current: await readDiagnoseCurrentState(targetTabId),
+      truncated: {
+        actions: allActions.length > actions.length,
+        consoleErrors:
+          countMatching(
+            state.session.consoleMessages,
+            (message) =>
+              message.type === 'error' &&
+              message.tabId === targetTabId &&
+              inWindow(message.timestamp),
+          ) > consoleErrors.length,
+        pageErrors:
+          countMatching(
+            state.session.pageErrors,
+            (error) => error.tabId === targetTabId && inWindow(error.timestamp),
+          ) > pageErrors.length,
+        networkErrors: failedRequests.length > networkErrors.length,
+      },
+    }
+
+    return boundDiagnoseReport(report)
+  }
+
+  /**
+   * 整份报告的字节上限。
+   *
+   * 数组与每个字段都已有界，这里是最后一道保险：将来调高某个字段上限时，
+   * 报告不会因为一条超长文本而膨胀到不可用。
+   */
+  function boundDiagnoseReport(report: DiagnoseReportShape): DiagnoseReportShape {
+    if (utf8ByteLength(JSON.stringify(report)) <= DIAGNOSE_MAX_REPORT_BYTES) {
+      return report
+    }
+
+    for (const key of ['networkErrors', 'pageErrors', 'consoleErrors', 'actions'] as const) {
+      const items = report.atFailure[key]
+      while (
+        items.length > 0 &&
+        utf8ByteLength(JSON.stringify(report)) > DIAGNOSE_MAX_REPORT_BYTES
+      ) {
+        items.pop()
+        report.truncated[key] = true
+      }
+    }
+
+    return report
+  }
+
+  /** 目标 tab：先看队列 key，再看同一条命令的动作记录。 */
+  function resolveDiagnoseTargetTabId(
+    entry: DiagnoseQueueEntry,
+    actions: Array<{ tabId: number | null }>,
+  ): number | null {
+    const fromKey = parseTabIdFromQueueKey(entry.key)
+    if (fromKey !== null) {
+      return fromKey
+    }
+
+    for (const action of actions) {
+      if (typeof action.tabId === 'number') {
+        return action.tabId
+      }
+    }
+
+    return null
+  }
+
+  /**
+   * 此刻的实时状态：只读查询目标标签页，查不到就降级，绝不让整个 diagnose 失败。
+   * 这里是「现在」，不是失败发生的那一刻，报告里用 observedAt 明确区分。
+   */
+  async function readDiagnoseCurrentState(tabId: number | null): Promise<Record<string, unknown>> {
+    const observedAt = new Date().toISOString()
+    if (tabId === null) {
+      return {
+        available: false,
+        tabId: null,
+        observedAt,
+        error: 'no target tab for this command',
+      }
+    }
+
+    try {
+      const tabs = await listTabs()
+      const tab = tabs.find((candidate) => candidate.id === tabId)
+      if (!tab) {
+        return {
+          available: false,
+          tabId,
+          observedAt,
+          error: 'target tab is no longer open',
+        }
+      }
+
+      const dialog = state.session.dialogs.get(tabId)
+      return {
+        available: true,
+        tabId,
+        observedAt: truncateDiagnoseText(observedAt, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+        url: sanitizeDiagnoseUrl(tab.url, DIAGNOSE_MAX_URL_LENGTH),
+        title: optionalText(tab.title, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+        pageEpoch: getPageEpoch(state, tabId),
+        dialog: dialog
+          ? {
+              open: true,
+              type: optionalText(dialog.type, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+              message: optionalText(dialog.message, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+            }
+          : { open: false, type: null, message: null },
+      }
+    } catch (error) {
+      return {
+        available: false,
+        tabId,
+        observedAt,
+        error: shortErrorText(error, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+      }
+    }
+  }
+
   async function handleDiagnosticsCommand(scope: CommandRunScope): Promise<unknown> {
     const { command, args, action, tabId, queryTargetTabId, pageIdx, pageSize } = scope
     switch (command) {
+      case 'diagnose':
+        return await handleDiagnoseCommand(scope)
       case 'actions': {
         if (action === 'clear') {
           const count = state.session.actionLog.length

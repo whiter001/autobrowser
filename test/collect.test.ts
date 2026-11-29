@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { appendFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { collectCommandRegistry } from '../src/cli/commands/collect.js'
@@ -935,6 +935,394 @@ describe('collect orchestration', () => {
       const checkpointText = await readFile(checkpointPath, 'utf8')
       expect(checkpointText.length).toBeLessThan(1024)
       expect(JSON.parse(checkpointText)).toMatchObject({ itemCount: recordCount + 1 })
+    })
+  })
+})
+
+// ---------- 数据质量闸门 ----------
+
+describe('collect 数据质量闸门', () => {
+  test('页级闸门失败时不追加、不推进 checkpoint、不提交去重键', async () => {
+    await withTempDir(async (directory) => {
+      const checkpointPath = path.join(directory, 'gate.json')
+      const outputPath = path.join(directory, 'gate.jsonl')
+      await writeFile(
+        checkpointPath,
+        JSON.stringify({
+          name: 'gate',
+          mode: 'feed',
+          output: 'gate.jsonl',
+          feed: { limit: 5 },
+          expect: { page: { minItems: 5 } },
+        }),
+      )
+      const written: CommandResponse[] = []
+      let items: Record<string, unknown>[] = [{ author: 'Ada', text: 'hello' }]
+      const context = createContext((command) => {
+        if (command === 'goto') return { url: 'https://example.com' }
+        if (command === 'feed') return { items }
+        throw new Error(`unexpected ${command}`)
+      }, written)
+
+      expect(await collectCommandRegistry.collect!(['run', checkpointPath], context)).toBe(1)
+
+      const payload = written.at(-1) as {
+        ok: boolean
+        error: { code: string; details: Record<string, unknown> }
+      }
+      expect(payload.ok).toBe(false)
+      expect(payload.error.code).toBe('QUALITY_GATE_FAILED')
+      expect(payload.error.details.expect).toEqual({ minItems: 5 })
+      expect(payload.error.details.actual).toMatchObject({ itemCount: 1 })
+
+      // 本页什么都没落盘：输出为空，checkpoint 停在失败的那一页
+      expect((await readFile(outputPath, 'utf8')).trim()).toBe('')
+      const checkpoint = JSON.parse(await readFile(checkpointPath, 'utf8'))
+      expect(checkpoint).toMatchObject({ status: 'failed', nextPage: 1, itemCount: 0 })
+      expect(checkpoint.failures[0]).toMatchObject({ code: 'QUALITY_GATE_FAILED' })
+
+      // 失败页没有提交去重键：修好数据后 resume 会把整页都写进去
+      items = [
+        { author: 'Ada', text: 'hello' },
+        { author: 'Bob', text: 'second' },
+        { author: 'Cid', text: 'third' },
+        { author: 'Dee', text: 'fourth' },
+        { author: 'Eve', text: 'fifth' },
+      ]
+      expect(await collectCommandRegistry.collect!(['resume', checkpointPath], context)).toBe(0)
+      const lines = (await readFile(outputPath, 'utf8')).trim().split('\n')
+      expect(lines).toHaveLength(5)
+      expect(JSON.parse(await readFile(checkpointPath, 'utf8'))).toMatchObject({
+        status: 'completed',
+        itemCount: 5,
+      })
+    })
+  })
+
+  test('页级 minItems 按原始候选计数，重复页不会被误判', async () => {
+    await withTempDir(async (directory) => {
+      const checkpointPath = path.join(directory, 'dup.json')
+      const outputPath = path.join(directory, 'dup.jsonl')
+      await writeFile(
+        checkpointPath,
+        JSON.stringify({
+          name: 'dup',
+          mode: 'feed',
+          output: 'dup.jsonl',
+          feed: { limit: 5 },
+          expect: { page: { minItems: 3 } },
+        }),
+      )
+      const written: CommandResponse[] = []
+      const context = createContext((command) => {
+        if (command === 'goto') return { url: 'https://example.com' }
+        // 两条内容完全相同：去重后只剩 2 条，原始候选仍是 3 条
+        if (command === 'feed') {
+          return { items: [{ author: 'Ada' }, { author: 'Bob' }, { author: 'Bob' }] }
+        }
+        throw new Error(`unexpected ${command}`)
+      }, written)
+
+      expect(await collectCommandRegistry.collect!(['run', checkpointPath], context)).toBe(0)
+      expect((await readFile(outputPath, 'utf8')).trim().split('\n')).toHaveLength(2)
+      expect(written.at(-1)).toMatchObject({ ok: true })
+    })
+  })
+
+  test('network 多响应的候选先聚合再评估一次', async () => {
+    await withTempDir(async (directory) => {
+      const checkpointPath = path.join(directory, 'multi.json')
+      await writeFile(
+        checkpointPath,
+        JSON.stringify({
+          name: 'multi',
+          mode: 'network',
+          output: 'multi.jsonl',
+          network: { urlPattern: '/api/cards', itemsPath: 'data.items' },
+          expect: { page: { minItems: 4 } },
+        }),
+      )
+      const written: CommandResponse[] = []
+      const context = createContext((command, args) => {
+        if (command === 'goto') return { url: 'https://example.com' }
+        if (command === 'network' && args.action === 'requests') {
+          return { requests: [{ id: 'request-1' }, { id: 'request-2' }] }
+        }
+        if (command === 'network' && args.action === 'request') {
+          const id = args.requestId === 'request-1' ? 1 : 2
+          return {
+            request: {
+              responseBody: JSON.stringify({
+                data: { items: [{ id: id * 10 }, { id: id * 10 + 1 }] },
+              }),
+            },
+          }
+        }
+        throw new Error(`unexpected ${command}`)
+      }, written)
+
+      expect(await collectCommandRegistry.collect!(['run', checkpointPath], context)).toBe(0)
+      const lines = (await readFile(path.join(directory, 'multi.jsonl'), 'utf8')).trim().split('\n')
+      expect(lines).toHaveLength(4)
+    })
+  })
+
+  test('页级闸门失败时错误码与 checkpoint 失败记录都保留 QUALITY_GATE_FAILED', async () => {
+    await withTempDir(async (directory) => {
+      const checkpointPath = path.join(directory, 'code.json')
+      await writeFile(
+        checkpointPath,
+        JSON.stringify({
+          name: 'code',
+          mode: 'network',
+          output: 'code.jsonl',
+          network: { urlPattern: '/api/cards', itemsPath: 'data.items' },
+          expect: { page: { nonEmpty: ['id'] } },
+        }),
+      )
+      const written: CommandResponse[] = []
+      const context = networkContext(written, [{ title: 'no id' }])
+
+      expect(await collectCommandRegistry.collect!(['run', checkpointPath], context)).toBe(1)
+      expect((written.at(-1) as { error: { code: string } }).error.code).toBe('QUALITY_GATE_FAILED')
+      const checkpoint = JSON.parse(await readFile(checkpointPath, 'utf8'))
+      expect(checkpoint.status).toBe('failed')
+      expect(checkpoint.failures[0].code).toBe('QUALITY_GATE_FAILED')
+      expect(checkpoint.itemCount).toBe(0)
+    })
+  })
+
+  test('最终闸门失败保留 completed 与已有输出，resume 会重新评价', async () => {
+    await withTempDir(async (directory) => {
+      const checkpointPath = path.join(directory, 'final.json')
+      const outputPath = path.join(directory, 'final.jsonl')
+      await writeFile(
+        checkpointPath,
+        JSON.stringify({
+          name: 'final',
+          mode: 'network',
+          output: 'final.jsonl',
+          network: { urlPattern: '/api/cards', itemsPath: 'data.items' },
+          expect: { final: { totalMinItems: 3 } },
+        }),
+      )
+      const written: CommandResponse[] = []
+      const context = networkContext(written, [{ id: 1 }])
+
+      expect(await collectCommandRegistry.collect!(['run', checkpointPath], context)).toBe(1)
+      const payload = written.at(-1) as {
+        ok: boolean
+        error: { code: string; details: Record<string, unknown> }
+        result: { gate: { ok: boolean }; status: string }
+      }
+      expect(payload.ok).toBe(false)
+      expect(payload.error.code).toBe('QUALITY_GATE_FAILED')
+      expect(payload.error.details.expect).toEqual({ totalMinItems: 3 })
+      expect(payload.error.details.actual).toMatchObject({ totalCount: 1 })
+      expect(payload.result.gate.ok).toBe(false)
+      expect(payload.result.status).toBe('completed')
+
+      // 采集本身是完成的：checkpoint 仍是 completed，输出没有被重写
+      const checkpoint = JSON.parse(await readFile(checkpointPath, 'utf8'))
+      expect(checkpoint).toMatchObject({ status: 'completed', itemCount: 1 })
+      const output = await readFile(outputPath, 'utf8')
+      expect(output.trim().split('\n')).toHaveLength(1)
+
+      // 完成态 resume 不是无条件 ok:true：最终闸门会被重新评价
+      expect(await collectCommandRegistry.collect!(['resume', checkpointPath], context)).toBe(1)
+      expect((written.at(-1) as { error: { code: string } }).error.code).toBe('QUALITY_GATE_FAILED')
+      expect(await readFile(outputPath, 'utf8')).toBe(output)
+
+      // 用户修好输出后再次 resume 就能通过
+      await appendFile(
+        outputPath,
+        `${JSON.stringify({ id: 2 })}\n${JSON.stringify({ id: 3 })}\n`,
+        'utf8',
+      )
+      expect(await collectCommandRegistry.collect!(['resume', checkpointPath], context)).toBe(0)
+      expect(written.at(-1)).toMatchObject({ ok: true })
+    })
+  })
+
+  test('最终闸门检查唯一键与缺失率', async () => {
+    await withTempDir(async (directory) => {
+      const checkpointPath = path.join(directory, 'unique.json')
+      await writeFile(
+        checkpointPath,
+        JSON.stringify({
+          name: 'unique',
+          mode: 'network',
+          output: 'unique.jsonl',
+          network: { urlPattern: '/api/cards', itemsPath: 'data.items' },
+          expect: { final: { uniqueBy: 'id', maxMissingRatio: { title: 0.5 } } },
+        }),
+      )
+      const written: CommandResponse[] = []
+      // 两条 id 相同：唯一键断言失败
+      const duplicated = networkContext(written, [
+        { id: 1, title: 'a' },
+        { id: 1, title: 'b' },
+      ])
+
+      expect(await collectCommandRegistry.collect!(['run', checkpointPath], duplicated)).toBe(1)
+      const payload = written.at(-1) as {
+        error: { code: string; details: { actual: { duplicateCount: number } } }
+      }
+      expect(payload.error.code).toBe('QUALITY_GATE_FAILED')
+      expect(payload.error.details.actual.duplicateCount).toBe(1)
+
+      // 缺失率超限：一条没有 title
+      const missingDir = path.join(directory, 'missing')
+      await mkdir(missingDir, { recursive: true })
+      const missingCheckpoint = path.join(missingDir, 'missing.json')
+      await writeFile(
+        missingCheckpoint,
+        JSON.stringify({
+          name: 'missing',
+          mode: 'network',
+          output: 'missing.jsonl',
+          network: { urlPattern: '/api/cards', itemsPath: 'data.items' },
+          expect: { final: { maxMissingRatio: { title: 0.4 } } },
+        }),
+      )
+      const missingWritten: CommandResponse[] = []
+      const missingContext = networkContext(missingWritten, [{ id: 1, title: 'a' }, { id: 2 }])
+      expect(
+        await collectCommandRegistry.collect!(['run', missingCheckpoint], missingContext),
+      ).toBe(1)
+      const missingPayload = missingWritten.at(-1) as {
+        error: { code: string; details: { actual: { missingCounts: Record<string, number> } } }
+      }
+      expect(missingPayload.error.code).toBe('QUALITY_GATE_FAILED')
+      expect(missingPayload.error.details.actual.missingCounts.title).toBe(1)
+    })
+  })
+
+  test('没有 expect 时 collect 的行为保持不变', async () => {
+    await withTempDir(async (directory) => {
+      const checkpointPath = path.join(directory, 'plain.json')
+      await writeFile(checkpointPath, JSON.stringify(networkSpec({ output: 'plain.jsonl' })))
+      const written: CommandResponse[] = []
+      const context = networkContext(written, [{ id: 1 }])
+
+      expect(await collectCommandRegistry.collect!(['run', checkpointPath], context)).toBe(0)
+      const payload = written.at(-1) as { ok: boolean; result: Record<string, unknown> }
+      expect(payload.ok).toBe(true)
+      expect(payload.result.gate).toBeUndefined()
+
+      // 完成态 resume 仍然是零额外扫描的 no-op
+      expect(await collectCommandRegistry.collect!(['resume', checkpointPath], context)).toBe(0)
+      expect(written.at(-1)).toMatchObject({ ok: true, result: { itemCount: 1 } })
+    })
+  })
+
+  test('v1 完成态的最终闸门失败指向 checkpoint.items 而不是输出文件', async () => {
+    await withTempDir(async (directory) => {
+      const checkpointPath = path.join(directory, 'legacy-gate.json')
+      await writeFile(
+        checkpointPath,
+        JSON.stringify({
+          version: 1,
+          spec: {
+            name: 'legacy-gate',
+            mode: 'network',
+            output: 'legacy-gate.jsonl',
+            network: { urlPattern: '/api/cards', itemsPath: 'data.items' },
+            expect: { final: { totalMinItems: 5 } },
+          },
+          status: 'completed',
+          nextUrl: '',
+          nextPage: 2,
+          items: [{ id: 1 }, { id: 2 }],
+          failures: [],
+        }),
+      )
+      const written: CommandResponse[] = []
+      // 网络返回的数据不参与 v1 完成态的最终闸门：权威是 checkpoint.items
+      const context = networkContext(written, [{ id: 3 }])
+
+      expect(await collectCommandRegistry.collect!(['resume', checkpointPath], context)).toBe(1)
+      const payload = written.at(-1) as {
+        ok: boolean
+        error: {
+          code: string
+          suggestedAction: string
+          details: { actual: { totalCount: number } }
+        }
+      }
+      expect(payload.ok).toBe(false)
+      expect(payload.error.code).toBe('QUALITY_GATE_FAILED')
+      // 建议必须说清权威来源是 checkpoint.items，而不是让人去改输出文件
+      expect(payload.error.suggestedAction).toContain('checkpoint.items')
+      expect(payload.error.suggestedAction).toContain('expect.final')
+      expect(payload.error.suggestedAction).not.toContain('the output file was left untouched')
+      // 评的是 checkpoint 里的 2 条
+      expect(payload.error.details.actual.totalCount).toBe(2)
+    })
+  })
+
+  test('v2 完成态的最终闸门失败指向输出文件，与 v1 文案不同', async () => {
+    await withTempDir(async (directory) => {
+      const checkpointPath = path.join(directory, 'v2-gate.json')
+      const outputPath = path.join(directory, 'v2-gate.jsonl')
+      await writeFile(
+        checkpointPath,
+        JSON.stringify({
+          version: 2,
+          spec: {
+            name: 'v2-gate',
+            mode: 'network',
+            output: 'v2-gate.jsonl',
+            network: { urlPattern: '/api/cards', itemsPath: 'data.items' },
+            expect: { final: { totalMinItems: 5 } },
+          },
+          status: 'completed',
+          nextUrl: '',
+          nextPage: 2,
+          itemCount: 1,
+          failures: [],
+        }),
+      )
+      await writeFile(outputPath, `${JSON.stringify({ id: 1 })}\n`, 'utf8')
+      const written: CommandResponse[] = []
+      const context = networkContext(written, [{ id: 3 }])
+
+      expect(await collectCommandRegistry.collect!(['resume', checkpointPath], context)).toBe(1)
+      const payload = written.at(-1) as {
+        error: {
+          code: string
+          suggestedAction: string
+          details: { actual: { totalCount: number } }
+        }
+      }
+      expect(payload.error.code).toBe('QUALITY_GATE_FAILED')
+      // v2 的权威是输出 JSONL，建议指向输出文件而不是 checkpoint.items
+      expect(payload.error.suggestedAction).toContain('collected output')
+      expect(payload.error.suggestedAction).not.toContain('checkpoint.items')
+      expect(payload.error.details.actual.totalCount).toBe(1)
+    })
+  })
+
+  test('非法 expect 让 collect spec 校验失败', async () => {
+    await withTempDir(async (directory) => {
+      const checkpointPath = path.join(directory, 'bad.json')
+      await writeFile(
+        checkpointPath,
+        JSON.stringify({
+          name: 'bad',
+          mode: 'network',
+          output: 'bad.jsonl',
+          network: { urlPattern: '/api/cards', itemsPath: 'data.items' },
+          expect: { page: { maxInvalidRatio: 0.5 } },
+        }),
+      )
+      const written: CommandResponse[] = []
+      const context = networkContext(written, [{ id: 1 }])
+
+      await expect(
+        collectCommandRegistry.collect!(['run', checkpointPath], context),
+      ).rejects.toThrow(/maxInvalidRatio/)
+      expect(written).toHaveLength(0)
     })
   })
 })

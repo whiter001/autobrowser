@@ -145,4 +145,4 @@
 - Issue 1 仍按上方的「部分处理」记录：`--har-unlimited` 只取消 autobrowser 自身的 body 存储限额，不能绕过 CDP 配额；HAR 在 body 获取失败时仍导出，并在对应 entry 的 `response.content.comment` 中记录原因。checkpoint 状态顺序和错误建议已处理。
 - Issue 2–6 均已有处理结论，不再把旧的改进清单作为现行待办。
 - Page Epoch 与 stale reference 机器可读错误已经实现，包括 `STALE_ELEMENT_REF` / `STALE_FRAME_REF` 和重新 snapshot 的建议，不再是长期缺口。
-- 其余持续事项以 `TODO.md` 为准，包括扩大显式目标协议覆盖、统一响应与错误码、补全 JSDoc 和框架组件示例。
+- 本文仅保留历史问题及处理结论，不再作为现行待办清单。

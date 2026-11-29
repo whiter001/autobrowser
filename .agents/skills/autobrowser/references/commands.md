@@ -18,6 +18,7 @@
 - `workspace finish` — 显式收尾：只关闭本 workspace 创建（origin=created）且无交付/交接标记、非当前活动/前台标签的普通临时页；借用页与保留页 detach 并恢复标签组，关闭失败保留绑定并返回 success=false
 - `target show` / `target set <tN>` / `target active` / `target clear`
 - `command list` / `command status <id>` / `command cancel <id>` / `command reset`
+- `diagnose <commandId> [--output <path>]` — 按需聚合原命令时间窗内的错误日志与当前页面状态，只读、不重放；默认不含 DOM 正文、请求头或响应体
 - `window new`
 - `frame <@fN|selector|top>` — 选择持续有效，直到下一次 `frame` 或页面导航/重载；`snapshot`/`find` 返回的元素 ref 会记录来源 frame，后续省略 `--frame` 的操作按来源路由，显式 `--frame` 仍优先。跨 iframe 连续操作建议显式 `--frame top` / `--frame <selector>` 或重新 `snapshot`。
 - `click` / `dblclick` / `fill` / `find` / `type` / `press` / `keyboard` / `hover` / `focus` / `select` / `check` / `uncheck` / `scroll` / `scrollintoview` / `drag` / `drop` / `upload`
@@ -52,6 +53,7 @@
 - `media list [--resolve] [--selector <css>] [--include-background]`
 - `network route` / `network unroute` / `network requests` / `network request` / `network har start` / `network har stop` / `network har status` / `network har recover`（合法 action 仅 route|unroute|requests|request|export|har；network list 不存在，列请求用 `network requests`）
 - `script add [--stdin|--file <path>|--base64] <source>` / `script list` / `script remove <id|--all>`
+- `extract <spec.json>` / `collect <run|resume> <spec-or-checkpoint.json>` — spec 可用 expect 声明数据质量闸门。extract 支持 minItems/maxInvalidRatio/nonEmpty/pattern/range；collect 分 expect.page（追加前检查原始候选）与 expect.final（完成后检查累计数量、唯一键、缺失率）。QUALITY_GATE_FAILED 表示数据未满足明确契约，不等于浏览器操作失败。
 
 ## CLI 参数与回放
 

@@ -12,6 +12,7 @@ import {
   writeJsonFile,
 } from './protocol.js'
 import { commandSupportsTabTarget, validateCommandArgs } from './command-spec.js'
+import { withDiagnosePointer } from './diagnose.js'
 import { describeErrorCode } from './error-actions.js'
 import { runPlaywrightScript } from './playwright-runner.js'
 import { createPlaywrightTransportHub } from './playwright-transport.js'
@@ -509,7 +510,12 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
       const error = new Error(message.error?.message || 'extension command failed') as ErrorWithCode
       error.code = message.error?.code || 'EXTENSION_ERROR'
       error.retryable = message.error?.retryable ?? errorRetryable(error.code)
-      error.details = message.error?.details || null
+      // 失败详情里带上 diagnose 指针：拿到 id 就能查当时的现场，不必重新复现。
+      error.details = withDiagnosePointer(message.error?.details || null, {
+        commandId: message.id,
+        code: error.code,
+        command: pending.command,
+      })
       // 扩展侧没写建议时用错误码表兜底：漏设建议会让 agent 只看到一句报错
       error.suggestedAction =
         message.error?.suggestedAction || describeErrorCode(error.code)?.action
@@ -584,7 +590,15 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
             'The relay cancelled the queued command; a running browser operation may still be finishing.',
         ) as ErrorWithCode
         timeoutError.code = 'COMMAND_TIMEOUT'
-        timeoutError.details = { commandId: id, command, deadlineAt }
+        // 超时同样给出 diagnose 指针：命令可能还在跑，先查现场再决定要不要重来。
+        timeoutError.details = withDiagnosePointer(
+          { commandId: id, command, deadlineAt },
+          {
+            commandId: id,
+            code: 'COMMAND_TIMEOUT',
+            command,
+          },
+        )
         timeoutError.suggestedAction = describeTimeoutAction(command, args, id)
         reject(timeoutError)
       }, budgetMs)

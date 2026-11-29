@@ -102,6 +102,7 @@ const FRAME_TARGET_COMMANDS = [
 const CONTROL_COMMANDS = [
   'batch',
   'command',
+  'diagnose',
   'downloads',
   'extension',
   'open',

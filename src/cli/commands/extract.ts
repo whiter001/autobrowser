@@ -11,6 +11,12 @@ import {
   type ExtractPageResult,
   type ExtractSpec,
 } from '../../core/extract.js'
+import {
+  describeItemQualityActual,
+  describeQualityFailures,
+  evaluateItemQuality,
+  QUALITY_GATE_FAILED,
+} from '../../core/quality.js'
 import { stripBom } from '../../core/text.js'
 import { isHelpToken } from '../help.js'
 import { parseOrThrow, throwCommandError } from './shared.js'
@@ -167,6 +173,36 @@ async function handleExtract(rest: string[], context: CommandContext): Promise<n
     throwCommandError(error)
   }
   const quality = buildExtractQuality(extracted)
+
+  // 闸门必须在写文件之前评估：断言失败时既不新建输出文件，也不覆盖已有文件。
+  if (spec.expect) {
+    const gate = evaluateItemQuality(extracted.items, spec.expect, {
+      invalidCount: extracted.invalidCount,
+    })
+    if (!gate.ok) {
+      context.writeResult({
+        ok: false,
+        error: {
+          code: QUALITY_GATE_FAILED,
+          message: `extract quality gate failed: ${describeQualityFailures(gate.failures)}`,
+          retryable: false,
+          suggestedAction:
+            'Fix the extracted data or relax the expect assertions in the extract spec, then run extract again; the output file was left untouched.',
+          details: {
+            expect: spec.expect,
+            actual: describeItemQualityActual(gate),
+          },
+        },
+        result: {
+          // 没有输出文件时把条目一起带回去，便于直接诊断是哪几行不达标。
+          ...(options.outputPath === undefined ? { items: extracted.items } : {}),
+          quality,
+          gate,
+        },
+      })
+      return 1
+    }
+  }
 
   if (options.outputPath === undefined) {
     context.writeResult({ ok: true, result: { items: extracted.items, quality } })

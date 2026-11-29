@@ -160,11 +160,13 @@ autobrowser status
 autobrowser console --level error
 autobrowser errors
 autobrowser actions list
+autobrowser diagnose <commandId>
 ```
 
 - `console` 和 `errors` 支持 `--page`、`--page-size`、`--since <timestamp>` 和 `--all-epochs`；`--level` 会连带包含更严重级别的消息，`console clear` / `errors clear` 清空缓冲。
 - `actions` 是有界动作时间线，记录命令、目标、耗时和错误，但**不保存参数值**，密码、脚本、cookie 不会进入日志。
 - 命令超时或页面无响应时，先用 `status` 看控制面，再配合 `command list` 判断是命令还在跑还是已经卡死。恢复顺序是 `tab list` → `target clear` → 重新 `snapshot`，不要连续重试堆积命令。
+- `diagnose <commandId>` 一次聚合原命令时间窗内的动作、console error、页面异常和网络错误，并用 `current` 单独报告查询时的页面状态。它不重放命令；默认输出有界且脱敏，不含 DOM 正文、请求头或响应体。`--output <path>` 可保存完整诊断 JSON。
 
 录制类命令会把大块数据落盘，避免整段进模型上下文：
 
@@ -212,6 +214,8 @@ autobrowser feed collect 'article' --limit 50 --dedupe url --max-scrolls 20
 - 旧的 version 1 checkpoint 在 resume 时一次性迁移成 version 2（以 `checkpoint.items` 为准重写输出），之后只追加。
 - 失败会带上失败页和原因，结果里带 `suggestedAction`；checkpoint 不保存 cookie 或 token，但输出文件可能包含页面敏感数据，妥善保管。
 - 没有匹配到数据时返回 `NETWORK_DATA_NOT_FOUND`，先检查请求链、`urlPattern` 和 `itemsPath`，不要伪造 DOM 结果；`collect` 当前只支持 Chromium 扩展通道。
+- 可选 `expect.page` 在追加前检查本页原始候选：`minItems`、`nonEmpty`、`pattern`、`range`。失败不写输出、不推进 checkpoint、不提交本页去重键，修复后可以 resume。
+- 可选 `expect.final` 在完成后流式检查整个输出：`totalMinItems`、`uniqueBy`、逐字段 `maxMissingRatio`。质量失败不破坏 completed 或已有数据；completed 状态的 resume 会重新评价最终断言，无最终断言时仍是 no-op。
 
 ## 结构化字段提取（extract）
 
@@ -240,6 +244,7 @@ autobrowser extract ./spec.json --output items.jsonl
 - 无 `--output` 时返回 `items` 与 `quality`；有 `--output` 时只写有效 items 的 JSONL，stdout 只含 `path`、`itemCount` 与 `quality`。
 - `quality` 含 `matchedCount`、`scannedCount`、`itemCount`、`invalidCount`、`missingFields`、有界 `errors`（最多 20 条，含 `rowIndex/field/code/message`）、`totalErrorCount` 和 `errorsTruncated`。
 - 空匹配是成功（`items: []`、`matchedCount: 0`）；`--dry-run` 不能与 `--output` 同用，相对路径按调用方 cwd 解析。
+- 可选 `expect` 声明 `minItems`、`maxInvalidRatio`、`nonEmpty`、`pattern`、`range`，字段支持点路径。任何闸门失败都返回 `QUALITY_GATE_FAILED`，不会新建或覆盖输出；`--dry-run` 同样执行断言，可用于验证规则。
 
 ## 可执行的命名配方（recipe）
 

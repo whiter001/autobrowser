@@ -12,6 +12,13 @@ const HISTORY_LIMIT = 500
 const LATE_RESULT_LIMIT = 25
 /** 淘汰 id 只用于区分“明确淘汰”和“未知 id”，有界保留避免存储无限增长 */
 const EVICTED_ID_LIMIT = 1000
+/**
+ * 未进入 FIFO 的失败历史上限。
+ *
+ * 入队前失败（对话框阻塞、workspace/目标解析）与控制面 skipQueue 失败不会进命令队列，
+ * 但 agent 仍然拿着这些命令的 id 来 diagnose；它们必须另有地方可查。
+ */
+const FAILURE_HISTORY_LIMIT = 200
 
 interface CommandQueueEntry {
   id: string
@@ -38,10 +45,29 @@ interface CommandQueueEntry {
   deadlineAt: string | null
   finishedAt: string | null
   error: string | null
+  /** 失败错误码；命令队列本身只记消息，失败历史会带上原始错误码 */
+  errorCode?: string | null
   /** 仅迟到完成时保留结果，避免正常历史额外持有大快照 */
   result?: unknown
   /** 迟到结果因超出保留上限被裁掉；条目本身仍可查询 */
   resultEvicted?: boolean
+}
+
+/**
+ * 没有进入 FIFO 的失败记录。
+ *
+ * 只保存安全元数据：命令 id、命令名、workspace、目标 key 与时间，不含任何参数。
+ */
+export interface CommandFailureRecord {
+  id: string
+  /** 失败时的目标 key（tab:<tabId> 或 default） */
+  key: string
+  command: string
+  workspace?: string | null
+  requestedAt?: string
+  receivedAt?: string
+  error: string | null
+  errorCode?: string | null
 }
 
 export interface CommandQueueDiagnostics {
@@ -73,6 +99,10 @@ export interface CommandQueue {
   cancel: (id: string) => boolean
   reset: (key: string) => number
   list: () => CommandQueueEntry[]
+  /** 记录没有进入 FIFO 的失败（入队前失败、控制面 skipQueue 失败） */
+  recordFailure: (failure: CommandFailureRecord) => void
+  /** 读取没有进入 FIFO 的失败记录；与 list() 分开，避免改变命令历史的语义 */
+  failures: () => CommandQueueEntry[]
   diagnostics: () => CommandQueueDiagnostics
   wasEvicted: (id: string) => boolean
   ready: () => Promise<void>
@@ -90,6 +120,8 @@ interface CommandQueueOptions {
 
 interface PersistedCommandHistory {
   commands?: unknown
+  /** 未进入 FIFO 的失败记录；旧版本存储没有这个字段，缺失时按空清单处理 */
+  failures?: unknown
   /** 旧版本存储没有这两个字段；缺失时按空清单处理 */
   evictedIds?: unknown
   evictedCount?: unknown
@@ -111,6 +143,8 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
   const queues = new Map<string, QueueItem[]>()
   const itemsById = new Map<string, QueueItem>()
   const history: CommandQueueEntry[] = []
+  /** 未进入 FIFO 的失败：与命令历史分开保存，不覆盖原时间线 */
+  const failures: CommandQueueEntry[] = []
   const evictedIds: string[] = []
   const storageKey = options.storageKey || 'autobrowser.command-history.v1'
   const storage = options.storage
@@ -157,6 +191,45 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
     }
   }
 
+  /**
+   * 记录没有进入 FIFO 的失败。
+   *
+   * 失败历史与命令历史分开：已入队的失败由命令历史负责，这里只补上
+   * 入队前失败与控制面 skipQueue 失败，两边不会重复也不会互相覆盖。
+   */
+  function recordFailure(failure: CommandFailureRecord): void {
+    const now = new Date().toISOString()
+    const entry: CommandQueueEntry = {
+      id: failure.id,
+      key: failure.key,
+      command: failure.command,
+      workspace: failure.workspace ?? null,
+      ...(failure.requestedAt !== undefined ? { requestedAt: failure.requestedAt } : {}),
+      ...(failure.receivedAt !== undefined ? { receivedAt: failure.receivedAt } : {}),
+      state: 'failed',
+      enqueuedAt: now,
+      startedAt: now,
+      deadlineAt: null,
+      finishedAt: now,
+      error: failure.error ?? null,
+      ...(failure.errorCode !== undefined ? { errorCode: failure.errorCode } : {}),
+    }
+
+    const existing = failures.findIndex((candidate) => candidate.id === entry.id)
+    if (existing >= 0) {
+      failures[existing] = entry
+    } else {
+      failures.push(entry)
+    }
+
+    while (failures.length > FAILURE_HISTORY_LIMIT) {
+      const oldest = failures.shift()
+      if (oldest) recordEviction(oldest.id)
+    }
+
+    persist()
+  }
+
   function wasEvicted(id: string): boolean {
     return evictedIds.includes(id)
   }
@@ -166,7 +239,12 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
     persistChain = persistChain.then(async () => {
       try {
         await storage.set({
-          [storageKey]: { commands: list(), evictedIds: [...evictedIds], evictedCount },
+          [storageKey]: {
+            commands: list(),
+            failures: failureEntries(),
+            evictedIds: [...evictedIds],
+            evictedCount,
+          },
         })
         lastPersistError = null
         lastPersistedAt = new Date().toISOString()
@@ -220,6 +298,19 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
           // 旧版本按 100 条裁剪过；这里统一按当前上限补齐，并将被裁的 id 计入淘汰清单
           trimHistory()
           restoredCount = history.length
+          // 失败历史是后加的字段，旧记录没有它时按空清单处理
+          if (Array.isArray(value.failures)) {
+            for (const candidate of value.failures) {
+              if (!candidate || typeof candidate !== 'object') continue
+              const entry = candidate as CommandQueueEntry
+              if (typeof entry.id !== 'string' || typeof entry.key !== 'string') continue
+              failures.push(entry)
+            }
+            while (failures.length > FAILURE_HISTORY_LIMIT) {
+              const oldest = failures.shift()
+              if (oldest) recordEviction(oldest.id)
+            }
+          }
         })
         // 恢复失败只进诊断，不能让整个队列不可用：后续 enqueue 仍要能执行
         .catch((error: unknown) => {
@@ -411,11 +502,18 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
     return [...active, ...history]
   }
 
+  /** 失败记录副本；调用方拿不到内部数组，避免误改历史。 */
+  function failureEntries(): CommandQueueEntry[] {
+    return failures.map((entry) => ({ ...entry }))
+  }
+
   return {
     enqueue,
     cancel,
     reset,
     list,
+    recordFailure,
+    failures: failureEntries,
     diagnostics,
     wasEvicted,
     ready: async () => await restoration,

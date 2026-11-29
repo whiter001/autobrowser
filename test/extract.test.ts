@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {
@@ -690,6 +690,15 @@ async function withTempDir(run: (dir: string) => Promise<void>): Promise<void> {
   }
 }
 
+async function fileExists(filePath: string): Promise<boolean> {
+  try {
+    await stat(filePath)
+    return true
+  } catch {
+    return false
+  }
+}
+
 async function writeSpec(dir: string, value: unknown): Promise<string> {
   const specPath = path.join(dir, 'spec.json')
   await writeFile(specPath, JSON.stringify(value), 'utf8')
@@ -950,6 +959,169 @@ describe('extract CLI', () => {
       expect(quality.errors).toHaveLength(EXTRACT_MAX_ERRORS)
       expect(quality.totalErrorCount).toBe(25)
       expect(quality.errorsTruncated).toBe(true)
+    })
+  })
+})
+
+// ---------- 数据质量闸门 ----------
+
+describe('extract 数据质量闸门', () => {
+  test('spec 里的 expect 被规范化并保留', () => {
+    const spec = normalizeExtractSpec({
+      itemSelector: 'li',
+      fields: { name: {} },
+      expect: { minItems: 2, nonEmpty: ['name'], pattern: { name: '^W' } },
+    })
+    expect(spec.expect).toEqual({
+      minItems: 2,
+      nonEmpty: ['name'],
+      pattern: { name: '^W' },
+    })
+  })
+
+  test('非法 expect 让 spec 校验失败', () => {
+    const invalid: unknown[] = [
+      { minItems: -1 },
+      { maxInvalidRatio: 2 },
+      { pattern: { name: '([' } },
+      { nope: 1 },
+      { nonEmpty: ['__proto__'] },
+    ]
+    for (const assertions of invalid) {
+      expect(() =>
+        normalizeExtractSpec({ itemSelector: 'li', fields: { name: {} }, expect: assertions }),
+      ).toThrow()
+    }
+  })
+
+  test('断言不通过时退出 1 并返回 QUALITY_GATE_FAILED', async () => {
+    await withTempDir(async (dir) => {
+      const specPath = await writeSpec(dir, {
+        ...SAMPLE_SPEC,
+        expect: { minItems: 5 },
+      })
+      const result = await runCli([...SERVER_ARGS, 'extract', specPath], evalPayload(SAMPLE_RESULT))
+
+      expect(result.exitCode).toBe(1)
+      const payload = JSON.parse(result.stdout) as {
+        ok: boolean
+        error: { code: string; details: { expect: unknown; actual: Record<string, unknown> } }
+        result: { items: unknown[]; quality: unknown; gate: { ok: boolean } }
+      }
+      expect(payload.ok).toBe(false)
+      expect(payload.error.code).toBe('QUALITY_GATE_FAILED')
+      expect(payload.error.details.expect).toEqual({ minItems: 5 })
+      expect(payload.error.details.actual).toMatchObject({ itemCount: 2 })
+      expect(Array.isArray(payload.error.details.actual.failures)).toBe(true)
+      // 无 output 时把条目与闸门结果一起带回来，便于直接诊断
+      expect(payload.result.items).toEqual(SAMPLE_RESULT.items)
+      expect(payload.result.gate.ok).toBe(false)
+    })
+  })
+
+  test('断言不通过时不写输出文件', async () => {
+    await withTempDir(async (dir) => {
+      const specPath = await writeSpec(dir, {
+        ...SAMPLE_SPEC,
+        expect: { minItems: 5 },
+      })
+      const outputPath = path.join(dir, 'out', 'items.jsonl')
+      const result = await runCli(
+        [...SERVER_ARGS, 'extract', specPath, '--output', outputPath],
+        evalPayload(SAMPLE_RESULT),
+      )
+
+      expect(result.exitCode).toBe(1)
+      expect(cliErrorPayload(result.stdout).error.code).toBe('QUALITY_GATE_FAILED')
+      expect(await fileExists(outputPath)).toBe(false)
+    })
+  })
+
+  test('断言不通过时已有输出文件保持原样', async () => {
+    await withTempDir(async (dir) => {
+      const outputPath = path.join(dir, 'items.jsonl')
+      const original = `${JSON.stringify({ name: 'old' })}\n`
+      await writeFile(outputPath, original, 'utf8')
+
+      const specPath = await writeSpec(dir, {
+        ...SAMPLE_SPEC,
+        expect: { minItems: 5 },
+      })
+      const result = await runCli(
+        [...SERVER_ARGS, 'extract', specPath, '--output', outputPath],
+        evalPayload(SAMPLE_RESULT),
+      )
+
+      expect(result.exitCode).toBe(1)
+      expect(await readFile(outputPath, 'utf8')).toBe(original)
+    })
+  })
+
+  test('dry-run 同样执行闸门', async () => {
+    await withTempDir(async (dir) => {
+      const specPath = await writeSpec(dir, {
+        ...SAMPLE_SPEC,
+        expect: { minItems: 5 },
+      })
+      const result = await runCli(
+        [...SERVER_ARGS, 'extract', specPath, '--dry-run'],
+        evalPayload(SAMPLE_RESULT),
+      )
+
+      expect(result.exitCode).toBe(1)
+      expect(cliErrorPayload(result.stdout).error.code).toBe('QUALITY_GATE_FAILED')
+    })
+  })
+
+  test('断言通过时照常写出 JSONL', async () => {
+    await withTempDir(async (dir) => {
+      const specPath = await writeSpec(dir, {
+        ...SAMPLE_SPEC,
+        expect: { minItems: 2, nonEmpty: ['name'], pattern: { name: '^[AB]$' } },
+      })
+      const outputPath = path.join(dir, 'items.jsonl')
+      const result = await runCli(
+        [...SERVER_ARGS, 'extract', specPath, '--output', outputPath],
+        evalPayload(SAMPLE_RESULT),
+      )
+
+      expect(result.exitCode).toBe(0)
+      const payload = JSON.parse(result.stdout) as { ok: boolean; result: { itemCount: number } }
+      expect(payload.ok).toBe(true)
+      expect(payload.result.itemCount).toBe(2)
+      expect((await readFile(outputPath, 'utf8')).trim().split('\n')).toHaveLength(2)
+    })
+  })
+
+  test('maxInvalidRatio 用无效条目占比判定', async () => {
+    await withTempDir(async (dir) => {
+      const specPath = await writeSpec(dir, {
+        ...SAMPLE_SPEC,
+        expect: { maxInvalidRatio: 0.1 },
+      })
+      const result = await runCli(
+        [...SERVER_ARGS, 'extract', specPath],
+        evalPayload({ ...SAMPLE_RESULT, invalidCount: 3 }),
+      )
+
+      expect(result.exitCode).toBe(1)
+      const payload = JSON.parse(result.stdout) as {
+        error: { code: string; details: { actual: { invalidRatio: number } } }
+      }
+      expect(payload.error.code).toBe('QUALITY_GATE_FAILED')
+      expect(payload.error.details.actual.invalidRatio).toBeCloseTo(3 / 5)
+    })
+  })
+
+  test('没有 expect 时响应结构保持不变', async () => {
+    await withTempDir(async (dir) => {
+      const specPath = await writeSpec(dir, SAMPLE_SPEC)
+      const result = await runCli([...SERVER_ARGS, 'extract', specPath], evalPayload(SAMPLE_RESULT))
+
+      expect(result.exitCode).toBe(0)
+      const payload = JSON.parse(result.stdout) as { result: Record<string, unknown> }
+      expect(payload.result.gate).toBeUndefined()
+      expect(payload.result.quality).toBeDefined()
     })
   })
 })

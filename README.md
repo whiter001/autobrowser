@@ -103,6 +103,8 @@ autobrowser recipe verify daily-check --arg user=alice
 
 `extract` 按 JSON spec 静态读取 DOM，返回 `items` 与 `quality`。`feed` 采虚拟列表卡片，含 `author`/`handle`/`time`/`text`/`url`/`mediaUrls`/`adapter` 等字段。`collect` 每页只把新条目追加到 JSONL，checkpoint 只保留 `spec`/`status`/`nextUrl`/`nextPage`/`failures`/`itemCount`；中断后 `resume` 流式重建去重集合，不会重写已有数据。`recipe run` 只执行，`recipe verify` 真实执行并固化 `lastVerified`。
 
+采集 spec 可声明质量闸门：extract 的 `expect` 支持 `minItems`/`maxInvalidRatio`/`nonEmpty`/`pattern`/`range`；collect 用 `expect.page` 在追加前检查原始候选，用 `expect.final` 检查累计条数、唯一键和字段缺失率。失败返回 `QUALITY_GATE_FAILED`，不会把不达标数据当作成功结果。
+
 ### 多标签与收尾
 
 ```bash
@@ -150,6 +152,7 @@ autobrowser console --level error
 autobrowser errors
 autobrowser command list
 autobrowser command status <id>
+autobrowser diagnose <id>             # 聚合该命令的失败现场，不重放
 autobrowser screenshot ./shot.png --full
 autobrowser tracing start && autobrowser tracing stop ./trace.json
 autobrowser video start && autobrowser video stop ./out.webm

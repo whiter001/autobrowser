@@ -351,6 +351,16 @@ export const HELP_ROOT: HelpNode = helpNode(
       ],
     ),
     helpNode(
+      'diagnose',
+      '按命令 id 聚合失败现场的日志与当前页面状态，不重放原命令。',
+      'autobrowser diagnose <commandId> [--output <path>]',
+      [
+        '默认只返回有界的命令元数据、错误日志和脱敏 URL；不包含请求头、响应体或 DOM 正文。',
+        'atFailure 是命令时间窗内的历史证据，current 是查询时的实时状态，两者不能混为一谈。',
+        '--output <path>  把完整诊断 JSON 写入文件，stdout 只返回路径和字节数摘要。',
+      ],
+    ),
+    helpNode(
       'open',
       '导航到指定 URL。',
       'autobrowser open <url> [--wait-until <mode>] [--settle-timeout <ms>] [--dom-quiet-ms <ms>] [--wait-for url <pattern>|selector <sel>] [--timeout-ms <ms>]',
@@ -503,7 +513,9 @@ export const HELP_ROOT: HelpNode = helpNode(
       '运行可恢复的结构化采集，支持 feed 或 network 优先模式，输出追加式 JSONL 并使用小型检查点。',
       'autobrowser collect <run|resume> <spec-or-checkpoint.json>',
       [
-        'Spec：{name, mode:"feed"|"network", startUrl?, output, maxPages?, feed?|network?}。',
+        'Spec：{name, mode:"feed"|"network", startUrl?, output, maxPages?, feed?|network?, expect?}。',
+        'expect.page 支持 minItems/nonEmpty/pattern/range，在原始候选集上评估；失败时不追加输出、不推进 checkpoint、不提交本页去重键，resume 可重试。',
+        'expect.final 支持 totalMinItems/uniqueBy/maxMissingRatio；完成后流式检查整个输出，质量失败仍保留 completed 与已有数据，resume 会重新评估最终断言。',
         'feed 选项：selector/limit/dedupe/maxScrolls/pauseMs/stallRounds/nextSelector/waitTimeoutMs。',
         'feed 用 nextSelector 翻页时：点击前先捕获列表签名，点击后等待签名变化（同步替换整列表也能立刻判定成功）；签名读不到会报错并停在当前页，不会盲推进游标。',
         'network 选项：urlPattern/itemsPath/nextPath；读取真实的 JSON 响应体并跟随下一页游标。',
@@ -514,7 +526,7 @@ export const HELP_ROOT: HelpNode = helpNode(
         '中间出现损坏的 JSON 记录会报 COLLECT_OUTPUT_CORRUPT 并且不推进检查点；输出文件缺失但检查点已记录条目时报 COLLECT_OUTPUT_MISSING；输出的有效记录少于检查点记录的条目数时报 COLLECT_OUTPUT_TRUNCATED。三种情况都不会静默缩小区重基线。',
         '检查点本身损坏（例如 version 2 缺少 itemCount）时报 INVALID_COLLECT_CHECKPOINT，不会替你猜默认值。',
         '旧的 version 1 检查点在 resume 时会一次性迁移成 version 2：以 checkpoint.items 为准重写输出文件，之后只追加。',
-        '失败会保留上下文并给出 suggestedAction；resume 可在不重复条目的情况下继续，完成态 resume 是 no-op。',
+        '失败会保留上下文并给出 suggestedAction；resume 可在不重复条目的情况下继续。无 expect.final 时完成态 resume 是 no-op；有最终断言时会重新检查完整输出。',
         '页面结果可能包含敏感数据；检查点绝不包含 cookie 或令牌。目前需要 Chromium 扩展。',
       ],
     ),
@@ -569,7 +581,8 @@ export const HELP_ROOT: HelpNode = helpNode(
       '按 spec 从当前页面静态提取结构化记录，返回质量报告或写出 JSONL。',
       'autobrowser extract <spec.json> [--output <file.jsonl>] [--dry-run] [--limit <1..10000>]',
       [
-        'Spec：{itemSelector, fields:{name:{selector?, attr?, type?, required?}}, limit?}；type 为 text|string|number|boolean|url|html，默认 text。',
+        'Spec：{itemSelector, fields:{name:{selector?, attr?, type?, required?}}, limit?, expect?}；type 为 text|string|number|boolean|url|html，默认 text。',
+        'expect 支持 minItems/maxInvalidRatio/nonEmpty/pattern/range；字段名支持点路径。闸门失败返回 QUALITY_GATE_FAILED，不写或覆盖输出文件；--dry-run 也执行闸门。',
         'selector 省略时在 item 根元素上取值；attr 读取属性；html 读取 outerHTML；url 基于 document.baseURI 转绝对地址。',
         'required 字段缺失或类型非法（number/boolean/url）会让该行作废；缺失的字段计入 missingFields，非法值写 null 并记录 FIELD_TYPE_INVALID（不算缺失）。',
         '--dry-run 默认只取前 5 条且不能与 --output 同用；显式 --limit 覆盖 dry-run 条数，也覆盖 spec 里的 limit。',

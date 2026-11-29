@@ -42,7 +42,7 @@ const GROUP_LOADERS: Record<string, GroupLoader> = {
 const COMMAND_GROUPS: Record<string, string[]> = {
   batch: ['batch'],
   collect: ['collect'],
-  diagnostics: ['tracing', 'video', 'actions'],
+  diagnostics: ['tracing', 'video', 'actions', 'diagnose'],
   elements: [
     'click',
     'dblclick',

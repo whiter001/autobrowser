@@ -6,6 +6,8 @@
  * 脚本只读取 DOM，不点击、不提交、不发请求。
  */
 
+import { normalizeExtractExpect, type QualityItemExpect } from './quality.js'
+
 export const EXTRACT_MAX_LIMIT = 10_000
 
 /** --dry-run 未显式给 --limit 时只扫描前 5 个 item。 */
@@ -31,6 +33,8 @@ export interface ExtractSpec {
   itemSelector: string
   fields: Record<string, ExtractFieldSpec>
   limit?: number
+  /** 数据质量闸门断言；省略时 extract 的行为与之前完全一致。 */
+  expect?: QualityItemExpect
 }
 
 export interface ExtractFieldError {
@@ -63,7 +67,7 @@ export interface ExtractQuality {
 }
 
 const FIELD_KEYS = new Set(['selector', 'attr', 'type', 'required'])
-const SPEC_KEYS = new Set(['itemSelector', 'fields', 'limit'])
+const SPEC_KEYS = new Set(['itemSelector', 'fields', 'limit', 'expect'])
 const FORBIDDEN_FIELD_NAMES = new Set(['__proto__', 'prototype', 'constructor'])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -155,7 +159,14 @@ export function normalizeExtractSpec(value: unknown): ExtractSpec {
     limit = value.limit
   }
 
-  return { itemSelector, fields, ...(limit !== undefined ? { limit } : {}) }
+  const expect = value.expect === undefined ? undefined : normalizeExtractExpect(value.expect)
+
+  return {
+    itemSelector,
+    fields,
+    ...(limit !== undefined ? { limit } : {}),
+    ...(expect !== undefined ? { expect } : {}),
+  }
 }
 
 /**

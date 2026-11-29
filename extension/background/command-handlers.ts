@@ -312,7 +312,7 @@ export function createCommandHandlers({
   }
 
   register(['extension', 'status'], async ({ scope }) => await handleTabsCommand(scope))
-  register(['actions', 'tracing', 'video'], async ({ scope }) => {
+  register(['actions', 'tracing', 'video', 'diagnose'], async ({ scope }) => {
     return await handleDiagnosticsCommand(scope)
   })
   register(
