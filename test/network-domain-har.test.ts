@@ -145,6 +145,8 @@ describe('network domain HAR export', () => {
       sendDebuggerCommand: async () => ({}) as never,
     })
     const old = await network.startHar(1)
+    // 同一时刻只允许一个活动 capture：先按旧 captureId 停止，才能开始新的 capture。
+    await network.stopHar({ captureId: old.captureId as string })
     const { captureId } = (await network.startHar(1, { maxRequests: 3 })) as { captureId: string }
     for (const [index, url] of ['excluded', 'b', 'a', 'b'].entries()) {
       await network.handleEvent({ tabId: 1 }, 'Network.requestWillBeSent', {
@@ -169,6 +171,225 @@ describe('network domain HAR export', () => {
     })
     await expect(network.stopHar({ captureId })).rejects.toThrow('not recording')
     expect((await network.stopHar()).urls).toBeUndefined()
+  })
+
+  test('second start is rejected while a capture is active and leaves the original capture intact', async () => {
+    const state = createExtensionState(57978)
+    const network = createNetworkDomain({
+      state,
+      getTargetTab: async () => ({ id: 1 }) as never,
+      sendRawDebuggerCommand: async () => ({}) as never,
+      sendDebuggerCommand: async () => ({}) as never,
+    })
+    const first = (await network.startHar(1)) as { captureId: string }
+    await network.handleEvent({ tabId: 1 }, 'Network.requestWillBeSent', {
+      requestId: 'r0',
+      request: { url: 'https://example.com/first', method: 'GET' },
+    })
+
+    let busy: (Error & { code?: string; details?: unknown; suggestedAction?: string }) | null = null
+    try {
+      await network.startHar(1, { maxRequests: 3 })
+    } catch (error) {
+      busy = error as typeof busy
+    }
+    expect(busy).not.toBeNull()
+    expect(busy!.code).toBe('HAR_CAPTURE_BUSY')
+    expect(busy!.details).toMatchObject({ captureId: first.captureId, captureTabId: 1 })
+    expect(busy!.suggestedAction).toContain(`network har stop --capture-id ${first.captureId}`)
+    expect(busy!.suggestedAction).toContain('Only if this workflow owns that capture')
+    expect(busy!.suggestedAction).toContain("never stop another workflow's capture")
+
+    // 被拒绝的 start 不能影响原 capture：仍在录制，captureId 与导出窗口都没变。
+    expect(state.network.harRecording).toBe(true)
+    expect(await network.getHarStatus()).toMatchObject({
+      recording: true,
+      captureId: first.captureId,
+      captureTabId: 1,
+      captureRequestCount: 1,
+    })
+
+    // 后续 stop 仍然只认原 captureId，原 capture 的请求照常导出。
+    const stopped = await network.stopHar({ captureId: first.captureId })
+    expect(stopped).toMatchObject({
+      recording: false,
+      captureId: first.captureId,
+      requestCount: 1,
+    })
+  })
+
+  test('concurrent starts on different tabs cannot both pass the busy check', async () => {
+    const state = createExtensionState(57978)
+    let enableCalls = 0
+    let releaseFirstEnable!: () => void
+    const firstEnable = new Promise<void>((resolve) => {
+      releaseFirstEnable = resolve
+    })
+    const checkpointWrites: Array<Record<string, unknown>> = []
+    const network = createNetworkDomain({
+      state,
+      getTargetTab: async (tabId) => ({ id: Number(tabId) }) as never,
+      sendRawDebuggerCommand: async () => ({}) as never,
+      sendDebuggerCommand: async () => {
+        enableCalls += 1
+        if (enableCalls === 1) await firstEnable
+        return {} as never
+      },
+      storageLocalSet: async (items: Record<string, unknown>) => {
+        checkpointWrites.push(items)
+      },
+    })
+
+    const firstStart = network.startHar(1)
+    const secondStart = network.startHar(2)
+    releaseFirstEnable()
+    const [first, second] = await Promise.allSettled([firstStart, secondStart])
+
+    expect(first.status).toBe('fulfilled')
+    expect(second.status).toBe('rejected')
+    if (first.status !== 'fulfilled' || second.status !== 'rejected') {
+      throw new Error('expected exactly one successful HAR start')
+    }
+    const busy = second.reason as Error & {
+      code?: string
+      details?: unknown
+      suggestedAction?: string
+    }
+    expect(busy.code).toBe('HAR_CAPTURE_BUSY')
+    expect(busy.details).toMatchObject({ captureId: first.value.captureId, captureTabId: 1 })
+    expect(enableCalls).toBe(1)
+    expect(checkpointWrites).toHaveLength(1)
+    expect(await network.getHarStatus()).toMatchObject({
+      recording: true,
+      captureId: first.value.captureId,
+      captureTabId: 1,
+    })
+    await network.stopHar({ captureId: first.value.captureId as string })
+  })
+
+  test('a failed start releases the global lock for an already queued start', async () => {
+    let targetLookups = 0
+    const network = createNetworkDomain({
+      state: createExtensionState(57978),
+      getTargetTab: async () => {
+        targetLookups += 1
+        if (targetLookups === 1) throw new Error('target lookup failed')
+        return { id: 2 } as never
+      },
+      sendRawDebuggerCommand: async () => ({}) as never,
+      sendDebuggerCommand: async () => ({}) as never,
+    })
+
+    const firstStart = network.startHar(1)
+    const secondStart = network.startHar(2)
+    const [first, second] = await Promise.allSettled([firstStart, secondStart])
+    expect(first.status).toBe('rejected')
+    expect(second.status).toBe('fulfilled')
+    if (second.status !== 'fulfilled') throw new Error('queued start should succeed')
+    expect(second.value).toMatchObject({ recording: true, captureTabId: 2 })
+    await network.stopHar({ captureId: second.value.captureId as string })
+  })
+
+  test('start checkpoint failure still returns the live capture identity', async () => {
+    const network = createNetworkDomain({
+      state: createExtensionState(57978),
+      getTargetTab: async () => ({ id: 1 }) as never,
+      sendRawDebuggerCommand: async () => ({}) as never,
+      sendDebuggerCommand: async () => ({}) as never,
+      storageLocalSet: async () => {
+        throw new Error('checkpoint quota exceeded')
+      },
+    })
+
+    const started = (await network.startHar(1)) as {
+      captureId: string
+      checkpoint: { saved: boolean; error?: string }
+      suggestedAction?: string
+    }
+    expect(started.captureId).toBeString()
+    expect(started.checkpoint).toMatchObject({
+      saved: false,
+      error: 'checkpoint quota exceeded',
+    })
+    expect(started.suggestedAction).toContain('Keep the returned captureId')
+    expect(await network.getHarStatus()).toMatchObject({
+      recording: true,
+      captureId: started.captureId,
+      captureTabId: 1,
+    })
+
+    await expect(network.startHar(2)).rejects.toMatchObject({
+      code: 'HAR_CAPTURE_BUSY',
+      details: { captureId: started.captureId, captureTabId: 1 },
+    })
+    await expect(network.stopHar({ captureId: started.captureId })).resolves.toMatchObject({
+      recording: false,
+      captureId: started.captureId,
+      checkpoint: { saved: false, error: 'checkpoint quota exceeded' },
+    })
+  })
+
+  test('start is rejected for a legacy active capture without a public captureId', async () => {
+    const state = createExtensionState(57978)
+    state.network.harRecording = true
+    const network = createNetworkDomain({
+      state,
+      getTargetTab: async () => ({ id: 1 }) as never,
+      sendRawDebuggerCommand: async () => ({}) as never,
+      sendDebuggerCommand: async () => ({}) as never,
+    })
+
+    let busy: (Error & { code?: string; details?: unknown; suggestedAction?: string }) | null = null
+    try {
+      await network.startHar(1)
+    } catch (error) {
+      busy = error as typeof busy
+    }
+    expect(busy).not.toBeNull()
+    expect(busy!.code).toBe('HAR_CAPTURE_BUSY')
+    expect(busy!.details).toMatchObject({ captureId: null })
+    expect(busy!.suggestedAction).toContain('network har stop')
+    expect(busy!.suggestedAction).toContain('Only if this workflow owns that legacy capture')
+    expect(busy!.suggestedAction).toContain("never stop another workflow's capture")
+    expect(state.network.harRecording).toBe(true)
+  })
+
+  test('start is allowed when only a stale checkpoint remains and no capture is active', async () => {
+    const stored: Record<string, unknown> = {}
+    const storage = {
+      storageLocalSet: async (items: Record<string, unknown>) => {
+        Object.assign(stored, items)
+      },
+      storageLocalGet: async (key: string) => ({ [key]: stored[key] }),
+    }
+    const first = createNetworkDomain({
+      state: createExtensionState(57978),
+      getTargetTab: async () => ({ id: 1 }) as never,
+      sendRawDebuggerCommand: async () => ({}) as never,
+      sendDebuggerCommand: async () => ({}) as never,
+      ...storage,
+    })
+    await first.startHar(1)
+
+    // 模拟扩展运行态重建：内存里没有活动 capture，只剩落盘的 stale checkpoint。
+    const recreated = createNetworkDomain({
+      state: createExtensionState(57978),
+      getTargetTab: async () => ({ id: 1 }) as never,
+      sendRawDebuggerCommand: async () => ({}) as never,
+      sendDebuggerCommand: async () => ({}) as never,
+      ...storage,
+    })
+    expect(await recreated.getHarStatus()).toMatchObject({
+      recording: false,
+      checkpoint: { recording: true, stale: true },
+    })
+
+    const started = (await recreated.startHar(1)) as { captureId: string }
+    expect(started.captureId).toBeString()
+    expect(await recreated.getHarStatus()).toMatchObject({
+      recording: true,
+      captureId: started.captureId,
+    })
   })
 
   test('unknown and legacy checkpoint capture IDs remain null', async () => {

@@ -132,9 +132,13 @@ describe('network body scheduler', () => {
     const { network, calls, request, flush } = harness()
     await network.startHar(1)
     await request('old-capture')
+    // 同一时刻只允许一个活动 capture：先停止旧 capture，新 capture 才能开始。
+    // 旧 capture 的 body 抓取仍在飞行中，stop 只在它落地后收尾。
+    const oldStop = network.stopHar()
     await network.startHar(1)
     calls[0]!.reject(new Error('Resource::kQuotaBytes quota exceeded'))
     await flush()
+    await oldStop
 
     expect(await network.getHarStatus()).toMatchObject({
       bodyCapture: { degraded: false, reason: null },
@@ -327,13 +331,18 @@ describe('network body scheduler', () => {
     })
   })
 
-  test('starting a new capture without stop excludes old pending work and late loadingFinished', async () => {
+  test('a new capture after stop excludes old pending work and late loadingFinished', async () => {
     const { state, network, calls, request } = harness()
     await request('before-capture', 1, false)
     await network.startHar(1, { maxBodyBytes: 2 })
     await request('old')
     await request('old-unfinished', 1, false)
     const oldRecord = state.network.requestMap.get('1:old')!
+    // 同一时刻只允许一个活动 capture：活动期间再次 start 会被拒绝，原 capture 不受影响。
+    await expect(network.startHar(2, { maxBodyBytes: 7 })).rejects.toThrow('already active')
+    expect(state.network.harRecording).toBe(true)
+    // 停止旧 capture 后才能开始新 capture；旧 capture 的 pending body 工作仍在飞行中。
+    const oldStop = network.stopHar()
     await network.startHar(2, { maxBodyBytes: 7 })
     await network.handleEvent({ tabId: 1 }, 'Network.loadingFinished', {
       requestId: 'old-unfinished',
@@ -352,6 +361,7 @@ describe('network body scheduler', () => {
     expect(state.network.pendingBodyFetches.size).toBe(1)
     calls[0]!.resolve({ body: 'old content' })
     await Promise.all(state.network.pendingBodyFetches)
+    await oldStop
     expect(oldRecord.responseBody).toBe('ol')
   })
 

@@ -146,6 +146,11 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     retryable: false,
     action: 'Check the file path, size limits and that the target input accepts uploads.',
   },
+  HAR_CAPTURE_BUSY: {
+    retryable: true,
+    action:
+      'Wait for the active capture owner to finish. Only if this workflow owns that capture, stop it with network har stop --capture-id <id> before starting another; never stop a capture owned by another workflow.',
+  },
   INVALID_ACTION: {
     retryable: false,
     action: "See 'autobrowser help <command>' for supported actions.",

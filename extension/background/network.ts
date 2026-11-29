@@ -244,6 +244,8 @@ export function createNetworkDomain({
   },
 }: NetworkDomainDependencies) {
   const captureController = createHarCaptureController({ state, storageLocalGet, storageLocalSet })
+  // 不同 tab 的命令队列彼此独立，HAR start 需要在这里全局串行，避免检查后互相覆盖。
+  let harStartTail: Promise<void> = Promise.resolve()
   const captureWindowCache = new WeakMap<
     object,
     { requestCount: number; members: Set<NetworkRequestRecord> }
@@ -974,27 +976,72 @@ export function createNetworkDomain({
       excludePattern?: string
     } = {},
   ): Promise<Record<string, unknown>> {
-    const tab = await getTargetTab(tabId)
-    bodyFetcher.resetBodyCapture()
-    await sendDebuggerCommand(tab.id, 'Network.enable', {})
-    state.network.harRecording = true
-    state.network.harStartedAt = new Date().toISOString()
-    state.network.harMaxRequests =
-      options.maxRequests === undefined ? DEFAULT_HAR_MAX_REQUESTS : options.maxRequests
-    state.network.harMaxBodyBytes =
-      options.maxBodyBytes === undefined ? DEFAULT_HAR_MAX_BODY_BYTES : options.maxBodyBytes
-    const session = captureController.createCapture(tab.id, options)
-    captureController.setCapture(session)
-    await captureController.writeHarCheckpoint()
-    return {
-      recording: true,
-      captureId: session.id,
-      captureTabId: tab.id,
-      includePattern: session.includePattern,
-      excludePattern: session.excludePattern,
-      startedAt: session.startedAt,
-      maxRequests: session.maxRequests,
-      maxBodyBytes: session.maxBodyBytes,
+    let releaseStart!: () => void
+    const previousStart = harStartTail
+    harStartTail = new Promise<void>((resolve) => {
+      releaseStart = resolve
+    })
+    try {
+      await previousStart
+      // busy 检查必须位于任何副作用之前；锁保证检查后到 capture 发布前不会被另一 tab 插队。
+      const activeCapture = captureController.getCapture()
+      if (state.network.harRecording && activeCapture) {
+        const activeCaptureId = captureController.getCaptureId(activeCapture)
+        throw Object.assign(
+          new Error(
+            activeCaptureId
+              ? `HAR capture is already active (captureId: ${activeCaptureId})`
+              : 'HAR capture is already active',
+          ),
+          {
+            code: 'HAR_CAPTURE_BUSY',
+            details: {
+              captureId: activeCaptureId,
+              captureTabId: activeCapture.tabId ?? null,
+            },
+            suggestedAction: activeCaptureId
+              ? `Wait for the capture owner to finish. Only if this workflow owns that capture, run network har stop --capture-id ${activeCaptureId} before starting a new capture; never stop another workflow's capture.`
+              : "Wait for the capture owner to finish. Only if this workflow owns that legacy capture, run network har stop before starting a new capture; never stop another workflow's capture.",
+          },
+        )
+      }
+      const tab = await getTargetTab(tabId)
+      bodyFetcher.resetBodyCapture()
+      await sendDebuggerCommand(tab.id, 'Network.enable', {})
+      state.network.harRecording = true
+      state.network.harStartedAt = new Date().toISOString()
+      state.network.harMaxRequests =
+        options.maxRequests === undefined ? DEFAULT_HAR_MAX_REQUESTS : options.maxRequests
+      state.network.harMaxBodyBytes =
+        options.maxBodyBytes === undefined ? DEFAULT_HAR_MAX_BODY_BYTES : options.maxBodyBytes
+      const session = captureController.createCapture(tab.id, options)
+      captureController.setCapture(session)
+      // capture 已经生效，checkpoint 失败不能伪装成 start 失败而让调用方丢失 captureId。
+      let checkpointError: string | null = null
+      try {
+        await captureController.writeHarCheckpoint()
+      } catch (error) {
+        checkpointError = error instanceof Error ? error.message : String(error)
+      }
+      return {
+        recording: true,
+        captureId: session.id,
+        captureTabId: tab.id,
+        includePattern: session.includePattern,
+        excludePattern: session.excludePattern,
+        startedAt: session.startedAt,
+        maxRequests: session.maxRequests,
+        maxBodyBytes: session.maxBodyBytes,
+        checkpoint: checkpointError ? { saved: false, error: checkpointError } : { saved: true },
+        ...(checkpointError
+          ? {
+              suggestedAction:
+                'HAR capture started, but its recovery checkpoint could not be saved. Keep the returned captureId and stop the capture normally when finished.',
+            }
+          : {}),
+      }
+    } finally {
+      releaseStart()
     }
   }
 
