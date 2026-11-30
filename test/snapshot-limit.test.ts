@@ -203,7 +203,7 @@ const buttonNodes = (count: number) =>
     return node
   })
 
-describe('snapshot --limit parsing', () => {
+describe('snapshot flag parsing', () => {
   test('parses a limit and keeps the other snapshot options intact', () => {
     const args = parseSnapshotArgs(['--target', '#panel', '--role', 'button', '--limit', '120'])
 
@@ -242,7 +242,7 @@ describe('snapshot --limit parsing', () => {
   })
 })
 
-describe('snapshot --limit forwarding', () => {
+describe('snapshot flag forwarding', () => {
   test('forwards limit to the extension request', async () => {
     const result = await runCli(['snapshot', '--limit', '120'])
 

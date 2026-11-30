@@ -789,7 +789,8 @@ suite('live browser smoke test', () => {
   }, 30_000)
 
   test('snapshot exposes element refs and page state', async () => {
-    const response = await command('snapshot')
+    // 默认 concise 响应省略整页 text，需显式 includeText 才能拿到，投影逻辑见 extension/background/page-observe-snapshot.ts。
+    const response = await command('snapshot', { includeText: true })
     expect(response.ok).toBe(true)
     const result = response.result as {
       url?: string
@@ -801,10 +802,21 @@ suite('live browser smoke test', () => {
     expect(result.url).toBe(pageUrl)
     expect(typeof result.pageEpoch).toBe('number')
     expect(result.title).toBe('autobrowser live smoke')
-    expect(typeof result.text).toBe('string')
+    expect(result.text).toContain('Live Smoke Test')
     const elements = result.elements || []
     expect(elements.length).toBeGreaterThan(0)
     expect(elements.some((element) => String(element.ref || '').startsWith('@e'))).toBe(true)
+
+    // 钉住默认响应的契约：concise 省略整页 text，但仍返回元素。
+    const concise = await command('snapshot')
+    expect(concise.ok).toBe(true)
+    const conciseResult = concise.result as Record<string, unknown>
+    // modal 阻塞分支在投影之前就返回、仍会带 text，先确认没走到该分支再断言无 text。
+    expect(typeof conciseResult.readyState).toBe('string')
+    expect(conciseResult.readyState).not.toBe('blocked')
+    expect(conciseResult).not.toHaveProperty('text')
+    expect(Array.isArray(conciseResult.elements)).toBe(true)
+    expect((conciseResult.elements as unknown[]).length).toBeGreaterThan(0)
   }, 30_000)
 
   test('search finds visible page text', async () => {
