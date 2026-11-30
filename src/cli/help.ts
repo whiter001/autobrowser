@@ -1257,8 +1257,12 @@ export const HELP_ROOT: HelpNode = helpNode(
 const ROOT_HELP_FLAGS = [
   '--json        输出 JSON（默认）',
   '--raw         输出原始文本',
+  '--brief       输出简洁文本',
   '--response-format <concise|detailed>  响应详细级别（默认 concise）',
   '--server URL  目标服务的基础地址，默认 http://127.0.0.1:57979',
+  '--session <name>  选择命名会话（放在命令之前）',
+  '--engine <chromium|firefox|webkit>  使用 Chromium 扩展或 Firefox/WebKit WebDriver（放在命令之前）',
+  '--webdriver-url <url>  覆盖 geckodriver/safaridriver 地址（放在命令之前）',
   '--relay-port <port> relay 服务端口',
   '--ipc-port <port> 控制服务端口',
   '--tab <tN|id>  指定目标标签页',

@@ -223,6 +223,10 @@ describe('cli helpers', () => {
     expect(result.stdout).toContain('--extension-id <id>')
     expect(result.stdout).toContain('--browser-command <command>')
     expect(result.stdout).toContain('--browser-arg <arg>')
+    expect(result.stdout).toContain('--session <name>')
+    expect(result.stdout).toContain('--engine <chromium|firefox|webkit>')
+    expect(result.stdout).toContain('--webdriver-url <url>')
+    expect(result.stdout).toContain('--brief       输出简洁文本')
   })
 
   test('documents tab, find, and get help output', async () => {
