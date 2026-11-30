@@ -441,7 +441,7 @@ export const HELP_ROOT: HelpNode = helpNode(
         '脚本运行期间或等待独占访问时，针对同一标签页的命令会失败并返回 PAGE_SCRIPT_ACTIVE。',
         '桥接只暴露所选的已有标签页。frame 请使用 page.frames()/frameLocator()；顶层的 --frame 不适用。',
         '脚本是可访问 Node.js/Bun 的不安全本地代码。超时会关闭桥接，但无法回滚已完成的浏览器副作用。',
-        '--timeout 可作为 --timeout-ms 的别名（单位为毫秒，发送时为 timeoutMs）；两者同时使用或重复使用都会报错。',
+        '--timeout 可作为 --timeout-ms 的别名（单位为毫秒，发送时为 timeoutMs）；两者同时使用或重复使用都会报错。该预算也会成为 Playwright 默认操作/导航超时并预留 1 秒收尾，脚本内显式 timeout 可覆盖。',
       ],
     ),
     helpNode(

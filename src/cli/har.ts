@@ -100,7 +100,8 @@ async function mkTempHarDir(): Promise<string> {
 
 export async function writeHarFile(har: unknown, outputPath: string | null): Promise<string> {
   const targetPath = outputPath || path.join(await mkTempHarDir(), 'network.har')
-  await mkdir(path.dirname(targetPath), { recursive: true })
+  const outputDir = path.dirname(targetPath)
+  if (outputDir !== '.') await mkdir(outputDir, { recursive: true })
   await pipeline(Readable.from(serializeJsonDocument(har)), createWriteStream(targetPath, 'utf8'))
   return targetPath
 }

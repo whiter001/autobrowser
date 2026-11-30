@@ -45,7 +45,12 @@ export function extractScreenshotData(result: Record<string, unknown> | undefine
 
 export async function resolveScreenshotOutputPath(screenshotArgs: ScreenshotArgs): Promise<string> {
   if (screenshotArgs.path) {
-    await mkdir(path.dirname(screenshotArgs.path), { recursive: true })
+    // 裸文件名或 './name.png' 的 dirname 是 '.'（当前目录）。Bun 下 mkdir('.') 即使 recursive 也会
+    // 抛 EEXIST，而当前目录必然已存在，因此只有真正的子目录才需要创建。
+    const outputDir = path.dirname(screenshotArgs.path)
+    if (outputDir !== '.') {
+      await mkdir(outputDir, { recursive: true })
+    }
     return screenshotArgs.path
   }
 

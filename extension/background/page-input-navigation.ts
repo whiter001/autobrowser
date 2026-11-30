@@ -23,6 +23,8 @@ const READY_STATE_PROBE_HARD_TIMEOUT_MS = 3000
 // 页内 MutationObserver 探测按剩余预算自兜底，这里只给 CDP 回执留一点额外余量。
 // 取 4s 而不是更大值，是为了让"分发 5s + commit 10s + settle 10s + 余量 4s < 30s"。
 const SETTLE_PROBE_ALLOWANCE_MS = 4000
+// 给结果组装和回执预留时间；relay 的 deadline 包含入队前耗时，内部等待不能照旧拿满。
+const NAVIGATION_RESPONSE_RESERVE_MS = 1000
 
 interface WaitForPageSettledOptions {
   timeoutMs?: number
@@ -35,15 +37,35 @@ interface WaitForPageSettledOptions {
  * - commitTimeoutMs：显式 timeoutMs 优先，否则默认 10s；同时作为分发回执等待的上界
  * - settleTimeoutMs：显式 settleTimeoutMs 优先，其次沿用显式 timeoutMs（兼容只给一个
  *   预算的调用方），最后才是 settle 自己的默认 10s
+ * - relay 剩余时间不足时，两段与 dispatch 按同一比例收缩，保证能在截止前返回阶段结果
  */
-function resolveNavigationBudgets(options: { timeoutMs?: number; settleTimeoutMs?: number }): {
+function resolveNavigationBudgets(
+  options: { timeoutMs?: number; settleTimeoutMs?: number },
+  waitUntil = 'domquiet',
+  context?: CommandExecutionContext,
+): {
   commitTimeoutMs: number
   settleTimeoutMs: number
 } {
-  return {
+  const budgets = {
     commitTimeoutMs: options.timeoutMs ?? DEFAULT_NAVIGATION_COMMIT_TIMEOUT_MS,
     settleTimeoutMs:
       options.settleTimeoutMs ?? options.timeoutMs ?? DEFAULT_NAVIGATION_SETTLE_TIMEOUT_MS,
+  }
+  const deadlineMs = context?.deadlineAt ? Date.parse(context.deadlineAt) : Number.NaN
+  if (!Number.isFinite(deadlineMs)) return budgets
+
+  const settleBudget =
+    waitUntil === 'none' || waitUntil === 'commit'
+      ? 0
+      : budgets.settleTimeoutMs + (waitUntil === 'domquiet' ? SETTLE_PROBE_ALLOWANCE_MS : 0)
+  const requiredMs = NAVIGATION_DISPATCH_TIMEOUT_MS + budgets.commitTimeoutMs + settleBudget
+  const availableMs = Math.max(0, deadlineMs - Date.now() - NAVIGATION_RESPONSE_RESERVE_MS)
+  const scale = Math.min(1, availableMs / requiredMs)
+  if (scale === 1) return budgets
+  return {
+    commitTimeoutMs: Math.max(1, Math.floor(budgets.commitTimeoutMs * scale)),
+    settleTimeoutMs: Math.max(1, Math.floor(budgets.settleTimeoutMs * scale)),
   }
 }
 
@@ -97,6 +119,56 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     sleep,
   } = pageContext
 
+  // 取消信号只 abort 一次；轮询间隔必须能被它提前叫醒，否则 relay 判定超时后
+  // 扩展侧仍会按 100ms 节奏继续探测，甚至在迟到之后返回 completed。
+  function waitForDelay(ms: number, context?: CommandExecutionContext): Promise<void> {
+    if (!context) return sleep(ms)
+    context.throwIfCancelled()
+    return new Promise<void>((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | null = null
+      const finish = () => {
+        if (timer) clearTimeout(timer)
+        context.signal.removeEventListener('abort', finish)
+        resolve()
+      }
+      timer = setTimeout(finish, ms)
+      context.signal.addEventListener('abort', finish, { once: true })
+      // abort 可能落在 throwIfCancelled 与注册监听之间；AbortSignal 不会补发旧事件，
+      // 不补这一下就要多等满一个轮询间隔才抛出取消
+      if (context.signal.aborted) finish()
+    })
+  }
+
+  // 已经发出的 CDP/evaluate 可能永远不回调（导航销毁 renderer 时很常见），
+  // 只靠硬截止会让取消一直等到截止时间；这里把 abort 直接并进等待。
+  function abortAware<T>(promise: Promise<T>, context?: CommandExecutionContext): Promise<T> {
+    if (!context) return promise
+    context.throwIfCancelled()
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => {
+        try {
+          context.throwIfCancelled()
+        } catch (error) {
+          reject(error)
+        }
+      }
+      context.signal.addEventListener('abort', onAbort, { once: true })
+      promise.then(
+        (value) => {
+          context.signal.removeEventListener('abort', onAbort)
+          resolve(value)
+        },
+        (error) => {
+          context.signal.removeEventListener('abort', onAbort)
+          reject(error)
+        },
+      )
+      // abort 可能落在 throwIfCancelled 与注册监听之间；AbortSignal 不会补发旧事件，
+      // 不补这一下就要等到底层硬截止才抛出取消
+      if (context.signal.aborted) onAbort()
+    })
+  }
+
   async function waitForPageSettled(
     tabId: number,
     options: WaitForPageSettledOptions & { commandContext?: CommandExecutionContext } = {},
@@ -108,20 +180,25 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     const remaining = () => timeoutMs - (Date.now() - startedAt)
 
     while (remaining() > 0) {
+      options.commandContext?.throwIfCancelled()
       // 阶段一：等 readyState 至少到 interactive。导航后旧 document 可能短暂存活，
       // evaluate 也可能因上下文销毁失败，轮询重试即可
       let readyState: string | null = null
       while (remaining() > 0) {
+        options.commandContext?.throwIfCancelled()
         try {
           // 探测本身也可能挂起：导航销毁上下文时 CDP 回调可能丢失。硬上界让它退化成
           // 一次失败的轮询并继续重试，而不是把整条命令拖过 relay 预算。
-          const { value } = await withHardDeadline(
-            evaluateInTabContextBase<string>(tabId, 'document.readyState', {
-              timeoutMs: 2000,
-              commandContext: options.commandContext,
-            }),
-            Math.min(READY_STATE_PROBE_HARD_TIMEOUT_MS, Math.max(1, remaining())),
-            'document.readyState probe',
+          const { value } = await abortAware(
+            withHardDeadline(
+              evaluateInTabContextBase<string>(tabId, 'document.readyState', {
+                timeoutMs: 2000,
+                commandContext: options.commandContext,
+              }),
+              Math.min(READY_STATE_PROBE_HARD_TIMEOUT_MS, Math.max(1, remaining())),
+              'document.readyState probe',
+            ),
+            options.commandContext,
           )
           if (
             value === 'complete' ||
@@ -134,7 +211,7 @@ export function createNavigationCommands(pageContext: PageInputContext) {
           options.commandContext?.throwIfCancelled()
           // 导航中的上下文销毁/瞬时失败，继续轮询
         }
-        await sleep(100)
+        await waitForDelay(100, options.commandContext)
       }
       if (!readyState) {
         return {
@@ -150,12 +227,13 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       if (waitUntil === 'networkidle') {
         const idleStartedAt = Date.now()
         while (remaining() > 0) {
+          options.commandContext?.throwIfCancelled()
           const inFlight = state.network.inFlightByTab.get(tabId)?.size || 0
           const lastActivity = state.network.lastActivityByTab.get(tabId) || idleStartedAt
           if (inFlight === 0 && Date.now() - lastActivity >= 500) {
             return { settled: true, settledInMs: Date.now() - startedAt }
           }
-          await sleep(100)
+          await waitForDelay(100, options.commandContext)
         }
         return { settled: false, settleReason: `network did not become idle within ${timeoutMs}ms` }
       }
@@ -164,16 +242,19 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       // 期间页面再次导航（上下文销毁）则回到阶段一重试
       try {
         // 页内定时器负责 hardCap 自兜底，这里只兜 CDP 回执丢失的极端情况
-        const { value } = await withHardDeadline(
-          evaluateInTabContextBase<{
-            settled: boolean
-            reason?: string
-          }>(tabId, buildMutationQuietExpression(remaining(), domQuietMs), {
-            timeoutMs: remaining() + 5000,
-            commandContext: options.commandContext,
-          }),
-          remaining() + SETTLE_PROBE_ALLOWANCE_MS,
-          'page settle probe',
+        const { value } = await abortAware(
+          withHardDeadline(
+            evaluateInTabContextBase<{
+              settled: boolean
+              reason?: string
+            }>(tabId, buildMutationQuietExpression(remaining(), domQuietMs), {
+              timeoutMs: remaining() + 5000,
+              commandContext: options.commandContext,
+            }),
+            remaining() + SETTLE_PROBE_ALLOWANCE_MS,
+            'page settle probe',
+          ),
+          options.commandContext,
         )
         if (value?.settled) {
           return { settled: true, settledInMs: Date.now() - startedAt }
@@ -200,13 +281,16 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     tabId: number,
     baselineEpoch: number,
     budgetMs: number,
+    context?: CommandExecutionContext,
   ): Promise<boolean> {
     const deadline = Date.now() + budgetMs
+    context?.throwIfCancelled()
     while (Date.now() < deadline) {
       if (getPageEpoch(state, tabId) !== baselineEpoch) {
         return true
       }
-      await sleep(100)
+      await waitForDelay(100, context)
+      context?.throwIfCancelled()
     }
     return false
   }
@@ -243,12 +327,16 @@ export function createNavigationCommands(pageContext: PageInputContext) {
   async function enablePageEvents(
     tabId: number,
     budgetMs = NAVIGATION_DISPATCH_TIMEOUT_MS,
+    context?: CommandExecutionContext,
   ): Promise<void> {
     const timeoutMs = Math.min(NAVIGATION_DISPATCH_TIMEOUT_MS, Math.max(1, budgetMs))
-    await withHardDeadline(
-      sendDebuggerCommand(tabId, 'Page.enable', {}, undefined, timeoutMs),
-      timeoutMs,
-      'Page.enable',
+    await abortAware(
+      withHardDeadline(
+        sendDebuggerCommand(tabId, 'Page.enable', {}, context, timeoutMs),
+        timeoutMs,
+        'Page.enable',
+      ),
+      context,
     )
   }
 
@@ -259,18 +347,17 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     method: string,
     params: Record<string, unknown>,
     budgetMs = NAVIGATION_DISPATCH_TIMEOUT_MS,
+    context?: CommandExecutionContext,
   ): Promise<boolean> {
+    const timeoutMs = Math.min(NAVIGATION_DISPATCH_TIMEOUT_MS, Math.max(1, budgetMs))
     try {
-      await withHardDeadline(
-        sendDebuggerCommand(
-          tabId,
+      await abortAware(
+        withHardDeadline(
+          sendDebuggerCommand(tabId, method, params, context, timeoutMs),
+          timeoutMs,
           method,
-          params,
-          undefined,
-          Math.min(NAVIGATION_DISPATCH_TIMEOUT_MS, Math.max(1, budgetMs)),
         ),
-        Math.min(NAVIGATION_DISPATCH_TIMEOUT_MS, Math.max(1, budgetMs)),
-        method,
+        context,
       )
       return false
     } catch (error) {
@@ -290,14 +377,16 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     params: Record<string, unknown>,
     budgetMs: number,
     fallback?: () => Promise<void>,
+    context?: CommandExecutionContext,
   ): Promise<{ dispatchTimedOut: boolean; usedTabsApi: boolean }> {
     try {
-      await enablePageEvents(tabId, budgetMs)
-      const dispatchTimedOut = await dispatchNavigation(tabId, method, params, budgetMs)
+      await enablePageEvents(tabId, budgetMs, context)
+      const dispatchTimedOut = await dispatchNavigation(tabId, method, params, budgetMs, context)
       return { dispatchTimedOut, usedTabsApi: false }
     } catch (error) {
       // Chromium 会因页面嵌入其他扩展的 iframe 而拒绝 debugger.attach；tabs 导航不受此限制，
       // 先离开受限文档，后续稳定探测再重新 attach。只兜底这个明确错误，避免掩盖其它 CDP 故障。
+      context?.throwIfCancelled()
       if (!fallback || !isDifferentExtensionUrlError(error)) throw error
       await fallback()
       return { dispatchTimedOut: false, usedTabsApi: true }
@@ -309,14 +398,19 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     budgetMs: number,
     requestedUrl?: string,
     previousUrl?: string,
+    context?: CommandExecutionContext,
   ): Promise<boolean> {
     const deadline = Date.now() + budgetMs
+    context?.throwIfCancelled()
     while (Date.now() < deadline) {
+      // 取消可能发生在上一轮 waitForDelay 返回后，先拦一次免得再多发一次 tabs 查询
+      context?.throwIfCancelled()
       const observed = await getTargetTab(tabId).catch(() => null)
+      context?.throwIfCancelled()
       const urlReached =
         !requestedUrl || observed?.url === requestedUrl || observed?.url !== previousUrl
       if (observed && observed.status !== 'loading' && urlReached) return true
-      await sleep(100)
+      await waitForDelay(100, context)
     }
     return false
   }
@@ -346,9 +440,13 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       waitUntil?: string
       settleTimeoutMs?: number
       domQuietMs?: number
+      commandContext?: CommandExecutionContext
     } = {},
   ): Promise<Record<string, unknown>> {
+    const context = options.commandContext
+    context?.throwIfCancelled()
     const tab = await getTargetTab(tabId)
+    context?.throwIfCancelled()
     const hashOnlyNavigation = isHashOnlyNavigation(tab.url, url)
     invalidatePageRefs(state, tab.id)
     // 基线必须在 invalidatePageRefs（已让 epoch +1）之后取：
@@ -356,7 +454,12 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     const baselineEpoch = getPageEpoch(state, tab.id)
     // commit / settle 各拿一份独立预算：分发也用 commit 预算封顶，
     // 短预算的调用不会被分发阶段整段吃掉
-    const { commitTimeoutMs, settleTimeoutMs } = resolveNavigationBudgets(options)
+    const waitUntil = options.wait === false ? 'none' : options.waitUntil || 'domquiet'
+    const { commitTimeoutMs, settleTimeoutMs } = resolveNavigationBudgets(
+      options,
+      waitUntil,
+      context,
+    )
     const dispatch = await dispatchWithTabsApiFallback(
       tab.id,
       'Page.navigate',
@@ -367,6 +470,7 @@ export function createNavigationCommands(pageContext: PageInputContext) {
             await updateTab(tab.id, url)
           }
         : undefined,
+      context,
     )
     // 指令没回执时不改写 outcome，只在结果里留痕，避免把"可能已导航"伪装成"没发出去"
     const dispatchNote = {
@@ -374,8 +478,8 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       ...(dispatch.usedTabsApi ? { dispatchChannel: 'tabs' } : {}),
     }
     // --wait false 恢复旧的"发完即返回"行为
-    const waitUntil = options.wait === false ? 'none' : options.waitUntil || 'domquiet'
     if (waitUntil === 'none') {
+      context?.throwIfCancelled()
       return {
         ...dispatchNote,
         tabId: tab.id,
@@ -388,10 +492,12 @@ export function createNavigationCommands(pageContext: PageInputContext) {
 
     // 先等导航 commit 再判稳定，避免旧 document 存活期间把旧页误判成新页面已加载
     const commit = dispatch.usedTabsApi
-      ? await waitForTabsApiCommit(tab.id, commitTimeoutMs, url, tab.url)
-      : await waitForNavigationCommit(tab.id, baselineEpoch, commitTimeoutMs)
+      ? await waitForTabsApiCommit(tab.id, commitTimeoutMs, url, tab.url, context)
+      : await waitForNavigationCommit(tab.id, baselineEpoch, commitTimeoutMs, context)
+    context?.throwIfCancelled()
     if (!commit) {
       const observed = await getTargetTab(tab.id).catch(() => null)
+      context?.throwIfCancelled()
       return {
         ...dispatchNote,
         tabId: tab.id,
@@ -418,6 +524,7 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       : {}
     if (waitUntil === 'commit') {
       const observed = await getTargetTab(tab.id).catch(() => null)
+      context?.throwIfCancelled()
       return {
         ...dispatchNote,
         ...committedNavigation,
@@ -439,8 +546,10 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       timeoutMs: settleTimeoutMs,
       waitUntil,
       domQuietMs: options.domQuietMs,
+      commandContext: context,
     })
     const observed = await getTargetTab(tab.id).catch(() => null)
+    context?.throwIfCancelled()
     return {
       ...dispatchNote,
       ...committedNavigation,
@@ -458,15 +567,19 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     }
   }
 
-  async function navigateBack(tabId: TabInput) {
+  async function navigateBack(tabId: TabInput, context?: CommandExecutionContext) {
+    context?.throwIfCancelled()
     const tab = await getTargetTab(tabId)
-    await enablePageEvents(tab.id)
+    context?.throwIfCancelled()
+    await enablePageEvents(tab.id, NAVIGATION_DISPATCH_TIMEOUT_MS, context)
     const history = await sendDebuggerCommand<{
       entries?: Array<{ id: number }>
       currentIndex?: number
-    }>(tab.id, 'Page.getNavigationHistory')
+    }>(tab.id, 'Page.getNavigationHistory', {}, context)
+    context?.throwIfCancelled()
     const entries = history.entries || []
     const currentIndex = history.currentIndex
+    const { commitTimeoutMs, settleTimeoutMs } = resolveNavigationBudgets({}, 'domquiet', context)
 
     if (typeof currentIndex === 'number' && currentIndex > 0) {
       const targetIndex = currentIndex - 1
@@ -474,15 +587,21 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       if (targetEntry) {
         invalidatePageRefs(state, tab.id)
         const baselineEpoch = getPageEpoch(state, tab.id)
-        const dispatchTimedOut = await dispatchNavigation(tab.id, 'Page.navigateToHistoryEntry', {
-          entryId: targetEntry.id,
-        })
+        const dispatchTimedOut = await dispatchNavigation(
+          tab.id,
+          'Page.navigateToHistoryEntry',
+          { entryId: targetEntry.id },
+          NAVIGATION_DISPATCH_TIMEOUT_MS,
+          context,
+        )
         // 与 navigateTo 同理：先等导航 commit（epoch 变化）再判稳定，避免旧文档误判
         const commit = await waitForNavigationCommit(
           tab.id,
           baselineEpoch,
-          DEFAULT_NAVIGATION_COMMIT_TIMEOUT_MS,
+          commitTimeoutMs,
+          context,
         )
+        context?.throwIfCancelled()
         if (!commit) {
           return {
             navigated: true,
@@ -494,8 +613,10 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         }
         // settle 用独立预算，不做"总预算 - commit 已耗时"的扣减，避免已提交导航拿到 0ms
         const settle = await waitForPageSettled(tab.id, {
-          timeoutMs: DEFAULT_NAVIGATION_SETTLE_TIMEOUT_MS,
+          timeoutMs: settleTimeoutMs,
+          commandContext: context,
         })
+        context?.throwIfCancelled()
         return {
           navigated: true,
           back: true,
@@ -508,15 +629,19 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     return { navigated: false, reason: 'no back history' }
   }
 
-  async function navigateForward(tabId: TabInput) {
+  async function navigateForward(tabId: TabInput, context?: CommandExecutionContext) {
+    context?.throwIfCancelled()
     const tab = await getTargetTab(tabId)
-    await enablePageEvents(tab.id)
+    context?.throwIfCancelled()
+    await enablePageEvents(tab.id, NAVIGATION_DISPATCH_TIMEOUT_MS, context)
     const history = await sendDebuggerCommand<{
       entries?: Array<{ id: number }>
       currentIndex?: number
-    }>(tab.id, 'Page.getNavigationHistory')
+    }>(tab.id, 'Page.getNavigationHistory', {}, context)
+    context?.throwIfCancelled()
     const entries = history.entries || []
     const currentIndex = history.currentIndex
+    const { commitTimeoutMs, settleTimeoutMs } = resolveNavigationBudgets({}, 'domquiet', context)
 
     if (typeof currentIndex === 'number' && currentIndex < entries.length - 1) {
       const targetIndex = currentIndex + 1
@@ -524,15 +649,21 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       if (targetEntry) {
         invalidatePageRefs(state, tab.id)
         const baselineEpoch = getPageEpoch(state, tab.id)
-        const dispatchTimedOut = await dispatchNavigation(tab.id, 'Page.navigateToHistoryEntry', {
-          entryId: targetEntry.id,
-        })
+        const dispatchTimedOut = await dispatchNavigation(
+          tab.id,
+          'Page.navigateToHistoryEntry',
+          { entryId: targetEntry.id },
+          NAVIGATION_DISPATCH_TIMEOUT_MS,
+          context,
+        )
         // 与 navigateTo 同理：先等导航 commit（epoch 变化）再判稳定，避免旧文档误判
         const commit = await waitForNavigationCommit(
           tab.id,
           baselineEpoch,
-          DEFAULT_NAVIGATION_COMMIT_TIMEOUT_MS,
+          commitTimeoutMs,
+          context,
         )
+        context?.throwIfCancelled()
         if (!commit) {
           return {
             navigated: true,
@@ -544,8 +675,10 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         }
         // settle 用独立预算，不做"总预算 - commit 已耗时"的扣减，避免已提交导航拿到 0ms
         const settle = await waitForPageSettled(tab.id, {
-          timeoutMs: DEFAULT_NAVIGATION_SETTLE_TIMEOUT_MS,
+          timeoutMs: settleTimeoutMs,
+          commandContext: context,
         })
+        context?.throwIfCancelled()
         return {
           navigated: true,
           forward: true,
@@ -560,26 +693,39 @@ export function createNavigationCommands(pageContext: PageInputContext) {
 
   async function reloadPage(
     tabId: TabInput,
-    options: { timeoutMs?: number; waitUntil?: string } = {},
+    options: {
+      timeoutMs?: number
+      waitUntil?: string
+      commandContext?: CommandExecutionContext
+    } = {},
   ): Promise<Record<string, unknown>> {
+    const context = options.commandContext
+    context?.throwIfCancelled()
     const tab = await getTargetTab(tabId)
+    context?.throwIfCancelled()
     invalidatePageRefs(state, tab.id)
     const baselineEpoch = getPageEpoch(state, tab.id)
-    const { commitTimeoutMs, settleTimeoutMs } = resolveNavigationBudgets(options)
+    const waitUntil = options.waitUntil || 'domquiet'
+    const { commitTimeoutMs, settleTimeoutMs } = resolveNavigationBudgets(
+      options,
+      waitUntil,
+      context,
+    )
     const dispatch = await dispatchWithTabsApiFallback(
       tab.id,
       'Page.reload',
       {},
       commitTimeoutMs,
       reloadTab ? async () => await reloadTab(tab.id) : undefined,
+      context,
     )
     const dispatchNote = {
       ...(dispatch.dispatchTimedOut ? { dispatchTimedOut: true } : {}),
       ...(dispatch.usedTabsApi ? { dispatchChannel: 'tabs' } : {}),
     }
     // 与 navigateTo 同理：先等导航 commit（epoch 变化）再判稳定，避免旧文档误判
-    const waitUntil = options.waitUntil || 'domquiet'
     if (waitUntil === 'none') {
+      context?.throwIfCancelled()
       return {
         reloaded: true,
         outcome: 'dispatched',
@@ -588,11 +734,13 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       }
     }
     const commit = dispatch.usedTabsApi
-      ? await waitForTabsApiCommit(tab.id, commitTimeoutMs)
-      : await waitForNavigationCommit(tab.id, baselineEpoch, commitTimeoutMs)
+      ? await waitForTabsApiCommit(tab.id, commitTimeoutMs, undefined, undefined, context)
+      : await waitForNavigationCommit(tab.id, baselineEpoch, commitTimeoutMs, context)
+    context?.throwIfCancelled()
     // 所有分支都回显实际观测到的 URL / epoch：调用方才能回答"刷新到底发生了没有"，
     // 而不是在 partial 之后盲目重发 reload。committed 把"没提交"和"提交了但没稳定"分开。
     const observed = await getTargetTab(tab.id).catch(() => null)
+    context?.throwIfCancelled()
     const progress = {
       waitUntil,
       baselineEpoch,
@@ -613,6 +761,7 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       }
     }
     if (waitUntil === 'commit') {
+      context?.throwIfCancelled()
       return {
         reloaded: true,
         outcome: 'completed',
@@ -627,7 +776,9 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     const settle = await waitForPageSettled(tab.id, {
       timeoutMs: settleTimeoutMs,
       waitUntil,
+      commandContext: context,
     })
+    context?.throwIfCancelled()
     return {
       reloaded: true,
       outcome: settle.settled ? 'completed' : 'partial',

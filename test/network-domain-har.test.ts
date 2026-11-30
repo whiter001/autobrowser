@@ -1,6 +1,26 @@
 import { describe, expect, test } from 'bun:test'
 import { createNetworkDomain } from '../extension/background/network.js'
+import {
+  HAR_CHECKPOINT_MAX_BODY_BYTES,
+  HAR_CHECKPOINT_MAX_BYTES,
+} from '../extension/background/network-capture.js'
 import { createExtensionState } from '../extension/background/state.js'
+
+interface HarEntryLike {
+  request: { url: string; postData?: { text?: string; comment?: string } }
+  response: {
+    content: { text?: string; comment?: string; size?: number; encoding?: string }
+  }
+}
+
+interface CheckpointRecordLike {
+  requestId?: string
+  postData?: string
+  postDataTruncated?: boolean
+  responseBody?: string
+  responseBodyBase64?: boolean
+  responseBodyTruncated?: boolean
+}
 
 describe('network domain HAR export', () => {
   test('recovers a checkpoint after the network domain is recreated', async () => {
@@ -74,6 +94,13 @@ describe('network domain HAR export', () => {
         captureTabId: 1,
         requestCount: 1,
         stale: false,
+        recovery: {
+          truncated: false,
+          originalRequestCount: 1,
+          storedRequestCount: 1,
+          droppedRequestCount: 0,
+          bodiesTruncated: 0,
+        },
       },
     })
     const recovered = await recreated.recoverHar()
@@ -82,6 +109,13 @@ describe('network domain HAR export', () => {
       recovered: true,
       captureTabId: 1,
       requestCount: 1,
+      recovery: {
+        truncated: false,
+        originalRequestCount: 1,
+        storedRequestCount: 1,
+        droppedRequestCount: 0,
+        bodiesTruncated: 0,
+      },
     })
     expect(recovered.startedAt).toBeString()
     expect(recovered.har).toBeObject()
@@ -882,5 +916,249 @@ describe('network domain HAR export', () => {
     expect(detail.harEntry.request.postData?.comment).toContain('truncated by autobrowser')
     expect(detail.harEntry.response.content.comment).toContain('truncated by autobrowser')
     expect(detail.harEntry.response.content.text?.length || 0).toBeLessThan(bigText.length)
+  })
+
+  test('bounds the recovery checkpoint to 4MiB, keeps newest requests and still exports the full HAR', async () => {
+    const stored: Record<string, unknown> = {}
+    const storage = {
+      storageLocalSet: async (items: Record<string, unknown>) => {
+        Object.assign(stored, items)
+      },
+      storageLocalGet: async (key: string) => ({ [key]: stored[key] }),
+    }
+    const state = createExtensionState(57978)
+    const network = createNetworkDomain({
+      state,
+      getTargetTab: async () => ({ id: 1 }) as never,
+      sendRawDebuggerCommand: async () => ({}) as never,
+      sendDebuggerCommand: async () => ({}) as never,
+      ...storage,
+    })
+    const started = (await network.startHar(1)) as {
+      captureId: string
+      checkpoint: { saved: boolean; recovery?: Record<string, unknown> }
+    }
+    // 空 capture 的恢复副本没有裁剪。
+    expect(started.checkpoint).toMatchObject({
+      saved: true,
+      recovery: {
+        truncated: false,
+        originalRequestCount: 0,
+        storedRequestCount: 0,
+        droppedRequestCount: 0,
+        bodiesTruncated: 0,
+        maxBytes: HAR_CHECKPOINT_MAX_BYTES,
+        maxBodyBytes: HAR_CHECKPOINT_MAX_BODY_BYTES,
+      },
+    })
+
+    const responseBody = 'y'.repeat(20_000)
+    const postData = 'x'.repeat(2_000)
+    const baseTime = Date.now() + 1000
+    for (let index = 0; index < 1000; index += 1) {
+      state.network.requests.push({
+        id: `1:r${index}`,
+        requestId: `r${index}`,
+        tabId: 1,
+        url: `https://example.com/item/${index}`,
+        method: 'POST',
+        status: 200,
+        postData,
+        responseBody,
+        responseMimeType: 'application/json',
+        startedAt: new Date(baseTime + index).toISOString(),
+      })
+    }
+
+    const stopped = (await network.stopHar({ captureId: started.captureId })) as {
+      requestCount: number
+      checkpoint: { saved: boolean; recovery?: Record<string, unknown> }
+      har: { log: { entries: HarEntryLike[] } }
+    }
+    // 正常 stop 的 HAR 与 requestCount 基于完整 retained，不受恢复副本裁剪影响。
+    expect(stopped.requestCount).toBe(1000)
+    expect(stopped.har.log.entries).toHaveLength(1000)
+    const fullEntry = stopped.har.log.entries.at(-1)!
+    expect(fullEntry.request.url).toBe('https://example.com/item/999')
+    expect(fullEntry.response.content.text).toBe(responseBody)
+    expect(fullEntry.response.content.comment).toBeUndefined()
+
+    const checkpoint = stored['autobrowser.harCheckpoint'] as {
+      requests: CheckpointRecordLike[]
+      recovery: Record<string, unknown>
+    }
+    const serializedBytes = new TextEncoder().encode(JSON.stringify(checkpoint)).length
+    expect(serializedBytes).toBeLessThanOrEqual(HAR_CHECKPOINT_MAX_BYTES)
+
+    const storedCount = checkpoint.requests.length
+    expect(storedCount).toBeGreaterThan(0)
+    expect(storedCount).toBeLessThan(1000)
+    // 超过总上限时保留最新、丢弃最老，并把裁剪量写进 recovery。
+    expect(checkpoint.requests.at(-1)?.requestId).toBe('r999')
+    expect(checkpoint.requests[0]?.requestId).not.toBe('r0')
+    expect(checkpoint.recovery).toMatchObject({
+      truncated: true,
+      originalRequestCount: 1000,
+      storedRequestCount: storedCount,
+      droppedRequestCount: 1000 - storedCount,
+      bodiesTruncated: storedCount,
+      maxBytes: HAR_CHECKPOINT_MAX_BYTES,
+      maxBodyBytes: HAR_CHECKPOINT_MAX_BODY_BYTES,
+    })
+    for (const record of checkpoint.requests) {
+      expect(record.responseBody).toHaveLength(HAR_CHECKPOINT_MAX_BODY_BYTES)
+      expect(record.responseBodyTruncated).toBeTrue()
+      expect(record.postData).toBe(postData)
+    }
+
+    // 原记录只读：截断只发生在 clone 出来的恢复副本里。
+    expect(state.network.requests[0]?.responseBody).toBe(responseBody)
+    expect(state.network.requests[0]?.responseBodyTruncated).toBeUndefined()
+    expect(state.network.requests[999]?.responseBody).toBe(responseBody)
+
+    const liveStatus = (await network.getHarStatus()) as {
+      checkpoint: { requestCount: number; recovery?: Record<string, unknown> }
+    }
+    expect(liveStatus.checkpoint.requestCount).toBe(storedCount)
+    expect(liveStatus.checkpoint.recovery).toMatchObject({
+      truncated: true,
+      originalRequestCount: 1000,
+      storedRequestCount: storedCount,
+      droppedRequestCount: 1000 - storedCount,
+      bodiesTruncated: storedCount,
+    })
+
+    const recreated = createNetworkDomain({
+      state: createExtensionState(57978),
+      getTargetTab: async () => ({ id: 1 }) as never,
+      sendRawDebuggerCommand: async () => ({}) as never,
+      sendDebuggerCommand: async () => ({}) as never,
+      ...storage,
+    })
+    expect(
+      ((await recreated.getHarStatus()) as { checkpoint: { recovery?: unknown } }).checkpoint
+        .recovery,
+    ).toMatchObject({
+      truncated: true,
+      originalRequestCount: 1000,
+      storedRequestCount: storedCount,
+      droppedRequestCount: 1000 - storedCount,
+    })
+    const recovered = (await recreated.recoverHar()) as {
+      requestCount: number
+      recovery?: Record<string, unknown>
+      har: { log: { entries: HarEntryLike[] } }
+    }
+    expect(recovered.requestCount).toBe(storedCount)
+    expect(recovered.recovery).toMatchObject({
+      truncated: true,
+      originalRequestCount: 1000,
+      storedRequestCount: storedCount,
+      droppedRequestCount: 1000 - storedCount,
+      bodiesTruncated: storedCount,
+    })
+    expect(recovered.har.log.entries).toHaveLength(storedCount)
+    const recoveredEntry = recovered.har.log.entries.at(-1)!
+    expect(recoveredEntry.request.url).toBe('https://example.com/item/999')
+    expect(recoveredEntry.response.content.text).toHaveLength(HAR_CHECKPOINT_MAX_BODY_BYTES)
+    // 恢复 entry 自带已有 comment，裁剪不是静默的。
+    expect(recoveredEntry.response.content.comment).toBe('body truncated by autobrowser')
+  })
+
+  test('truncates base64 and text bodies in the recovery copy with explicit HAR comments', async () => {
+    const stored: Record<string, unknown> = {}
+    const storage = {
+      storageLocalSet: async (items: Record<string, unknown>) => {
+        Object.assign(stored, items)
+      },
+      storageLocalGet: async (key: string) => ({ [key]: stored[key] }),
+    }
+    const state = createExtensionState(57978)
+    const network = createNetworkDomain({
+      state,
+      getTargetTab: async () => ({ id: 1 }) as never,
+      sendRawDebuggerCommand: async () => ({}) as never,
+      sendDebuggerCommand: async () => ({}) as never,
+      ...storage,
+    })
+    const started = (await network.startHar(1)) as { captureId: string }
+    const base64Body = 'A'.repeat(40_000)
+    const textBody = 'p'.repeat(20_000)
+    const startedAt = new Date(Date.now() + 1000).toISOString()
+    state.network.requests.push(
+      {
+        id: '1:b64',
+        requestId: 'b64',
+        tabId: 1,
+        url: 'https://example.com/blob',
+        method: 'GET',
+        status: 200,
+        responseBody: base64Body,
+        responseBodyBase64: true,
+        responseBodyBytes: 40_000,
+        responseMimeType: 'application/octet-stream',
+        startedAt,
+      },
+      {
+        id: '1:txt',
+        requestId: 'txt',
+        tabId: 1,
+        url: 'https://example.com/text',
+        method: 'POST',
+        status: 200,
+        postData: textBody,
+        postDataBytes: 20_000,
+        startedAt,
+      },
+    )
+
+    const stopped = (await network.stopHar({ captureId: started.captureId })) as {
+      har: { log: { entries: HarEntryLike[] } }
+    }
+    // 正常导出仍是完整 body，base64 语义不变。
+    const fullBase64 = stopped.har.log.entries.find((entry) => entry.request.url.endsWith('/blob'))!
+    expect(fullBase64.response.content.text).toBe(base64Body)
+    expect(fullBase64.response.content.encoding).toBe('base64')
+
+    const checkpoint = stored['autobrowser.harCheckpoint'] as {
+      requests: CheckpointRecordLike[]
+      recovery: Record<string, unknown>
+    }
+    const storedBase64 = checkpoint.requests.find((record) => record.requestId === 'b64')!
+    // base64 体沿用“空 body + truncated”语义，原编码标记保留。
+    expect(storedBase64.responseBody).toBe('')
+    expect(storedBase64.responseBodyTruncated).toBeTrue()
+    expect(storedBase64.responseBodyBase64).toBeTrue()
+    const storedText = checkpoint.requests.find((record) => record.requestId === 'txt')!
+    expect(storedText.postData).toHaveLength(HAR_CHECKPOINT_MAX_BODY_BYTES)
+    expect(storedText.postDataTruncated).toBeTrue()
+    expect(checkpoint.recovery).toMatchObject({
+      truncated: true,
+      originalRequestCount: 2,
+      storedRequestCount: 2,
+      droppedRequestCount: 0,
+      bodiesTruncated: 2,
+    })
+
+    const recreated = createNetworkDomain({
+      state: createExtensionState(57978),
+      getTargetTab: async () => ({ id: 1 }) as never,
+      sendRawDebuggerCommand: async () => ({}) as never,
+      sendDebuggerCommand: async () => ({}) as never,
+      ...storage,
+    })
+    const recovered = (await recreated.recoverHar()) as {
+      har: { log: { entries: HarEntryLike[] } }
+    }
+    const recoveredBase64 = recovered.har.log.entries.find((entry) =>
+      entry.request.url.endsWith('/blob'),
+    )!
+    expect(recoveredBase64.response.content.text).toBeUndefined()
+    expect(recoveredBase64.response.content.comment).toBe('body truncated by autobrowser')
+    const recoveredText = recovered.har.log.entries.find((entry) =>
+      entry.request.url.endsWith('/text'),
+    )!
+    expect(recoveredText.request.postData?.text).toHaveLength(HAR_CHECKPOINT_MAX_BODY_BYTES)
+    expect(recoveredText.request.postData?.comment).toBe('body truncated by autobrowser')
   })
 })

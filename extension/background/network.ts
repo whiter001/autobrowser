@@ -20,7 +20,9 @@ import {
   DEFAULT_HAR_MAX_BODY_BYTES,
   DEFAULT_HAR_MAX_REQUESTS,
   getHarMaxBodyBytes,
+  normalizeCheckpointRecovery,
 } from './network-capture.js'
+import type { HarCheckpointRecovery } from './network-capture.js'
 import {
   createNetworkRequestKey,
   evictedRequests,
@@ -1018,8 +1020,9 @@ export function createNetworkDomain({
       captureController.setCapture(session)
       // capture 已经生效，checkpoint 失败不能伪装成 start 失败而让调用方丢失 captureId。
       let checkpointError: string | null = null
+      let checkpointRecovery: HarCheckpointRecovery | null = null
       try {
-        await captureController.writeHarCheckpoint()
+        checkpointRecovery = await captureController.writeHarCheckpoint()
       } catch (error) {
         checkpointError = error instanceof Error ? error.message : String(error)
       }
@@ -1032,7 +1035,12 @@ export function createNetworkDomain({
         startedAt: session.startedAt,
         maxRequests: session.maxRequests,
         maxBodyBytes: session.maxBodyBytes,
-        checkpoint: checkpointError ? { saved: false, error: checkpointError } : { saved: true },
+        checkpoint: checkpointError
+          ? { saved: false, error: checkpointError }
+          : {
+              saved: true,
+              ...(checkpointRecovery ? { recovery: checkpointRecovery } : {}),
+            },
         ...(checkpointError
           ? {
               suggestedAction:
@@ -1077,9 +1085,11 @@ export function createNetworkDomain({
 
     const retained = requests.filter((record) => !evictedRequests.has(record))
     let checkpointError: string | null = null
+    let checkpointRecovery: HarCheckpointRecovery | null = null
     try {
       if (captureController.getCapture() === session && !state.network.harRecording) {
-        await captureController.writeHarCheckpoint(
+        // 恢复副本按 4MiB/16KiB 裁剪；上面的 har 与 requestCount 仍基于完整 retained。
+        checkpointRecovery = await captureController.writeHarCheckpoint(
           captureController.checkpointPayload(false, session, retained),
         )
       }
@@ -1100,7 +1110,12 @@ export function createNetworkDomain({
       requestCount: retained.length,
       bodyCapture: bodyFetcher.getBodyCaptureStatus(),
       har: buildHar(retained),
-      checkpoint: checkpointError ? { saved: false, error: checkpointError } : { saved: true },
+      checkpoint: checkpointError
+        ? { saved: false, error: checkpointError }
+        : {
+            saved: true,
+            ...(checkpointRecovery ? { recovery: checkpointRecovery } : {}),
+          },
       ...(checkpointError
         ? {
             suggestedAction:
@@ -1113,6 +1128,7 @@ export function createNetworkDomain({
   async function getHarStatus(): Promise<Record<string, unknown>> {
     const checkpoint = await captureController.readHarCheckpoint()
     const requestCount = Array.isArray(checkpoint?.requests) ? checkpoint.requests.length : 0
+    const recovery = normalizeCheckpointRecovery(checkpoint?.recovery)
     const capture = captureController.getCapture()
     const lastCheckpointError = captureController.getLastCheckpointError()
     // 顶层 recording 是当前扩展运行时的实时状态，checkpoint.recording 是上次落盘的持久化状态。
@@ -1140,6 +1156,7 @@ export function createNetworkDomain({
             startedAt: checkpoint.startedAt ?? null,
             updatedAt: checkpoint.updatedAt ?? null,
             requestCount,
+            ...(recovery ? { recovery } : {}),
             ...(lastCheckpointError ? { error: lastCheckpointError } : {}),
           }
         : {
@@ -1166,6 +1183,7 @@ export function createNetworkDomain({
     if (!checkpoint || requests.length === 0) {
       throw new Error('no HAR checkpoint is available')
     }
+    const recovery = normalizeCheckpointRecovery(checkpoint.recovery)
     return {
       recording: checkpoint.recording === true,
       captureId: typeof checkpoint.captureId === 'string' ? checkpoint.captureId : null,
@@ -1174,6 +1192,8 @@ export function createNetworkDomain({
       startedAt: checkpoint.startedAt ?? null,
       stoppedAt: checkpoint.updatedAt ?? null,
       requestCount: requests.length,
+      // 恢复副本可能经过有界裁剪：原 capture 的请求数与被丢弃/截断的量随结果返回。
+      ...(recovery ? { recovery } : {}),
       har: buildHar([...requests].sort((left, right) => compareHarRecords(left, right))),
     }
   }

@@ -1,4 +1,8 @@
 import { describe, expect, test } from 'bun:test'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { writeHarFile } from '../src/cli/har.js'
 import {
   HAR_CREATOR,
   HAR_LOG_VERSION,
@@ -37,5 +41,18 @@ describe('HAR helpers', () => {
         entries: [{ request: { url: 'https://example.com' } }],
       },
     })
+  })
+
+  test('writes a bare relative HAR filename without mkdir current-directory errors', async () => {
+    const workDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-har-relative-'))
+    const previous = process.cwd()
+    try {
+      process.chdir(workDir)
+      expect(await writeHarFile({ log: { entries: [] } }, 'network.har')).toBe('network.har')
+      expect(JSON.parse(await readFile('network.har', 'utf8'))).toEqual({ log: { entries: [] } })
+    } finally {
+      process.chdir(previous)
+      await rm(workDir, { recursive: true, force: true })
+    }
   })
 })

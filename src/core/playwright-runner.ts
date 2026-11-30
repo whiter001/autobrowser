@@ -210,6 +210,10 @@ export async function runPlaywrightScript({
     const page = context.pages()[0]
     if (!page)
       throw runError('Playwright did not expose the selected tab as a Page', 'STALE_TAB_HANDLE')
+    // CLI 总预算同时作为 Playwright 默认预算，并预留收尾时间；脚本内显式 timeout 仍可覆盖。
+    const playwrightTimeoutMs = Math.max(1, remaining() - 1000)
+    page.setDefaultTimeout(playwrightTimeoutMs)
+    page.setDefaultNavigationTimeout(playwrightTimeoutMs)
     const pageFunction = compilePageFunction(source)
     const value = await withTimeout(
       Promise.race([Promise.resolve(pageFunction(page)), disconnected]),

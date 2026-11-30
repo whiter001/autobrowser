@@ -686,7 +686,12 @@ export function createConnectionRuntime({
         // 断线后未完成的文件上传登记必须失效，否则扩展会一直等 relay 的回执
         fileUploads?.dispose()
         playwrightCdp?.clear()
-        for (const transfer of activeCommands.values()) transfer.cancelled = true
+        // 先取消队尾再取消运行项，避免 cancel 触发 pump 时在断连窗口启动下一条命令。
+        for (const [id, transfer] of [...activeCommands].reverse()) {
+          transfer.cancelled = true
+          // relay 已断开，无法再发 cancel；必须主动释放全局 FIFO，否则旧任务会阻塞重连后的命令。
+          cancelCommand(id)
+        }
         activeCommands.clear()
         clearHeartbeatTimers()
         state.connection.socket = null

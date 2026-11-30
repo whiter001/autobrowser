@@ -394,6 +394,7 @@ describe('extension background connection', () => {
 
     const state = createExtensionState(57978)
     state.connection.reconnectAttempts = 6
+    const cancelledCommands: string[] = []
 
     const runtime = createConnectionRuntime({
       state,
@@ -416,6 +417,10 @@ describe('extension background connection', () => {
         },
       ],
       handleCommand: async () => ({ ok: true }),
+      cancelCommand: (id) => {
+        cancelledCommands.push(id)
+        return true
+      },
       sendDebuggerCommand: async <TResult = unknown>(
         _tabId: number,
         _method: string,
@@ -457,8 +462,20 @@ describe('extension background connection', () => {
       socket.dispatch('open')
       await flushMicrotasks()
 
+      socket.dispatch('message', {
+        data: JSON.stringify({ type: 'command', id: 'stuck-command', command: 'eval', args: {} }),
+      })
+      socket.dispatch('message', {
+        data: JSON.stringify({
+          type: 'command',
+          id: 'queued-command',
+          command: 'snapshot',
+          args: {},
+        }),
+      })
       socket.dispatch('close', { code: 1006, reason: 'relay closed', wasClean: false })
 
+      expect(cancelledCommands).toEqual(['queued-command', 'stuck-command'])
       expect(state.connection.shouldReconnect).toBe(true)
       expect(state.connection.reconnectTimer).not.toBeNull()
 

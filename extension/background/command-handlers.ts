@@ -347,7 +347,7 @@ export function createCommandHandlers({
     throw new Error(`unsupported webmcp action: ${action}`)
   })
 
-  register(['goto', 'open'], async ({ scope }) => {
+  register(['goto', 'open'], async ({ scope, context }) => {
     const { args, tabId, url, frameSelector } = scope
     const navigationResult = await pageInput.navigateTo(tabId, url, {
       timeoutMs: readNumberArg(args, 'timeoutMs', 10000),
@@ -355,6 +355,7 @@ export function createCommandHandlers({
       waitUntil: readStringArg(args, 'waitUntil', 'domquiet'),
       settleTimeoutMs: readOptionalNumberArg(args, 'settleTimeoutMs'),
       domQuietMs: readOptionalNumberArg(args, 'domQuietMs'),
+      commandContext: context,
     })
     const waitFor = readOptionalStringArg(args, 'waitFor')
     if (!waitFor) return navigationResult
@@ -685,13 +686,20 @@ export function createCommandHandlers({
     )
   })
 
-  register(['back'], async ({ scope }) => await pageInput.navigateBack(scope.tabId))
-  register(['forward'], async ({ scope }) => await pageInput.navigateForward(scope.tabId))
-  register(['reload'], async ({ scope }) => {
+  register(
+    ['back'],
+    async ({ scope, context }) => await pageInput.navigateBack(scope.tabId, context),
+  )
+  register(
+    ['forward'],
+    async ({ scope, context }) => await pageInput.navigateForward(scope.tabId, context),
+  )
+  register(['reload'], async ({ scope, context }) => {
     const { args, tabId, frameSelector } = scope
     const reloadResult = await pageInput.reloadPage(tabId, {
       timeoutMs: readOptionalNumberArg(args, 'timeoutMs'),
       waitUntil: readOptionalStringArg(args, 'waitUntil'),
+      commandContext: context,
     })
     const waitFor = readOptionalStringArg(args, 'waitFor')
     const timeout = readNumberArg(args, 'timeoutMs', 30000)

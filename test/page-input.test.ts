@@ -2008,6 +2008,169 @@ describe('page input click CDP-first priority', () => {
   })
 })
 
+describe('Monaco focus on DOM click fallback', () => {
+  const MONACO_SELECTOR = '.monaco-editor textarea.inputarea'
+
+  interface FakeNode {
+    matches: (selector: string) => boolean
+    closest: (selector: string) => FakeNode | null
+    querySelector?: (selector: string) => FakeNode | null
+    ownerDocument?: FakeDocument
+    readOnly?: boolean
+    getAttribute?: (name: string) => string | null
+    hasAttribute?: (name: string) => boolean
+    addEventListener?: (type: string, listener: () => void, capture?: boolean) => void
+    removeEventListener?: (type: string, listener: () => void, capture?: boolean) => void
+    getBoundingClientRect?: () => { x: number; y: number; width: number; height: number }
+    scrollIntoView?: () => void
+    click?: () => void
+    focus?: () => void
+  }
+
+  interface FakeDocument {
+    activeElement: FakeNode | null
+    hasFocus: () => boolean
+    defaultView: { navigator: { platform: string } }
+    querySelectorAll: (selector: string) => FakeNode[]
+  }
+
+  // 真实执行页面表达式：deepQuerySelector 等 helper 由 page-input-context 前置注入，
+  // 这里只提供 DOM 形状，避免用返回桩掩盖"click() 是否聚焦"的行为差异。
+  function createDomClickPageInput(
+    selector: string,
+    document: FakeDocument,
+    sendDebuggerCommand: (
+      _tabId: number,
+      method: string,
+      params?: Record<string, unknown>,
+    ) => Promise<unknown>,
+  ) {
+    return createPageInputDomain({
+      state: createExtensionState(9222),
+      getTargetTab: async () => ({ id: 1, url: 'https://example.test/editor' }) as never,
+      resolveElementSelectorForTab: async () =>
+        ({
+          tab: { id: 1, url: 'https://example.test/editor' },
+          resolvedSelector: selector,
+        }) as never,
+      resolveFrameTarget: async () => {
+        throw new Error('unused in DOM click fallback tests')
+      },
+      getFrameExecutionContext: async () => {
+        throw new Error('unused in DOM click fallback tests')
+      },
+      evaluateInTabContext: async (_tabId: unknown, expression: string) =>
+        ({
+          tab: { id: 1 },
+          response: { result: undefined },
+          value: executePageExpression(expression, document),
+        }) as never,
+      sendDebuggerCommand,
+    } as never)
+  }
+
+  function createMonacoHarness({ boxAvailable }: { boxAvailable: boolean }) {
+    const clicks: string[] = []
+    const debuggerCalls: string[] = []
+    const rect = boxAvailable
+      ? { x: 10, y: 20, width: 100, height: 50 }
+      : { x: 0, y: 0, width: 0, height: 0 }
+    const document: FakeDocument = {
+      activeElement: { matches: () => false, closest: () => null },
+      hasFocus: () => true,
+      defaultView: { navigator: { platform: 'Win32' } },
+      querySelectorAll: (selector: string) => (selector === '*' ? [editor, input] : []),
+    }
+    const editor: FakeNode = {
+      matches: (selector) => selector === '.monaco-editor',
+      closest: () => editor,
+      querySelector: () => input,
+    }
+    const input: FakeNode = {
+      matches: (selector) => selector === MONACO_SELECTOR,
+      closest: (selector) => (selector === '.monaco-editor' ? editor : null),
+      ownerDocument: document,
+      readOnly: false,
+      getAttribute: () => null,
+      hasAttribute: () => false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      getBoundingClientRect: () => rect,
+      scrollIntoView: () => {},
+      // 浏览器里 HTMLElement.click() 不移动焦点，只有 focus() 会
+      click: () => clicks.push('click'),
+      focus: () => {
+        document.activeElement = input
+      },
+    }
+    const pageInput = createDomClickPageInput(
+      MONACO_SELECTOR,
+      document,
+      async (_tabId, method, params) => {
+        debuggerCalls.push(`${method}:${String(params?.type ?? '')}`)
+        if (params?.type === 'mousePressed') {
+          throw Object.assign(new Error('input acknowledgement timed out'), {
+            code: 'CDP_DEADLINE_EXCEEDED',
+          })
+        }
+        return undefined
+      },
+    )
+    return { pageInput, document, input, clicks, debuggerCalls }
+  }
+
+  test('focuses the Monaco proxy input before the observed-click DOM fallback', async () => {
+    const h = createMonacoHarness({ boxAvailable: true })
+
+    await expect(h.pageInput.clickSelector(1, MONACO_SELECTOR, null, 1000)).resolves.toEqual({
+      found: true,
+      selector: MONACO_SELECTOR,
+      domFallback: true,
+    })
+    expect(h.document.activeElement).toBe(h.input)
+    expect(h.clicks).toEqual(['click'])
+  })
+
+  test('focuses the Monaco proxy input before the unmeasurable-box DOM fallback', async () => {
+    const h = createMonacoHarness({ boxAvailable: false })
+
+    await expect(h.pageInput.clickSelector(1, MONACO_SELECTOR, null, 1000)).resolves.toEqual({
+      found: true,
+      selector: MONACO_SELECTOR,
+    })
+    expect(h.document.activeElement).toBe(h.input)
+    expect(h.clicks).toEqual(['click'])
+  })
+
+  test('does not focus a non-Monaco target during the DOM fallback', async () => {
+    const clicks: string[] = []
+    const focusCalls: string[] = []
+    const button: FakeNode = {
+      matches: (selector) => selector === '#btn',
+      closest: () => null,
+      hasAttribute: () => false,
+      getBoundingClientRect: () => ({ x: 0, y: 0, width: 0, height: 0 }),
+      scrollIntoView: () => {},
+      click: () => clicks.push('click'),
+      focus: () => focusCalls.push('focus'),
+    }
+    const document: FakeDocument = {
+      activeElement: null,
+      hasFocus: () => true,
+      defaultView: { navigator: { platform: 'Win32' } },
+      querySelectorAll: (selector: string) => (selector === '*' ? [button] : []),
+    }
+    const pageInput = createDomClickPageInput('#btn', document, async () => undefined)
+
+    await expect(pageInput.clickSelector(1, '#btn', null, 1000)).resolves.toEqual({
+      found: true,
+      selector: '#btn',
+    })
+    expect(focusCalls).toEqual([])
+    expect(clicks).toEqual(['click'])
+  })
+})
+
 function executePageExpression(expression: string, document: unknown) {
   return new Function(
     'document',

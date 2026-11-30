@@ -106,10 +106,17 @@ describe('network har stop/recover output path', () => {
 
   test('recovers with the output path after the options', async () => {
     const outputPath = await makeOutputPath('recover.har')
-    const result = await runCli(
-      ['network', 'har', 'recover', '--timeout-ms', '5000', outputPath],
-      harPayload,
-    )
+    const recovery = {
+      truncated: true,
+      originalRequestCount: 1000,
+      storedRequestCount: 200,
+      droppedRequestCount: 800,
+      bodiesTruncated: 200,
+    }
+    const result = await runCli(['network', 'har', 'recover', '--timeout-ms', '5000', outputPath], {
+      ...harPayload,
+      result: { ...harPayload.result, recovery },
+    })
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls[0].body?.args).toEqual({
@@ -119,6 +126,7 @@ describe('network har stop/recover output path', () => {
     })
     expect(JSON.parse(result.stdout).result).toBe(outputPath)
     expect(JSON.parse(result.stdout).meta.har.recovered).toBe(true)
+    expect(JSON.parse(result.stdout).meta.har.recovery).toEqual(recovery)
     expect(JSON.parse(await readFile(outputPath, 'utf8'))).toEqual({ log: { entries: [] } })
   })
 

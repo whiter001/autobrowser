@@ -30,7 +30,8 @@ interface NetworkHarStopResult {
   requestCount?: number
   startedAt?: string
   stoppedAt?: string
-  checkpoint?: { saved?: boolean; error?: string }
+  recovery?: Record<string, unknown>
+  checkpoint?: { saved?: boolean; error?: string; recovery?: Record<string, unknown> }
 }
 
 function parseNetworkTimeoutArgs(
@@ -720,6 +721,7 @@ async function handleNetwork(rest: string[], context: CommandContext): Promise<n
             captureId: result?.captureId ?? null,
             captureTabId: result?.captureTabId ?? null,
             requestCount,
+            ...(result?.recovery ? { recovery: result.recovery } : {}),
             checkpoint: result?.checkpoint ?? null,
           },
         },

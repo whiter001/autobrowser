@@ -10,6 +10,7 @@ import type { CommandExecutionContext } from './command-queue.js'
 import type { ExtensionState, FrameSelector, NewTabRecord, TabInput } from './types.js'
 import type { ElementActionResult, ElementBox, PageInputContext } from './page-input-context.js'
 import { createElementNotFoundError } from './page-input-helpers.js'
+import { MONACO_INPUT_HELPER_SOURCE } from './page-input-monaco.js'
 import { isDeadlineExceeded } from './operation-context.js'
 import type { createNavigationCommands } from './page-input-navigation.js'
 import {
@@ -456,6 +457,7 @@ export function createPointerCommands(
     }>(
       tabId,
       `(() => {
+        ${MONACO_INPUT_HELPER_SOURCE}
         const node = deepQuerySelector(document, ${JSON.stringify(selector)});
         if (!node) return { found: false, events: [], domClicked: false };
         const key = Symbol.for('autobrowser.click.observation');
@@ -466,6 +468,9 @@ export function createPointerCommands(
           delete node[key];
         }
         if (events.length > 0) return { found: true, events, domClicked: false };
+        // node.click() 不会像真实鼠标点击那样移动焦点；Monaco 的隐藏输入不聚焦就收不到后续按键
+        const monaco = findMonacoInput(node);
+        if (monaco) focusMonacoInput(monaco);
         node.click();
         return { found: true, events, domClicked: true };
       })()`,
@@ -859,10 +864,14 @@ export function createPointerCommands(
         const { value: jsResult } = await evaluateInTabContext<ElementActionResult>(
           tab.id,
           `(() => {
+          ${MONACO_INPUT_HELPER_SOURCE}
           const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
           if (!node) return { found: false };
           const downloadHint = node.hasAttribute('download') || (typeof node.href === 'string' && /\\/dl(?:\\/|$)|\\.(epub|mobi|pdf|zip|rar|7z|mp3|mp4)(?:$|[?#])/i.test(node.href));
           const downloadUrl = typeof node.href === 'string' ? node.href : undefined;
+          // 同上：先补齐 Monaco 隐藏输入的焦点，再触发 DOM click
+          const monaco = findMonacoInput(node);
+          if (monaco) focusMonacoInput(monaco);
           node.click();
           return { found: true, downloadHint, downloadUrl, selector: ${JSON.stringify(selector)} };
         })()`,

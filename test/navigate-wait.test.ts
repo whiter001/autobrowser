@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { createOperationContext } from '../extension/background/operation-context.js'
 import { createPageInputDomain } from '../extension/background/page-input.js'
 import { createExtensionState } from '../extension/background/state.js'
 
@@ -9,6 +10,7 @@ function createNavigateHarness(
     hangDispatch?: boolean
     hangEnable?: boolean
     hangEvaluate?: boolean
+    evaluateGate?: Promise<void>
     tabQueryDelayMs?: number
     debuggerError?: string
     history?: { entries: Array<{ id: number }>; currentIndex: number }
@@ -46,6 +48,8 @@ function createNavigateHarness(
     },
     evaluateInTabContext: async <TValue = unknown>(_tabId: unknown, expression: string) => {
       evaluateCalls.push({ expression, afterCommit: committed })
+      // 模拟探测在取消之后才拿到 CDP 回执：迟到结果不能把已取消的命令改判成 completed
+      if (options.evaluateGate) await options.evaluateGate
       // 模拟导航销毁上下文时 CDP 回调丢失：evaluate 永远不 resolve
       if (options.hangEvaluate) return await new Promise<never>(() => {})
       const value = expression.includes('document.readyState')
@@ -395,5 +399,163 @@ describe('history navigation invalidation', () => {
     })
     expect(state.targeting.pageEpochs.get(1)).toBe(6)
     expect(state.targeting.selectedFrames.has(1)).toBe(false)
+  })
+})
+
+describe('navigation cancellation', () => {
+  function createCancellableContext() {
+    const operation = createOperationContext('navigate-wait-test', null)
+    return { context: operation.context, cancel: () => operation.cancel('relay budget elapsed') }
+  }
+
+  test('navigateTo rejects with COMMAND_CANCELLED while waiting for the commit', async () => {
+    const { context, cancel } = createCancellableContext()
+    const { pageInput, evaluateCalls, debuggerCalls } = createNavigateHarness({ commit: false })
+
+    const pending = pageInput.navigateTo(1, 'https://new.example.com', {
+      timeoutMs: 10000,
+      commandContext: context,
+    })
+    await Bun.sleep(30)
+    cancel()
+
+    // 取消后不能返回 partial/completed，必须以取消结束
+    await expect(pending).rejects.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    await Bun.sleep(150)
+    // commit 等待被取消后不再继续轮询，也不会进入稳定探测
+    expect(debuggerCalls).toEqual(['Page.enable', 'Page.navigate'])
+    expect(evaluateCalls).toHaveLength(0)
+  })
+
+  test('reloadPage rejects with COMMAND_CANCELLED while waiting for readyState', async () => {
+    const { context, cancel } = createCancellableContext()
+    const { pageInput, evaluateCalls, debuggerCalls } = createNavigateHarness({
+      hangEvaluate: true,
+    })
+
+    const pending = pageInput.reloadPage(1, {
+      timeoutMs: 300,
+      waitUntil: 'domcontentloaded',
+      commandContext: context,
+    })
+    await Bun.sleep(30)
+    cancel()
+
+    await expect(pending).rejects.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    // 挂起的探测不能被当成"探测失败继续轮询"，也不该再补发探测
+    expect(evaluateCalls).toHaveLength(1)
+    expect(debuggerCalls).toEqual(['Page.enable', 'Page.reload'])
+  })
+
+  test('a probe arriving after cancellation cannot turn the reload into completed', async () => {
+    const { context, cancel } = createCancellableContext()
+    let releaseProbe!: () => void
+    const probeGate = new Promise<void>((resolve) => {
+      releaseProbe = resolve
+    })
+    const { pageInput, evaluateCalls } = createNavigateHarness({ evaluateGate: probeGate })
+
+    const pending = pageInput.reloadPage(1, {
+      timeoutMs: 300,
+      commandContext: context,
+    })
+    await Bun.sleep(30)
+    expect(evaluateCalls).toHaveLength(1)
+
+    cancel()
+    await expect(pending).rejects.toMatchObject({ code: 'COMMAND_CANCELLED' })
+
+    // 探测在取消之后才回执 settled:true，结果必须被丢弃
+    releaseProbe()
+    await Bun.sleep(50)
+    expect(evaluateCalls).toHaveLength(1)
+  })
+
+  test('reloadPage reports cancellation instead of a dispatch deadline when Page.enable hangs', async () => {
+    const { context, cancel } = createCancellableContext()
+    const { pageInput, debuggerCalls } = createNavigateHarness({ hangEnable: true })
+
+    const pending = pageInput.reloadPage(1, { timeoutMs: 300, commandContext: context })
+    await Bun.sleep(30)
+    cancel()
+
+    // 没有 abort 直通时这里会等到硬截止，报 CDP_DEADLINE_EXCEEDED
+    await expect(pending).rejects.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    expect(debuggerCalls).toEqual(['Page.enable'])
+  })
+
+  test('reloadPage shrinks the commit wait to the remaining relay budget', async () => {
+    const operation = createOperationContext(
+      'navigate-wait-test',
+      new Date(Date.now() + 2000).toISOString(),
+    )
+    const { pageInput } = createNavigateHarness({ commit: false })
+    const startedAt = Date.now()
+    try {
+      const result = await pageInput.reloadPage(1, {
+        timeoutMs: 10000,
+        waitUntil: 'commit',
+        commandContext: operation.context,
+      })
+      expect(result).toMatchObject({
+        outcome: 'partial',
+        phase: 'commit',
+        committed: false,
+      })
+      expect(Date.now() - startedAt).toBeLessThan(1800)
+    } finally {
+      operation.dispose()
+    }
+  })
+
+  test('reloadPage returns a settle partial instead of exceeding the relay budget', async () => {
+    const operation = createOperationContext(
+      'navigate-wait-test',
+      new Date(Date.now() + 2000).toISOString(),
+    )
+    const { pageInput } = createNavigateHarness({ hangEvaluate: true })
+    const startedAt = Date.now()
+    try {
+      const result = await pageInput.reloadPage(1, {
+        timeoutMs: 10000,
+        waitUntil: 'domcontentloaded',
+        commandContext: operation.context,
+      })
+      expect(result).toMatchObject({
+        outcome: 'partial',
+        phase: 'settle',
+        committed: true,
+        settled: false,
+      })
+      expect(Date.now() - startedAt).toBeLessThan(1800)
+    } finally {
+      operation.dispose()
+    }
+  })
+
+  test('an uncancelled context still completes reload and navigate normally', async () => {
+    const { context } = createCancellableContext()
+
+    const reloadHarness = createNavigateHarness()
+    await expect(
+      reloadHarness.pageInput.reloadPage(1, {
+        timeoutMs: 5000,
+        waitUntil: 'domcontentloaded',
+        commandContext: context,
+      }),
+    ).resolves.toMatchObject({
+      reloaded: true,
+      outcome: 'completed',
+      committed: true,
+      settled: true,
+    })
+
+    const navigateHarness = createNavigateHarness()
+    await expect(
+      navigateHarness.pageInput.navigateTo(1, 'https://new.example.com', {
+        timeoutMs: 5000,
+        commandContext: context,
+      }),
+    ).resolves.toMatchObject({ outcome: 'completed', phase: 'settle', settled: true })
   })
 })
