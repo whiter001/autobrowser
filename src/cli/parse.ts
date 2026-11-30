@@ -35,6 +35,8 @@ interface WaitArgs {
   state?: string
   fn?: string
   gone?: boolean
+  /** 时长来自裸数字位置参数（如 `wait 3`），单位歧义由 CLI 侧据此提示；不属于扩展协议参数。 */
+  bareDuration?: boolean
 }
 
 interface FindArgs {
@@ -799,6 +801,8 @@ export function parseWaitArgs(rest: string[]): WaitArgs {
     } else if (!isNaN(Number(first)) && positionals.length === 1) {
       waitArgs.type = 'time'
       waitArgs.ms = parseNumberArg(first, 'wait time', { min: 0, integer: true })
+      // 裸数字的单位只有毫秒一种解释，但调用方几乎都会当成秒；标记出来供 CLI 侧提示。
+      waitArgs.bareDuration = true
     } else {
       waitArgs.type = 'selector'
       waitArgs.selector = first

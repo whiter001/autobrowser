@@ -103,6 +103,14 @@ describe('cli helpers', () => {
     })
   })
 
+  test('marks only a bare numeric duration as unit-ambiguous', () => {
+    expect(parseWaitArgs(['3']).bareDuration).toBe(true)
+    expect(parseWaitArgs(['time', '3']).bareDuration).toBeUndefined()
+    expect(parseWaitArgs(['ms', '3']).bareDuration).toBeUndefined()
+    expect(parseWaitArgs(['--ms', '3']).bareDuration).toBeUndefined()
+    expect(parseWaitArgs(['#ready']).bareDuration).toBeUndefined()
+  })
+
   test('uses --timeout-ms as the wait timeout name and retains --timeout as an alias', () => {
     expect(parseWaitArgs(['#ready', '--timeout-ms', '5000'])).toMatchObject({ timeout: 5000 })
     expect(parseWaitArgs(['#ready', '--timeout', '5000'])).toMatchObject({ timeout: 5000 })

@@ -296,3 +296,15 @@ CLI 解析期错误现在和运行期错误走同一套 JSON 契约：
 - 命令层不再就地往 stderr 写裸文本，改为抛出带错误码的异常，由 `src/cli.ts` 的分发层统一按 `{ok:false,error:{message,code,details,suggestedAction}}` 输出到 stdout（`--raw`/`--brief` 仍走 stderr 文本）。
 - 未知命令不再打印整页根 help，改为 `CLI_UNKNOWN_COMMAND` 报错，并用 `option-hints.ts` 的编辑距离给出最多 3 个候选（`snap` → `snapshot`），候选同时放在 `details.candidates`。
 - 第 12 条（did-you-mean 覆盖更多命令的 option）未包含在本次改动内，仍只有 `network`、`console`、`tab list` 三处接了 option 提示。
+
+## P0 第 1 条已修复（2026-11-30）
+
+`wait` 的裸数字单位歧义不再静默通过：
+
+- `help wait` 首行明确写出：`裸数字按毫秒解释（wait 3 = 3ms，不是 3 秒）；等秒请写 wait time 3000`。
+- `wait 3` 这类裸数字时长在结果的 `warnings` 里回一条说明（沿用仓库既有的成功结果非致命提示形状，见 `collect.ts` / `media.ts`），文案与 `suggestedAction` 一样用英文。阈值取 `0 < 裸数字 < 100`；≥100 视为本意就是毫秒，不加提示。
+- 语义与退出码不变：命令仍返回 `ok: true` 并按毫秒等待，只多一条提示，不破坏既有调用方。
+- `bareDuration` 只是 CLI 侧的歧义标记，发给扩展前会剥掉，不污染协议参数。
+- 覆盖：`test/command-line-helpers.test.ts`（只有裸数字被标记）、`test/command-line-routing-page.test.ts`（提示的出现与 99/100 阈值边界、`--ms` 与条件等待不提示、非对象与数组 result 不被改写、单复数措辞，以及 `bareDuration` 不进请求体）。
+
+已知未覆盖：`wait time 3` 仍是毫秒且不带提示（`wait ms 3` 写明了单位，歧义更小）。文档原建议只针对裸数字，是否一并收敛留待后续。

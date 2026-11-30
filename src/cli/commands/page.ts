@@ -891,8 +891,31 @@ async function handleWait(rest: string[], context: CommandContext): Promise<numb
   }
 
   const waitArgs = parseOrThrow(() => parseWaitArgs(rest))
+  // bareDuration 只是 CLI 侧的歧义标记，不能混进扩展协议参数。
+  const { bareDuration, ...protocolArgs } = waitArgs
 
-  await requestAndWrite(context, 'wait', waitArgs)
+  const payload = await context.requestCommand(context.flags.server, 'wait', protocolArgs)
+  const ms = waitArgs.ms
+  // 裸数字的时长几乎总被当成秒；提示不改变语义与退出码，只在结果里补一条说明。
+  const shouldWarn = payload.ok && bareDuration && typeof ms === 'number' && ms > 0 && ms < 100
+  const result = payload.result
+  if (shouldWarn && isRecord(result) && !Array.isArray(result)) {
+    const existing = Array.isArray(result.warnings) ? (result.warnings as string[]) : []
+    const seconds = ms === 1 ? 'second' : 'seconds'
+    context.writeResult({
+      ...payload,
+      result: {
+        ...result,
+        warnings: [
+          ...existing,
+          `wait ${ms} is in milliseconds (${ms}ms), not ${ms} ${seconds}; to wait ${ms} ${seconds} use "wait time ${ms * 1000}".`,
+        ],
+      },
+    })
+    return 0
+  }
+
+  context.writeResult(payload)
   return 0
 }
 

@@ -54,6 +54,115 @@ describe('cli command routing', () => {
     expect(result.stdout.trim()).toBe('true')
   })
 
+  test('warns that a bare wait duration is milliseconds and keeps it out of the request', async () => {
+    const result = await runCli(['wait', '3'], {
+      ok: true,
+      result: { waited: true, condition: 'time', ms: 3 },
+    })
+
+    expect(result.exitCode).toBe(0)
+    expect(result.fetchCalls).toHaveLength(1)
+    // bareDuration 只是 CLI 侧的歧义标记，不能混进扩展协议参数。
+    expect(result.fetchCalls[0].body).toEqual({
+      command: 'wait',
+      args: {
+        timeout: 30000,
+        state: 'visible',
+        type: 'time',
+        ms: 3,
+      },
+    })
+
+    const payload = JSON.parse(result.stdout) as {
+      ok: boolean
+      result: { ms?: number; warnings?: string[] }
+    }
+    expect(payload.ok).toBe(true)
+    expect(payload.result.ms).toBe(3)
+    expect(payload.result.warnings?.length).toBe(1)
+    expect(payload.result.warnings?.[0]).toContain('wait 3 is in milliseconds (3ms), not 3 seconds')
+    expect(payload.result.warnings?.[0]).toContain('wait time 3000')
+  })
+
+  test('warns for a bare wait duration just below the threshold', async () => {
+    const result = await runCli(['wait', '99'], {
+      ok: true,
+      result: { waited: true, condition: 'time', ms: 99 },
+    })
+
+    expect(result.exitCode).toBe(0)
+    const payload = JSON.parse(result.stdout) as { result: { warnings?: string[] } }
+    expect(payload.result.warnings?.length).toBe(1)
+    expect(payload.result.warnings?.[0]).toContain('wait time 99000')
+  })
+
+  test('does not warn for a bare wait duration at or above the threshold', async () => {
+    for (const ms of ['100', '300']) {
+      const result = await runCli(['wait', ms], {
+        ok: true,
+        result: { waited: true, condition: 'time', ms: Number(ms) },
+      })
+
+      expect(result.exitCode).toBe(0)
+      const payload = JSON.parse(result.stdout) as { result: { warnings?: string[] } }
+      expect(payload.result.warnings).toBeUndefined()
+    }
+  })
+
+  test('does not warn for an explicit wait time duration', async () => {
+    const result = await runCli(['wait', 'time', '3000'], {
+      ok: true,
+      result: { waited: true, condition: 'time', ms: 3000 },
+    })
+
+    expect(result.exitCode).toBe(0)
+    const payload = JSON.parse(result.stdout) as { result: { ms?: number; warnings?: string[] } }
+    expect(payload.result.ms).toBe(3000)
+    expect(payload.result.warnings).toBeUndefined()
+  })
+
+  test('does not warn for an explicit --ms duration or a condition wait', async () => {
+    const explicit = await runCli(['wait', '--ms', '3'], {
+      ok: true,
+      result: { waited: true, condition: 'time', ms: 3 },
+    })
+    const condition = await runCli(['wait', '--text', 'Ready'], {
+      ok: true,
+      result: { waited: true, condition: 'text' },
+    })
+
+    expect(JSON.parse(explicit.stdout).result.warnings).toBeUndefined()
+    expect(JSON.parse(condition.stdout).result.warnings).toBeUndefined()
+  })
+
+  test('keeps a non-object wait result intact instead of merging the warning into it', async () => {
+    const result = await runCli(['wait', '3'], { ok: true, result: 'plain text' })
+
+    expect(result.exitCode).toBe(0)
+    const payload = JSON.parse(result.stdout) as { result?: unknown }
+    expect(payload.result).toBe('plain text')
+  })
+
+  test('keeps an array wait result intact instead of merging the warning into it', async () => {
+    const result = await runCli(['wait', '3'], { ok: true, result: ['a', 'b'] })
+
+    expect(result.exitCode).toBe(0)
+    const payload = JSON.parse(result.stdout) as { result?: unknown }
+    expect(payload.result).toEqual(['a', 'b'])
+  })
+
+  test('uses the singular form when the bare wait duration is one millisecond', async () => {
+    const result = await runCli(['wait', '1'], {
+      ok: true,
+      result: { waited: true, condition: 'time', ms: 1 },
+    })
+
+    expect(result.exitCode).toBe(0)
+    const payload = JSON.parse(result.stdout) as { result: { warnings?: string[] } }
+    expect(payload.result.warnings?.[0]).toContain('not 1 second;')
+    expect(payload.result.warnings?.[0]).toContain('wait time 1000')
+  })
+
   test('routes selector waits to the extension with visible state by default', async () => {
     const result = await runCli(['wait', '#spinner'])
 

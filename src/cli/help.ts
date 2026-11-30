@@ -820,7 +820,7 @@ export const HELP_ROOT: HelpNode = helpNode(
     ),
     helpNode(
       'wait',
-      '等待选择器状态、文本、URL、加载状态、函数结果，或固定时长（毫秒）。',
+      '等待选择器状态、文本、URL、加载状态、函数结果，或固定时长（毫秒）。裸数字按毫秒解释（wait 3 = 3ms，不是 3 秒）；等秒请写 wait time 3000。',
       'autobrowser wait [selector|time <ms>|ms <ms>|--text <text> [--gone]|--url <pattern>|--load [networkidle]|--fn <expression>] [--state visible|hidden|stable|new] [--timeout-ms <ms>]',
       [
         '--state <visible|hidden|stable|new>',
