@@ -9,7 +9,7 @@
 - 带有基于 token 的连接流程的浏览器扩展
 - 覆盖服务与连接管理、导航、标签页和窗口控制、元素交互、对话框、等待与状态检查、cookie、存储、剪贴板、浏览器状态、网络检查与拦截、snapshot、snapshot 导出/提取、长文读取（read_page，支持 DOM 与 PDF）、截图、初始化脚本注入（`script add/list/remove`），以及 `batch`、`status`、`config`、`replay`、`network export` 这类实用命令的核心能力
 
-以上能力同样通过 npm 全局安装的 `autobrowser` 命令提供，npm 用户不需要克隆本仓库；安装步骤见 [`install.md`](install.md)。
+以上能力在源码构建（推荐）和 npm 全局安装两种方式下都一致提供；安装步骤见 [`install.md`](install.md)。
 
 运行 `autobrowser help` 可以查看完整命令树。`src/cli/help.ts` 里的命令树是标志位和语法的权威来源。
 
@@ -21,18 +21,9 @@
 
 ## 文档地图
 
-`src/cli/help.ts` 的命令树是权威参考。这个目录里的文档则把较长的使用流程整理在一起：
-
-- [`install.md`](install.md) 讲解未打包扩展的安装和已保存的连接配置。
-- [`bun-link.md`](bun-link.md) 讲解 `link:bun` 开发链接行为。
-- [`windows-demo.md`](windows-demo.md) 讲解 Windows 原生 exe 启动示例。
-- [`agent-design.md`](agent-design.md) 是面向 agent 的历史设计草稿；其中的缺口和建议不代表当前实现状态。
-- [`usage-issues.md`](usage-issues.md) 是 2026-08-20 的历史使用体验问题及处理状态。
-- [`usage-issues-2026-10-31.md`](usage-issues-2026-10-31.md) 是 2026-10-31 抓取 HLS 视频流场景下的历史使用体验问题及处理状态。
+`src/cli/help.ts` 的命令树是权威参考。这个目录里的文档则把较长的使用流程整理在一起，完整清单和每篇文档的定位统一维护在 [`docs/README.md`](README.md)，本页不再逐一罗列，避免索引漂移。
 
 README 只保留高层概览和命令速查；本页承接那些需要连贯叙事的较长工作流。
-
-npm 用户的安装方式是 `npm i -g @whiter001/autobrowser`（需要先安装 Bun >= 1.4.4），装完即可直接使用 `autobrowser` 命令。
 
 ## 核心流程
 
