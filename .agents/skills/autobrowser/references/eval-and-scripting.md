@@ -30,6 +30,7 @@ return links.slice(0, 10)
 - 如果 eval 内触发导航或关闭标签页，执行上下文被销毁会返回 `EVAL_CONTEXT_DESTROYED`：先用 `get url` 和 `wait` 确认新页面，再重新执行 eval。不要把导航和结果提取混在同一个脚本里，也不要自动重放导航前可能有副作用的脚本。
 - `--timeout-ms <ms>` 只在确认脚本本身是长任务时使用；不要把它作为复杂流程失败后的默认处理。`concise` 默认限制 eval 结果为 32KiB，`detailed` 默认不设结果字节上限；显式 `--max-result-bytes <n>` 会覆盖两者，超限得到 `EVAL_RESULT_TOO_LARGE` 和实际字节数，不会静默截断。搬运 storage 等大状态时在页面侧先过滤 key、聚合或分页，不要默认提高上限；未设置上限且结果超过 256 KiB 时会走 upload，并与命令共享 deadline。
 - 结果确实要一次拿全（整篇正文、成批明细）就用 `--output <path>` 落盘：完整结果写成 2 空格缩进的 JSON（末尾换行），stdout 只回 `{ path, format: "json", bytes }` 这个小型摘要（保留 meta），正文不再进终端。输出始终是 JSON，与文件扩展名无关，推荐统一使用 `.json`，不要按 `.txt` 等扩展名猜测内容格式。相对路径按当前目录解析，同名文件直接覆盖，写文件失败按普通 CLI 错误返回。指定 `--output` 且未显式写 `--response-format` 时按 `detailed` 执行，所以一次 67KiB 的正文只加 `--output` 即可；显式 `concise` 仍保留 32KiB 上限，显式 `--max-result-bytes` 始终优先。落盘后再用本地文件工具解析，不要为了看内容把文件整个 cat 回上下文。
+- 含多轮点击、每步 `await sleep(...)` 的长循环不要塞进一个 eval：即使 `--timeout-ms 90000`，也可能在接近死线时 `COMMAND_TIMEOUT`，且无法判断哪些点击已经生效。拆成多条独立 autobrowser 命令，每步核验结果后再发下一步；外部节奏优先 `wait time <ms>`（例如 `wait time 2500`），它比把 sleep 写进脚本更容易定位是哪一步慢。
 - 复杂交互优先拆成更小的 autobrowser 命令或脚本步骤，保留原任务目标逐步推进。
 - 针对单个元素执行函数脚本时用 `eval --element <selector|@eN> 'el => el.textContent'`，保留 stale/frame 检查。`locator <selector>` 会生成并验证唯一 locator；`highlight <selector> [--style <outline>]` 做不改布局的高亮，单元素恢复用 `highlight <selector> --hide`，全部恢复用 `highlight --hide`。
 
@@ -54,7 +55,7 @@ return links.slice(0, 10)
 
 - 列表页/详情页的常见选择器落空时，先用 `eval` 从目标文本节点逐级 `parentElement` 打印 DOM 层级链（节点写成 `tagName#id.class`），再按真实层级写选择器；层级只是当前页面的结构，不是工具契约，不要固化成站点专属选择器。
 - 这类探测脚本一长就按「eval 使用边界」改用 `--stdin` 或 `--file`，不要继续在命令行上调引号；`not a valid selector` 的归因同样以该节为准。
-- 先锚定目标容器再查子节点：标签页、表格这类组件在外层页面往往也存在同名结构，`document.querySelector('.x')` 容易命中外层高度为 0 的节点，测出全 0/空值，看起来像"组件没渲染"。从弹窗/面板根节点开始向下查，不要直接在整个 `document` 上取第一个匹配。
+- 先锚定目标容器再查子节点：标签页、表格这类组件在外层页面往往也存在同名结构，`document.querySelector('.x')` 容易命中外层高度为 0 的节点，测出全 0/空值，看起来像"组件没渲染"。从弹窗/面板根节点开始向下查，不要直接在整个 `document` 上取第一个匹配。tabs 类面板要以当前可见的根节点（如 `.ant-tabs-tabpane-active`）为起点，全局取第一个多半是未激活面板里的残留节点。
 - 容器的 `querySelector` 只匹配后代、不含容器自身：判断容器本身是否带某个类要用 `el.matches(...)`；在容器里再查它自己的类名会得到 `null`，随后取属性直接抛错。
 - 每个 `querySelector`/`querySelectorAll` 结果先判空或检查 `length` 再取值：一个 `null` 就会中断整个测量脚本，得到的是 `PAGE_EVALUATION_EXCEPTION`，并不等于页面没有数据。
 - 反查某元素的生效样式时，不要先按 `rule.selectorText` 里的关键字过滤：真正命中该元素的规则可能根本不含你按组件类名猜测的关键字（例如命中的是一条通用属性选择器）。应遍历所有包含目标声明（如 `style.display`）的规则，再用 `el.matches(rule.selectorText)` 逐个验证命中。`document.styleSheets` 之外还要检查 `document.adoptedStyleSheets`，样式注入方式随构建工具/组件库不同而变；伪元素选择器上的 `matches` 会抛错，跳过即可。

@@ -18,12 +18,14 @@
 ## 参数形态与命令恢复
 
 - `screenshot` 的输出路径是位置参数：`screenshot [path]`，不是 `screenshot --path <path>`；误用 `--path` 时错误会直接给出正确形式。
+- `tab attach <tN>` 报 `COMMAND_TIMEOUT` 时不要先重试：先按 `error.details.commandId` 执行 `command status <id>`（`completed_late` 说明迟到但已执行），再用 `status` 和 `tab list` 核对 active/target 以及目标是否已经 attach；目标已经指向该标签就按已完成继续。重复 attach 会造成重复切换，并影响共用浏览器的其他 AI。
+- 导航命令叫 `open`/`goto`，没有 `navigate`：`autobrowser navigate <url>` 返回 `CLI_UNKNOWN_COMMAND`，换成 `open <url>` 或 `goto <url>`（需要时加 `--wait-until commit`）。
 - 页面命令超时或结果未知时，先读 `error.details.commandId` 并执行 `command status <id>`：`completed_late`/`failed_late` 能直接说明命令最终是否执行、结果或错误是什么；确认后再看 `status`、`command list` 和页面。标签页控制走独立控制面，可继续用 `tab list`、`target clear`、`tab close <tN>` 恢复；不要连续重试并堆积命令。运行中的 `eval` 被取消或超时后会定向执行 `Runtime.terminateExecution`，其他 CDP 操作仍可能继续在浏览器侧完成。`status.lastError` 保留历史最后错误，可结合 `lastSuccessAt` 判断它是否早于最近成功。
 
 ## 哈希路由、截图与幂等复核
 
 - 用 `eval` 直接改 `location.hash` 切路由可能被守卫重定向（例如被弹回 `#/workbench`）：改完立刻 `eval location.hash` 回读实际落地值，不一致就走左侧菜单点击或 `open <完整 URL>`，不要沿用改之前的目标继续操作。`open` 超时后同样先回读 hash 与 `status`，它可能稍后才真正执行，不要立刻重发。
-- `screenshot` 在弹窗淡入动画或页面重载期间容易得到半透明叠加、只有加载动画的图，甚至报 `CDP_DEADLINE_EXCEEDED`。截图前先 `wait <真实内容容器> --state stable`（重载后等业务容器出现，而不是只看 `document.readyState` 变成 complete），超时先核对页面状态再补截，不要盲目重放截图。
+- `screenshot` 在弹窗淡入动画或页面重载期间容易得到半透明叠加、只有加载动画的图，甚至报 `CDP_DEADLINE_EXCEEDED`（例如 25000ms 内没等到 `Page.captureScreenshot` 回执）。截图前先 `wait <真实内容容器> --state stable`（重载后等业务容器出现，而不是只看 `document.readyState` 变成 complete）。首次超时同样先查 `command status`，再发一次轻量 `eval document.readyState` 探活（只证明执行上下文有响应，不代表渲染完成）：页面有响应就补截，仍失败再核对弹窗动画或重载；不要据此判定页面卡死，也不要改用其他截图方式。
 
 ## 网络 mock 的通配与复查
 

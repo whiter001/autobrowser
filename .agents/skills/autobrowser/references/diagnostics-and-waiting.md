@@ -16,6 +16,7 @@
 - 页面有持续后台请求（日志检索、监控看板、轮询/长轮询类页面）时，不要指望 `networkidle`：优先等待具体 DOM 状态或关键文本（`wait <selector> --state new|stable`、`wait --text <text>`），或确认目标请求已出现在 `network requests` 中。
 - `wait --load networkidle` 超时只表示该窗口内网络没有空闲，**不等于**导航失败或业务查询失败。先查 `pageEpoch` 是否推进、`snapshot`/`get url` 是否已到目标页面、`command status` 的最终状态；页面已经就绪就沿原任务继续，不要重放 `reload`/`goto` 去"修"这个超时。
 - `goto/open/reload/tab new` 可用 `--wait-until none|commit|domcontentloaded|interactive|load|networkidle|domquiet` 选择等待阶段，并可追加 `--wait-for url <pattern>` 或 `--wait-for selector <sel>` 等最终结果。`tab new` 固定等待新建 handle；等待失败仍在 `result.tab` 保留新 tab。等待成功后 `result.tab`/`result.meta` 会刷新为最后观察到的页面状态，`wait.meta` 仍可用于核对等待时的上下文。旧扩展缺少 wait 执行证明时 CLI 返回失败，不伪造已等待。
+- Vite/HMR 开发页的 `load`/`domcontentloaded` 可能因导航观测迟迟不到完成点而 `COMMAND_TIMEOUT`，日志里往往显示已经导航成功。这类页面改用 `--wait-until commit` 让它尽快返回，紧接着 `wait <该路由独有的 selector>` 或 `wait --text <独有文案>` 等业务渲染；commit 只表示文档已提交，不能当成渲染完成，也不要凭它就去点击或断言空态。等待失败先看 `pageEpoch`、`get url` 和 `command status`，再决定下一步。
 
 ## 搜索、引用与歧义恢复
 
@@ -33,7 +34,7 @@
 - `command list` / `command status <id>` 的历史条目包含 `command`、`workspace`、`requestedAt`（relay 发出请求）、`receivedAt`（扩展收到）、`enqueuedAt`（进入队列）、`startedAt`（开始执行）、`deadlineAt` 和 `finishedAt`。多 AI 共用一个浏览器时，用这些字段把延迟拆成四段：`receivedAt - requestedAt` 是传输与扩展接收开销，`enqueuedAt - receivedAt` 包含 workspace 解析和目标固定，`startedAt - enqueuedAt` 是同 tab 排队等待，`finishedAt - startedAt` 是实际执行。它们也可与 `deadlineAt` 对比，判断超时发生在入队前还是执行中。历史不保存 URL、eval 脚本、selector 等参数。
 - 历史元数据上限 500 条，迟到结果只保留最新 25 份。较旧的 `completed_late` 会删除 `result` 并标 `resultEvicted:true`，但 `id`、状态和时间戳仍在，仍可用于判断命令是否执行。`command list/status` 返回 `diagnostics`（`historyLimit`、`lateResultLimit`、`restoredCount`、`evictedCount`、`lastPersistError`、`lastPersistedAt`、`lastRestoreError`）；`command status <id>` 的 `evicted:true` 表示该 id 曾被记录但已被上限淘汰，`evicted:false` 且 `commands` 为空只表示“当前扩展历史与有界淘汰清单均未命中”，不能绝对证明扩展从未收到该 id（旧版本记录、淘汰清单有界、恢复失败都可能未命中）。`lastPersistError` 非空只说明最近一次历史落盘失败，不代表命令失败；`lastRestoreError` 非空说明本次启动读取历史失败，此时查不到历史不代表没有历史。
 - 历史是所有 AI 共用的一份，默认按最旧优先返回，第一页往往不是刚跑过的命令。找自己的最近命令用 `command list --sort newest`（最近的排前面），只看某个标签页用 `command list --for-tab <tN>`（接受 `tN` 句柄或裸 tabId），只看某个 workspace 用 `command list --for-workspace <id>`；显式指定全局 `--workspace <id>` 时也会自动按该 workspace 过滤，默认 auto workspace 不改变全局视图。这些条件可同时使用，筛选条件不同导致的 cursor 不可混用。
-- 同一标签的命令按 FIFO 串行，前面的长等待会挡住同 tab 后续命令。不要并发堆积多个长等待；条件已变化时用 `command cancel <id>` 或让等待按时结束，再发下一条。
+- 同一标签的命令按 FIFO 串行，前面的长等待会挡住同 tab 后续命令。不要并发堆积多个长等待：需要多次等待或轮询时，一条一条发、核对结果后再发下一条，否则多条等待会互相压过 deadline，也无法判断是哪一条超时。条件已变化时用 `command cancel <id>` 或让等待按时结束，再发下一条。
 - 命令超时或结果未知时，先 `command status <id>` 看最终状态，再用 `get url`、`eval document.readyState` 或 `snapshot` 核对页面；确认副作用前不要重发写操作。
 - 需要失败现场时用 `diagnose <commandId>`：它按原命令 id、tab 和时间窗聚合 actions、console error、页面异常及网络错误。`atFailure` 是历史日志，`current` 是实时查询，不能混用；URL 去掉 query/hash，默认不含 DOM 正文、请求头和响应体。诊断只读、不重放，详细 JSON 可用 `--output <path>` 落盘。
 - 写操作（click/fill/type/扣款、提交、删除）前核对 URL 和页面内容，尤其是在复用来的共享标签上；不要假设页面仍停留在上一次操作的状态。

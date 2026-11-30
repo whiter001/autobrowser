@@ -57,6 +57,7 @@
 - 对于类似 x.com 的 SPA 列表页，优先从 `article` 等可见节点读取内容，不要直接相信 `get text body`。
 - 长文正文优先选择语义容器，例如 `article`、`[itemprop="articleBody"]`、站点实际使用的正文根节点；“取 `innerText` 最长的容器”只作兜底，因为 `body` 常混入热门评论、推荐阅读和“大家都在搜”。先在选定正文根节点内排除导航、分享、评论和推荐区，再读取文本；不要把某个站点的类名当成通用规则。
 - 生产构建通常不暴露 `__vue__` 等框架内部对象，遍历 DOM 也找不到时不代表组件状态不存在。优先读渲染后的 DOM 和已捕获的网络响应；需要完整响应体时，可在正确页面/frame 上下文用原生 `fetch`（必要时 `credentials:"include"`）复现只读接口，不要依赖框架私有字段。
+- 开发构建里沿 `__vueParentComponent` 能找到组件实例，也能读 `setupState`，但这是开发环境的私有 API：只用于只读诊断（确认字段名、状态、真实选项）或用户明确授权的验证。直接调用 `lookUnit` 之类内部方法、改 `visible` 只能用来构造只读现场，不能当作真实交互验收；验收仍要回到 `click`/`fill`/`press` 并核对 DOM、网络和截图。
 
 ## 脚本注入注册
 
@@ -79,15 +80,16 @@
 - RangePicker 的文本录入只能写进一半：在起始框输入会清掉结束值，反之亦然；**起止两端填同一个值**才能得到完整区间（`2026-02` → `2026-02` 实测有效）。两端填不同值只能点浮层里的日期单元格。
 - antd 各 picker 的默认 format（实测结论，文本录入按此格式填）：
 
-  | 类型 | format | 备注 |
-  |---|---|---|
-  | date | `YYYY-MM-DD` | |
-  | week | `YYYY-WW周` | zh_CN locale，`wo` 渲染成"周"；`2024-12th` / `2024-W12` 也能解析 |
-  | month | `YYYY-MM` | |
-  | quarter | `YYYY-QN` | 面板单元格文案就是 `Q1`~`Q4` |
-  | year | `YYYY` | |
-  | time | `HH:mm:ss` | 输 `12:30` 会被补成 `12:30:00` |
-  | date + showTime | `YYYY-MM-DD HH:mm:ss` | 范围选择器带 showTime 时是 `YYYY-MM-DD HH:mm` |
+  | 类型            | format                | 备注                                                             |
+  | --------------- | --------------------- | ---------------------------------------------------------------- |
+  | date            | `YYYY-MM-DD`          |                                                                  |
+  | week            | `YYYY-WW周`           | zh_CN locale，`wo` 渲染成"周"；`2024-12th` / `2024-W12` 也能解析 |
+  | month           | `YYYY-MM`             |                                                                  |
+  | quarter         | `YYYY-QN`             | 面板单元格文案就是 `Q1`~`Q4`                                     |
+  | year            | `YYYY`                |                                                                  |
+  | time            | `HH:mm:ss`            | 输 `12:30` 会被补成 `12:30:00`                                   |
+  | date + showTime | `YYYY-MM-DD HH:mm:ss` | 范围选择器带 showTime 时是 `YYYY-MM-DD HH:mm`                    |
+
 - antd 带 showTime 的 RangePicker：选完起始日期与时间后要再点浮层底部的「确定」（`.ant-picker-ok button`），面板才会切到结束选择；`mode="time"` 的 DatePicker 面板点不动，只能往输入框录完整日期时间。取值优先从浮层里"未禁用的单元格"反推，`disabledDate` 会让含禁用日期的月份在界面上仍显示可用、但录入被拒。
 - 判断 antd 浮层是否打开用 `d.style.display!=='none'` 加高度判断，不要用 `ant-slide-up-enter/leave` 动画 class（窗口失焦时 leave 动画可能永远不结束，class 会停在 enter）；连续操作多个选择器时先关掉上一个浮层，否则它的 portal 会盖住下一个输入框，让 `click` 打在浮层上。
 - `click` 是一次真实点击；对按钮、输入框等 toggle 控件，先用 snapshot/eval 检查面板或弹层当前状态，不要在 eval 里调用 `el.click()` 后又无条件执行一次 `click`，否则第二次可能把刚打开的面板关闭。
@@ -96,7 +98,8 @@
 - 组件行元素和空态以真实 DOM 为准：虚拟滚动或二次封装的表格，行元素不一定在 `tbody tr` 下，先用 eval 统计真实行元素的类名和数量；空态常表现为行数为 0 加根节点空态类，正好用来区分"确实没有数据"和"选择器写错"，不要凭假设的选择器断言表格未渲染。
 - 结构选择器（如 `button:has(.icon)`、`:nth-child`）只保证"匹配到某个节点"，不保证是目标：同名按钮或页面上有多个弹层时会命中第一个错误按钮，回执仍可能是 `ok: true, domFallback: true`。优先用 snapshot ref 或 `find role button --name <名称> --exact`，点击后用弹层是否出现/关闭、选中值、关键 DOM 变化核对结果，不要拿 `ok`/`domFallback` 当业务成功。
 - Teleport/portal 弹窗的宿主节点常是 0×0、`innerText` 为空的壳（如 `lt-modal-host` 一类包装层），真实内容和 footer 按钮被挂到 body 或其他容器，且 footer 的「取消/保存」不一定在内容容器内。定位时从文档级查实际的 `role=dialog` 或可见内容根节点，查按钮不要只圈定内容容器；宿主 `innerText` 为空不代表弹窗未渲染，也不要用宿主节点截图判断空白。
-- 弹窗开关状态不要靠宿主节点、`.ant-modal` 是否存在或 `offsetParent` 判断：`a-modal` 关闭后 DOM 仍保留，`ant-modal-wrap` 的 `display` 可能仍是 `block`，而 `position: fixed` 容器的 `offsetParent` 恒为 `null`，会把已关闭的弹窗误判成还开着。读组件 `setupState` 里的 open 值（或对该区域截图比对）才可靠。
+- 弹窗开关状态不要靠宿主节点、`.ant-modal` 是否存在或 `offsetParent` 判断：`a-modal` 关闭后 DOM 仍保留，`ant-modal-wrap` 的 `display` 可能仍是 `block`，而 `position: fixed` 容器的 `offsetParent` 恒为 `null`，会把已关闭的弹窗误判成还开着。判断关闭要看可见性：`getComputedStyle` 的 `display`/`visibility`/`opacity`、`getBoundingClientRect()` 尺寸，并沿祖先链找 `display:none`（被隐藏祖先包裹时，子元素自身的 computed `display` 不会变成 `none`）；再结合组件 `setupState` 的 open 值或对该区域截图比对。
+- scoped 样式作用到 Teleport 弹窗时，`:global()` 必须包住完整选择器：`:global(.lt-modal-wrap .ant-modal:has(.x) .lt-modal__shell) { height: 90vh }` 生效，而 `:global(.lt-modal-wrap .ant-modal:has(.x)) { .lt-modal__shell { ... } }` 的内层仍会被加上 `[data-v-xxx]`，弹窗挂在 body 上匹配不到。验证规则是否真的存在，遍历 `document.styleSheets` 的 `cssRules` 和 `document.adoptedStyleSheets`，按 `cssText` 里的目标类名查找；跨域样式表读 `cssRules` 会抛错，跳过即可。
 - surely-table 的行是 `.surely-table-body .surely-table-row`（fix-left/right 或 teleport 包裹时用 `.surely-table-row.surely-table-row-level-0`），单元格是 `.surely-table-cell`，`tbody tr` 恒为空。虚拟行按位移定位，DOM 顺序不保证等于 `dataSource` 顺序，校验顺序要读组件 `props('dataSource')`/`setupState`，不要用 DOM 顺序或行号断言。
 - 弹窗内表格高度用固定 `height`（如 `230px`）而不是 `100%`：`a-modal` 内容区高度不确定，`100%` 会让 `surely-table-body` 高度塌成 0；`v-for` 里的多个表格实例必须带唯一 `key`，否则实例复用会只渲染第一列（列数正常、行数为 0）。
 - 虚拟表格分层渲染时，表格容器内的 `thead`/`input` 计数可能暂时为 0，而内容已经显示。先把目标标签置前再观察（后台标签 `visibilityState=hidden`，渲染常不完整），随后用带 `aria-label` 的全局查询或实际控件数量、几何尺寸核验，不要用容器内计数判断是否加载完成，也不要把后台标签的空结果当作交互回归。
