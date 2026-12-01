@@ -121,7 +121,7 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
   EVALUATION_TIMEOUT: {
     retryable: false,
     action:
-      "Pass '--timeout-ms' only for a script known to be long-running; otherwise simplify the script.",
+      'The evaluation hit its timeout. Internal probes only return this error; an explicit eval may additionally have been terminated (Runtime.terminateExecution) after already producing side effects such as clicks, writes or network calls. Inspect the page and command history before deciding whether to continue, and do not replay the same script unchanged. Split complex eval into smaller steps, pass complex source with --file or --stdin, and raise --timeout-ms only for a known long-running read-only task.',
   },
   ELEMENT_NOT_FOUND: {
     retryable: true,

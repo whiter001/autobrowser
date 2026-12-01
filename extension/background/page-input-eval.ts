@@ -88,6 +88,9 @@ export function createEvalCommands(pageContext: PageInputContext) {
 
     const options = withFrameSelectorOptions(frameSelector, {
       userGesture: true,
+      // 用户显式 eval 的脚本就是本次命令的目标：超时后允许终止 tab 级 JS，
+      // 避免脚本在后台继续点击/写入。内部探测一律不传，默认不终止。
+      terminateOnTimeout: true,
       ...(typeof timeoutMs === 'number' ? { timeoutMs } : {}),
     })
     const argsLiteral = serializeEvalArgs(evalOptions?.args)

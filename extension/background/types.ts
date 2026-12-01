@@ -368,6 +368,12 @@ export interface EvaluateInTabContextOptions extends Record<string, unknown> {
   /** Runtime.evaluate 的执行超时（毫秒），缺省 25000（小于 server 的命令超时 30s） */
   timeoutMs?: number
   /**
+   * 超时后是否发送 Runtime.terminateExecution。默认 false：该 CDP 是 tab 级 JS 终止，
+   * 内部探测外层可能已经放弃等待，补发会误伤同 tab 后来开始的求值。
+   * 只有用户显式 eval 这类“脚本就是用户意图”的路径才显式开启。
+   */
+  terminateOnTimeout?: boolean
+  /**
    * Runtime.evaluate 的 replMode：按 REPL 条目求值，原生支持顶层 await，
    * 且顶层 const/let 不会泄漏到页面全局（重复执行不会 "already declared"）。
    */

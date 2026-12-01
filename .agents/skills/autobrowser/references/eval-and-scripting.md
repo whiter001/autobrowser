@@ -30,7 +30,7 @@ return links.slice(0, 10)
 - 如果 eval 内触发导航或关闭标签页，执行上下文被销毁会返回 `EVAL_CONTEXT_DESTROYED`：先用 `get url` 和 `wait` 确认新页面，再重新执行 eval。不要把导航和结果提取混在同一个脚本里，也不要自动重放导航前可能有副作用的脚本。
 - `--timeout-ms <ms>` 只在确认脚本本身是长任务时使用；不要把它作为复杂流程失败后的默认处理。`concise` 默认限制 eval 结果为 32KiB，`detailed` 默认不设结果字节上限；显式 `--max-result-bytes <n>` 会覆盖两者，超限得到 `EVAL_RESULT_TOO_LARGE` 和实际字节数，不会静默截断。搬运 storage 等大状态时在页面侧先过滤 key、聚合或分页，不要默认提高上限；未设置上限且结果超过 256 KiB 时会走 upload，并与命令共享 deadline。
 - 结果确实要一次拿全（整篇正文、成批明细）就用 `--output <path>` 落盘：完整结果写成 2 空格缩进的 JSON（末尾换行），stdout 只回 `{ path, format: "json", bytes }` 这个小型摘要（保留 meta），正文不再进终端。输出始终是 JSON，与文件扩展名无关，推荐统一使用 `.json`，不要按 `.txt` 等扩展名猜测内容格式。相对路径按当前目录解析，同名文件直接覆盖，写文件失败按普通 CLI 错误返回。指定 `--output` 且未显式写 `--response-format` 时按 `detailed` 执行，所以一次 67KiB 的正文只加 `--output` 即可；显式 `concise` 仍保留 32KiB 上限，显式 `--max-result-bytes` 始终优先。落盘后再用本地文件工具解析，不要为了看内容把文件整个 cat 回上下文。
-- 含多轮点击、每步 `await sleep(...)` 的长循环不要塞进一个 eval：即使 `--timeout-ms 90000`，也可能在接近死线时 `COMMAND_TIMEOUT`，且无法判断哪些点击已经生效。拆成多条独立 autobrowser 命令，每步核验结果后再发下一步；外部节奏优先 `wait time <ms>`（例如 `wait time 2500`），它比把 sleep 写进脚本更容易定位是哪一步慢。
+- 含多轮点击、每步 `await sleep(...)` 的长循环不要塞进一个 eval：即使 `--timeout-ms 90000`，显式 eval 也会在超时后报 `EVALUATION_TIMEOUT`（该路径会发送 `Runtime.terminateExecution`），且超时前可能已经点击、写入或发请求；先核对页面和 command 历史，不要原样重放。内部探测只返回超时，不会终止页面脚本。拆成多条独立 autobrowser 命令，每步核验结果后再发下一步；外部节奏优先 `wait time <ms>`（例如 `wait time 2500`），它比把 sleep 写进脚本更容易定位是哪一步慢。
 - 复杂交互优先拆成更小的 autobrowser 命令或脚本步骤，保留原任务目标逐步推进。
 - 针对单个元素执行函数脚本时用 `eval --element <selector|@eN> 'el => el.textContent'`，保留 stale/frame 检查。`locator <selector>` 会生成并验证唯一 locator；`highlight <selector> [--style <outline>]` 做不改布局的高亮，单元素恢复用 `highlight <selector> --hide`，全部恢复用 `highlight --hide`。
 

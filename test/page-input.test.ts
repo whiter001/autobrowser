@@ -278,6 +278,146 @@ describe('production evaluate and debugger dispatch cancellation gates', () => {
     expect(calls).toBe(2)
   })
 
+  test('a hung Runtime.evaluate returns EVALUATION_TIMEOUT and terminates exactly once', async () => {
+    const calls: string[] = []
+    const { evaluateInTabContext } = createPageEvaluation({
+      getFrameExecutionContext: async () =>
+        ({
+          tab: { id: 1 },
+          executionContextId: 1,
+          worldFromCache: false,
+          worldCacheKey: null,
+        }) as never,
+      sendDebuggerCommand: async (_tabId, method) => {
+        calls.push(method)
+        // evaluate 与 terminateExecution 都永不回执：看门狗不能等 terminate 完成
+        return await new Promise<never>(() => {})
+      },
+      clearWorldContext: () => {},
+    })
+
+    const startedAt = Date.now()
+    await expect(
+      evaluateInTabContext(1, 'await new Promise(() => {})', {
+        timeoutMs: 30,
+        terminateOnTimeout: true,
+      }),
+    ).rejects.toMatchObject({
+      code: 'EVALUATION_TIMEOUT',
+      details: { timeoutMs: 30, elapsedMs: expect.any(Number) },
+    })
+
+    expect(Date.now() - startedAt).toBeLessThan(1000)
+    expect(calls.filter((method) => method === 'Runtime.evaluate')).toHaveLength(1)
+    expect(calls.filter((method) => method === 'Runtime.terminateExecution')).toHaveLength(1)
+  })
+
+  test('a hung evaluate without terminateOnTimeout rejects but never terminates page JS', async () => {
+    const calls: string[] = []
+    const { evaluateInTabContext } = createPageEvaluation({
+      getFrameExecutionContext: async () =>
+        ({
+          tab: { id: 1 },
+          executionContextId: 1,
+          worldFromCache: false,
+          worldCacheKey: null,
+        }) as never,
+      sendDebuggerCommand: async (_tabId, method) => {
+        calls.push(method)
+        return await new Promise<never>(() => {})
+      },
+      clearWorldContext: () => {},
+    })
+
+    const startedAt = Date.now()
+    await expect(
+      evaluateInTabContext(1, 'await new Promise(() => {})', { timeoutMs: 30 }),
+    ).rejects.toMatchObject({ code: 'EVALUATION_TIMEOUT' })
+
+    expect(Date.now() - startedAt).toBeLessThan(1000)
+    expect(calls.filter((method) => method === 'Runtime.evaluate')).toHaveLength(1)
+    expect(calls.filter((method) => method === 'Runtime.terminateExecution')).toHaveLength(0)
+  })
+
+  test('a normally completed eval never sends Runtime.terminateExecution', async () => {
+    const calls: string[] = []
+    const { evaluateInTabContext } = createPageEvaluation({
+      getFrameExecutionContext: async () =>
+        ({
+          tab: { id: 1 },
+          executionContextId: 1,
+          worldFromCache: false,
+          worldCacheKey: null,
+        }) as never,
+      sendDebuggerCommand: async (_tabId, method) => {
+        calls.push(method)
+        return { result: { value: 42 } } as never
+      },
+      clearWorldContext: () => {},
+    })
+
+    await expect(evaluateInTabContext(1, '6 * 7', { timeoutMs: 50 })).resolves.toMatchObject({
+      value: 42,
+    })
+    expect(calls).toEqual(['Runtime.evaluate'])
+  })
+
+  test('a non-timeout eval failure never sends Runtime.terminateExecution', async () => {
+    const calls: string[] = []
+    const { evaluateInTabContext } = createPageEvaluation({
+      getFrameExecutionContext: async () =>
+        ({
+          tab: { id: 1 },
+          executionContextId: 1,
+          worldFromCache: false,
+          worldCacheKey: null,
+        }) as never,
+      sendDebuggerCommand: async (_tabId, method) => {
+        calls.push(method)
+        throw new Error('boom')
+      },
+      clearWorldContext: () => {},
+    })
+
+    await expect(evaluateInTabContext(1, '1 + 1', { timeoutMs: 50 })).rejects.toThrow('boom')
+    expect(calls).toEqual(['Runtime.evaluate'])
+  })
+
+  test('the stale-world retry is also covered by the watchdog', async () => {
+    const calls: string[] = []
+    let evaluations = 0
+    let lookups = 0
+    const { evaluateInTabContext } = createPageEvaluation({
+      getFrameExecutionContext: async () => {
+        lookups++
+        return {
+          tab: { id: 1 },
+          executionContextId: lookups,
+          worldFromCache: true,
+          worldCacheKey: '1:frame',
+        } as never
+      },
+      sendDebuggerCommand: async (_tabId, method) => {
+        calls.push(method)
+        if (method === 'Runtime.terminateExecution') return await new Promise<never>(() => {})
+        evaluations++
+        if (evaluations === 1) throw new Error('Cannot find context with specified id')
+        return await new Promise<never>(() => {})
+      },
+      clearWorldContext: () => {},
+    })
+
+    await expect(
+      evaluateInTabContext(1, 'await new Promise(() => {})', {
+        timeoutMs: 30,
+        terminateOnTimeout: true,
+      }),
+    ).rejects.toMatchObject({ code: 'EVALUATION_TIMEOUT' })
+
+    expect(evaluations).toBe(2)
+    expect(calls.filter((method) => method === 'Runtime.terminateExecution')).toHaveLength(1)
+  })
+
   for (const stage of ['key-cleanup', 'mouse-cleanup']) {
     test(`${stage} still reaches production dispatch after cancellation`, async () => {
       const { context, cancel } = createCancellableContext()

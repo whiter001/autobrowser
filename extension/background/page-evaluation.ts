@@ -1,4 +1,5 @@
 import type { CommandExecutionContext } from './command-queue.js'
+import { createToolError } from '../../src/core/tool-error.js'
 import type {
   ErrorWithCode,
   EvaluateInTabContextOptions,
@@ -37,12 +38,11 @@ function isEvaluationTimeoutError(error: unknown): boolean {
   return /timed\s*out|execution was terminated|execution terminated/i.test(message)
 }
 
-function createEvaluationTimeoutError(timeoutMs: number): ErrorWithCode {
-  const error = new Error(`page evaluation timed out after ${timeoutMs}ms`) as ErrorWithCode
-  error.code = 'EVALUATION_TIMEOUT'
-  error.suggestedAction =
-    'Keep the original task goal, split complex eval into smaller steps, and pass complex source with --file or --stdin. Increase --timeout-ms only after confirming this is a long-running page task.'
-  return error
+function createEvaluationTimeoutError(timeoutMs: number, elapsedMs: number): ErrorWithCode {
+  // 下一步动作由 src/core/error-actions.ts 的 EVALUATION_TIMEOUT 统一给出，这里只补现场数据
+  return createToolError('EVALUATION_TIMEOUT', `page evaluation timed out after ${timeoutMs}ms`, {
+    details: { timeoutMs, elapsedMs },
+  })
 }
 
 // 导航或关标签会销毁执行上下文；这是可预期的中断，不应混在通用扩展错误里
@@ -116,6 +116,7 @@ export function createPageEvaluation({
       frameSelector,
       commandContext,
       timeoutMs = DEFAULT_EVALUATE_TIMEOUT_MS,
+      terminateOnTimeout = false,
       ...runtimeOptions
     } = options
     commandContext?.throwIfCancelled()
@@ -123,8 +124,11 @@ export function createPageEvaluation({
     commandContext?.throwIfCancelled()
     let { tab, executionContextId } = context
 
-    const evaluate = (contextId: number | null) =>
-      sendDebuggerCommand<{
+    const evaluate = async (contextId: number | null) => {
+      const attemptStartedAt = Date.now()
+      let timer: ReturnType<typeof setTimeout> | null = null
+      let settled = false
+      const evaluation = sendDebuggerCommand<{
         result: unknown
         exceptionDetails?: {
           text?: string
@@ -144,6 +148,31 @@ export function createPageEvaluation({
         },
         commandContext,
       )
+      // CDP 的 timeout 无法中断 awaitPromise 的挂起等待；看门狗到点后立即以
+      // EVALUATION_TIMEOUT 返回，避免 relay 先报 COMMAND_TIMEOUT。
+      // 终止 JS 只对显式 eval 开启（terminateOnTimeout）：terminateExecution 是 tab 级
+      // 全局终止，内部探测外层可能已经放弃等待，默认补发会误伤同 tab 后来开始的求值。
+      // terminateExecution 不 await：它自身卡住也不能延迟错误回执；失败只吞掉。
+      const watchdog = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => {
+            if (settled) return
+            settled = true
+            if (terminateOnTimeout) {
+              void sendDebuggerCommand(tab.id, 'Runtime.terminateExecution', {}).catch(() => {})
+            }
+            reject(createEvaluationTimeoutError(timeoutMs, Date.now() - attemptStartedAt))
+          },
+          Math.max(1, Math.floor(timeoutMs)),
+        )
+      })
+      try {
+        return await Promise.race([evaluation, watchdog])
+      } finally {
+        settled = true
+        if (timer) clearTimeout(timer)
+      }
+    }
 
     let response: Awaited<ReturnType<typeof evaluate>>
     const evaluationStartedAt = Date.now()
@@ -151,6 +180,8 @@ export function createPageEvaluation({
       response = await evaluate(executionContextId)
     } catch (error) {
       commandContext?.throwIfCancelled()
+      // 看门狗已经给出带本次尝试 elapsedMs 的超时错误，直接透传，不要再包一层丢细节。
+      if ((error as ErrorWithCode)?.code === 'EVALUATION_TIMEOUT') throw error
       const message = error instanceof Error ? error.message : String(error)
       // 部分 Chromium 在 Runtime.evaluate 到期时返回 Internal error，而不是超时文本；
       // 只有确实耗尽本次预算才映射，避免把普通的内部错误误报为超时。
@@ -158,7 +189,7 @@ export function createPageEvaluation({
         /internal error/i.test(message) &&
         Date.now() - evaluationStartedAt >= Math.max(1, Math.floor(timeoutMs)) - 100
       if (isEvaluationTimeoutError(error) || internalErrorAtDeadline) {
-        throw createEvaluationTimeoutError(timeoutMs)
+        throw createEvaluationTimeoutError(timeoutMs, Date.now() - evaluationStartedAt)
       }
       const canRetryStaleWorld = Boolean(
         context.worldFromCache && context.worldCacheKey && isStaleWorldContextError(error),
@@ -188,7 +219,8 @@ export function createPageEvaluation({
     if (response.exceptionDetails) {
       const details = response.exceptionDetails
       const description = details.exception?.description || details.text || 'unknown error'
-      if (isEvaluationTimeoutError(description)) throw createEvaluationTimeoutError(timeoutMs)
+      if (isEvaluationTimeoutError(description))
+        throw createEvaluationTimeoutError(timeoutMs, Date.now() - evaluationStartedAt)
       throw createPageEvaluationExceptionError(description, details)
     }
     return {
