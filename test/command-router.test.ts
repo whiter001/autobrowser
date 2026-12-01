@@ -2045,7 +2045,7 @@ describe('tab select visibility recovery', () => {
   // 记录窗口 updateInfo 并允许模拟拒绝，用于验证恢复窗口的语义与 best-effort 容错
   function installChromeTabUpdateStub(
     tab: { id: number; windowId: number },
-    options: { rejectWindowUpdate?: boolean } = {},
+    options: { rejectWindowUpdate?: boolean; hangWindowUpdate?: boolean } = {},
   ): { windowUpdates: Array<{ windowId: number; info: unknown }>; restore: () => void } {
     const originalChrome = globalThis.chrome
     const windowUpdates: Array<{ windowId: number; info: unknown }> = []
@@ -2065,6 +2065,7 @@ describe('tab select visibility recovery', () => {
         windows: {
           update: (windowId: number, info: unknown, callback: (value: unknown) => void) => {
             windowUpdates.push({ windowId, info })
+            if (options.hangWindowUpdate) return
             if (options.rejectWindowUpdate) runtime.lastError = { message: 'window unavailable' }
             callback({ id: tab.windowId })
           },
@@ -2122,6 +2123,34 @@ describe('tab select visibility recovery', () => {
       // 窗口恢复失败只影响可见性，tab 选择本身仍然完成
       expect(windowUpdates).toHaveLength(1)
       expect(result).toMatchObject({ selected: true, tab: expect.objectContaining({ id: 2 }) })
+    } finally {
+      restore()
+    }
+  })
+
+  test('keeps the tab selected when the window update never calls back', async () => {
+    const { windowUpdates, restore } = installChromeTabUpdateStub(
+      { id: 2, windowId: 7 },
+      { hangWindowUpdate: true },
+    )
+    try {
+      const { router } = createMinimalRouter({
+        getTargetTab: async () => ({ id: 2 }),
+      })
+      const startedAt = Date.now()
+
+      const result = await router.handleCommand({
+        command: 'tab.select',
+        args: { tabId: 2 },
+      })
+
+      expect(windowUpdates).toHaveLength(1)
+      expect(result).toMatchObject({
+        selected: true,
+        warnings: ['window focus not confirmed'],
+      })
+      // 不能被永不回调的 chrome.windows.update 拖到 relay 30s 死线
+      expect(Date.now() - startedAt).toBeLessThan(2500)
     } finally {
       restore()
     }

@@ -1,4 +1,5 @@
 import { tabsRemove, tabsUpdate, windowsUpdate } from './chrome.js'
+import { isDeadlineExceeded, withHardDeadline } from './operation-context.js'
 import { getOrCreateTabHandle, rememberTargetTab, toTabSummary } from './targeting.js'
 import { paginateList } from './pagination.js'
 import {
@@ -12,6 +13,9 @@ import type { ExtensionControlDomain } from './extension-control.js'
 import type { createWorkspaceManager } from './workspaces.js'
 import type { ExtensionState, TabInput, TabSummary, TabWithId } from './types.js'
 import { createToolError } from '../../src/core/tool-error.js'
+
+/** 窗口置前/还原是 best-effort：Promise 永不回调时也要让 tab.select 准时返回。 */
+const WINDOW_FOCUS_TIMEOUT_MS = 1500
 
 /** 命令历史的队列 key 形如 tab:<tabId>；--for-tab 接受 tN 句柄或裸 tabId */
 function resolveHistoryTabKey(forTab: string): string {
@@ -71,23 +75,31 @@ export function createTabsCommandHandler({
 
     rememberTargetTab(state, tab.id)
 
+    const warnings: string[] = []
     if (typeof updatedTab?.windowId === 'number') {
       try {
         // focused 只把窗口提到前台，不会还原最小化窗口；最小化时 document 仍是 hidden，
         // Drawer/TreeSelect 的 CSS transition 与 rAF motion 会被挂起。state:'normal' 同时恢复窗口，
         // 才能真正让页面 visible。这里只动窗口，不新增 CDP 调用，避免调试器超时拖住 tab.select。
-        await windowsUpdate(updatedTab.windowId, {
-          focused: true,
-          state: 'normal',
-        })
-      } catch {
-        // Best effort only.
+        // chrome.windows.update 的回调可能永不触发，必须加硬上界。
+        await withHardDeadline(
+          windowsUpdate(updatedTab.windowId, {
+            focused: true,
+            state: 'normal',
+          }),
+          WINDOW_FOCUS_TIMEOUT_MS,
+          `focus window ${updatedTab.windowId}`,
+        )
+      } catch (error) {
+        // Best effort only；死线超时额外告知调用方"可见性未确认"，选择本身仍已完成。
+        if (isDeadlineExceeded(error)) warnings.push('window focus not confirmed')
       }
     }
 
     return {
       selected: true,
       tab: await presentTab(updatedTab || tab),
+      ...(warnings.length > 0 ? { warnings } : {}),
     }
   }
 

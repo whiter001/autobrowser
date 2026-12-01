@@ -375,3 +375,62 @@ describe('workspace lease lifecycle', () => {
     })
   })
 })
+
+describe('attach tail tasks are bounded', () => {
+  test('returns attached with a warning when persistence hangs after ownership is committed', async () => {
+    let blocked = false
+    let releaseWrite!: () => void
+    const writeGate = new Promise<void>((resolve) => {
+      releaseWrite = resolve
+    })
+    const manager = createWorkspaceManager({
+      state: createExtensionState(1),
+      getTargetTab: async (input) => ({ id: tabIdFromInput(input) }) as never,
+      storageGet: async () => ({}),
+      storageSet: async () => {
+        if (blocked) await writeGate
+      },
+      backgroundTaskTimeoutMs: 20,
+    })
+
+    // 先让 ensureWorkspace 的首次落盘完成，再卡住 attach 尾部的 touch
+    await manager.attach('ai-a', 1)
+    blocked = true
+    const startedAt = Date.now()
+    const result = await manager.attach('ai-a', 1)
+    blocked = false
+    releaseWrite()
+
+    expect(result).toMatchObject({
+      attached: true,
+      warnings: expect.arrayContaining(['state persistence timed out; attachment kept in memory']),
+    })
+    expect(Date.now() - startedAt).toBeLessThan(1000)
+  })
+
+  test('returns attached with a warning when the group sync hangs', async () => {
+    const groupApi = {
+      tabGroupId: async () => -1,
+      groupTabs: async () => await new Promise<number>(() => {}),
+      ungroupTabs: async () => {},
+      getGroup: async () => undefined,
+      updateGroup: async () => {},
+    }
+    const manager = createWorkspaceManager({
+      state: createExtensionState(1),
+      getTargetTab: async (input) => ({ id: tabIdFromInput(input) }) as never,
+      storageGet: async () => ({}),
+      storageSet: async () => {},
+      groupApi: groupApi as never,
+      backgroundTaskTimeoutMs: 20,
+    })
+    await manager.groups(true)
+
+    const result = await manager.attach('ai-a', 1)
+
+    expect(result).toMatchObject({
+      attached: true,
+      warnings: expect.arrayContaining(['group sync timed out; attachment kept in memory']),
+    })
+  })
+})

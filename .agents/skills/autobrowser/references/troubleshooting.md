@@ -18,7 +18,7 @@
 ## 参数形态与命令恢复
 
 - `screenshot` 的输出路径是位置参数：`screenshot [path]`，不是 `screenshot --path <path>`；误用 `--path` 时错误会直接给出正确形式。
-- `tab attach <tN>` 报 `COMMAND_TIMEOUT` 时不要先重试：先按 `error.details.commandId` 执行 `command status <id>`（`completed_late` 说明迟到但已执行），再用 `status` 和 `tab list` 核对 active/target 以及目标是否已经 attach；目标已经指向该标签就按已完成继续。重复 attach 会造成重复切换，并影响共用浏览器的其他 AI。
+- `tab attach <tN>` 报 `COMMAND_TIMEOUT` 时不要先重试：先按 `error.details.commandId` 执行 `command status <id>`（`completed_late` 说明迟到但已执行），再用 `status` 和 `tab list` 核对 active/target 以及目标是否已经 attach；目标已经指向该标签就按已完成继续。注意 `attach` 只写归属/目标、不改 active，真正切换活动标签的是 `tab select`/`target set`；重复 attach 会重复占用/续租并影响共用浏览器的其他 AI，重复 select 才会造成重复切换。控制面超时后提示也会要求先核对，不要重复 attach/select。
 - 导航命令叫 `open`/`goto`，没有 `navigate`：`autobrowser navigate <url>` 返回 `CLI_UNKNOWN_COMMAND`，换成 `open <url>` 或 `goto <url>`（需要时加 `--wait-until commit`）。
 - 页面命令超时或结果未知时，先读 `error.details.commandId` 并执行 `command status <id>`：`completed_late`/`failed_late` 能直接说明命令最终是否执行、结果或错误是什么；确认后再看 `status`、`command list` 和页面。标签页控制走独立控制面，可继续用 `tab list`、`target clear`、`tab close <tN>` 恢复；不要连续重试并堆积命令。运行中的 `eval` 被取消或超时后会定向执行 `Runtime.terminateExecution`，其他 CDP 操作仍可能继续在浏览器侧完成。`status.lastError` 保留历史最后错误，可结合 `lastSuccessAt` 判断它是否早于最近成功。
 

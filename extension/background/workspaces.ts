@@ -11,6 +11,7 @@ import {
 } from '../../src/core/workspaces.js'
 import { createToolError } from '../../src/core/tool-error.js'
 import { storageLocalGet, storageLocalSet, tabsCreate, tabsQuery, tabsRemove } from './chrome.js'
+import { isDeadlineExceeded, withHardDeadline } from './operation-context.js'
 import { resolveTabInput } from './targeting.js'
 import {
   createChromeWorkspaceGroupApi,
@@ -42,6 +43,8 @@ interface WorkspaceManagerDependencies {
   groupApi?: WorkspaceGroupApi | null
   now?: () => number
   leaseMs?: number
+  /** 展示层/落盘尾部的有界等待上限；超时只记 warnings，不影响归属提交 */
+  backgroundTaskTimeoutMs?: number
 }
 
 /** 浏览器自身页面无法被 debugger 附加，自动认领时必须跳过；about:blank 仍可调试 */
@@ -90,6 +93,7 @@ export function createWorkspaceManager({
   groupApi = createChromeWorkspaceGroupApi(),
   now = Date.now,
   leaseMs = DEFAULT_WORKSPACE_LEASE_MS,
+  backgroundTaskTimeoutMs = 2000,
 }: WorkspaceManagerDependencies) {
   state.workspaces ??= createWorkspaceState()
   let loadPromise: Promise<void> | null = null
@@ -97,6 +101,26 @@ export function createWorkspaceManager({
   const autoAttachments = new Set<string>()
   /** 串行化 storage 写，避免后台续租与生命周期操作并发写同一份状态 */
   let persistChain: Promise<void> = Promise.resolve()
+
+  /**
+   * 归属提交之后的展示层/落盘尾部必须有界等待：chrome.* 回调或 storage 写挂住时，
+   * relay 会先报 COMMAND_TIMEOUT，而内存里的 attachment/target 其实已经生效。
+   * 超时只记 warning，绝不把已提交的归属回滚成失败。
+   */
+  async function boundedTailTask<T>(
+    task: Promise<T>,
+    label: string,
+    warning: string,
+    warnings: string[],
+  ): Promise<T | null> {
+    try {
+      return await withHardDeadline(task, backgroundTaskTimeoutMs, label)
+    } catch (error) {
+      if (!isDeadlineExceeded(error)) throw error
+      warnings.push(warning)
+      return null
+    }
+  }
 
   function serialize(): StoredWorkspaces {
     return {
@@ -287,12 +311,45 @@ export function createWorkspaceManager({
     }
     state.workspaces.attachments.set(tab.id, attachment)
     workspace.targetTabId = tab.id
-    // autoAttach/createWorkspaceTab 最终都汇聚到这里，展示层失败不影响归属。
-    // 先同步分组再 touch，保证下面这次落盘就带上最新的 group 映射。
-    await groupsController.syncTab(tab.id, workspace.id)
-    await touch(workspace, tab.id)
-    const [decorated] = await decorateTabs([toWorkspaceTabSummary(state, tab)])
-    return { attached: true, workspace: workspace.id, attachment: mode, tab: decorated }
+    // 归属已在内存提交；下面三步都是展示层/持久化尾部，必须各自有界等待。
+    // 先同步分组再 touch，保证正常落盘时带上最新的 group 映射。
+    const warnings: string[] = []
+    await boundedTailTask(
+      groupsController.syncTab(tab.id, workspace.id),
+      'workspace group sync',
+      'group sync timed out; attachment kept in memory',
+      warnings,
+    )
+    await boundedTailTask(
+      touch(workspace, tab.id),
+      'workspace persist',
+      'state persistence timed out; attachment kept in memory',
+      warnings,
+    )
+    const decorated = await boundedTailTask(
+      decorateTabs([toWorkspaceTabSummary(state, tab)]),
+      'workspace tab decoration',
+      'tab metadata decoration timed out; returned undecorated tab',
+      warnings,
+    )
+    // 装饰失败时用未装饰摘要兜底；调用方仍必须拿到 attached:true。
+    const resultTab =
+      decorated?.[0] ??
+      ({
+        ...toWorkspaceTabSummary(state, tab),
+        workspace: workspace.id,
+        attachment: mode,
+        origin: attachment.origin,
+        keep: attachment.keep ?? null,
+        attachable: false,
+      } as TabSummary)
+    return {
+      attached: true,
+      workspace: workspace.id,
+      attachment: mode,
+      tab: resultTab,
+      ...(warnings.length > 0 ? { warnings } : {}),
+    }
   }
 
   async function detach(

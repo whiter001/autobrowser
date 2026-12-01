@@ -74,6 +74,16 @@ function describeTimeoutAction(command: string, args: Record<string, unknown>, i
   if (command === 'network' && args.action === 'har' && args.subaction === 'stop') {
     return "The extension may still be finalizing the HAR. Run 'network har status', then use 'network har recover [output.har]' when checkpoint.recoverable is true; do not restart capture before checking."
   }
+  if (
+    command === 'tab.attach' ||
+    command === 'tab.select' ||
+    (command === 'target' && args.action === 'set')
+  ) {
+    return (
+      'The control operation may already be applied even though no result came back. ' +
+      "Run 'tab list' and 'status' first to confirm the active/target tab and attachment; do not repeat attach/select — repeating attach renews the lease and may re-occupy the tab."
+    )
+  }
   if (NAVIGATION_COMMANDS.has(command)) {
     return (
       `The ${command} was already dispatched to the extension, so the page may have navigated even though no result came back. ` +
