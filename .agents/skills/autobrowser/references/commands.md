@@ -9,7 +9,7 @@
 - `version` / `--version`
 - `connect`
 - `extension info` / `extension reload` / `extension reconnect`
-- `open <url>` / `goto <url>`（均可加 `--wait-for url <pattern>|selector <css>`）
+- `open <url>` / `goto <url>` / `navigate <url>`（`navigate` 是 `goto` 的等价别名；均可加 `--wait-for url <pattern>|selector <css>`）
 - `back` / `forward` / `reload [--wait-for url <pattern>|selector <sel>]`
 - `tab list` / `tab new <url> [--wait-until <mode>] [--wait-for url <pattern>|selector <css>]` / `tab select <tN>` / `tab close [tN]`
 - `tab attach <tN> [--readonly]` / `tab detach [tN]` — 在 workspace 里复用 / 解除已有页面归属

@@ -371,12 +371,15 @@ export const HELP_ROOT: HelpNode = helpNode(
     ),
     helpNode(
       'goto',
-      '导航到指定 URL。',
+      '导航到指定 URL（别名：navigate）。',
       'autobrowser goto <url> [--wait-until <mode>] [--settle-timeout <ms>] [--dom-quiet-ms <ms>] [--wait-for url <pattern>|selector <sel>] [--timeout-ms <ms>]',
       [
         '仅 hash 变化在提交后返回 navigationType=same-document 且 documentReloaded=false；针对目标 SPA 路由请使用 --wait-for selector，或在应用要求时执行 reload。',
+        'navigate 与 goto 完全等价，例如 "autobrowser navigate <url>"。',
         '--timeout 可作为 --timeout-ms 的别名（单位为毫秒，发送时为 timeoutMs）；两者同时使用或重复使用都会报错。',
       ],
+      undefined,
+      ['navigate'],
     ),
     helpNode(
       'close',

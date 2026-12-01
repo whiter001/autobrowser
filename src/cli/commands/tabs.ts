@@ -683,4 +683,6 @@ export const tabCommandRegistry: CommandRegistry = {
   workspace: handleWorkspace,
   open: (rest, context) => handleOpenOrGoto('open', rest, context),
   goto: (rest, context) => handleOpenOrGoto('goto', rest, context),
+  // navigate 只作为 goto 的别名：复用同一套参数解析与回执校验，不复制导航逻辑
+  navigate: (rest, context) => handleOpenOrGoto('goto', rest, context),
 }

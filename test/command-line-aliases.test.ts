@@ -95,4 +95,20 @@ describe('cli command aliases', () => {
 
     expect(result.fetchCalls[0]?.body).toEqual({ command: 'console', args: { action: 'clear' } })
   })
+
+  test('navigate 与 goto 发送完全相同的请求', async () => {
+    const options = ['https://example.com/app', '--wait-until', 'commit', '--timeout-ms', '5000']
+    const goto = await runCli(['goto', ...options])
+    const navigate = await runCli(['navigate', ...options])
+
+    expect(goto.exitCode).toBe(0)
+    expect(navigate.exitCode).toBe(0)
+    expect(navigate.fetchCalls).toHaveLength(1)
+    expect(navigate.fetchCalls[0]?.body).toEqual(goto.fetchCalls[0]?.body)
+    // 别名必须复用 goto 的请求语义，而不是另造一个 navigate 命令
+    expect(navigate.fetchCalls[0]?.body).toEqual({
+      command: 'goto',
+      args: { url: 'https://example.com/app', waitUntil: 'commit', timeoutMs: 5000 },
+    })
+  })
 })

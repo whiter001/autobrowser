@@ -120,8 +120,9 @@ const COMMAND_GROUPS: Record<string, string[]> = {
   ],
   skill: ['skill'],
   state: ['cookies', 'storage', 'set', 'clipboard', 'state', 'network'],
-  // tabs 是 tab 的复数别名：同一实现，子命令与参数完全一致
-  tabs: ['tab', 'tabs', 'target', 'command', 'workspace', 'open', 'goto'],
+  // tabs 是 tab 的复数别名：同一实现，子命令与参数完全一致。
+  // navigate 是 goto 的语义别名：多数自动化框架都叫 navigate，避免用户先撞 unknown command。
+  tabs: ['tab', 'tabs', 'target', 'command', 'workspace', 'open', 'goto', 'navigate'],
   version: ['version'],
   webmcp: ['webmcp'],
 }
