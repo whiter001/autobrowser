@@ -131,6 +131,7 @@ type Candidate = {
   name: string
   x: number
   y: number
+  exact?: boolean
 }
 
 function createHarness(nodes: MockNode[]) {
@@ -465,6 +466,65 @@ describe('find candidates dedupe leaves matching semantics untouched', () => {
       candidates: 5,
     })
     expect(candidateTags(displayed.candidates as Candidate[])).toEqual(['button'])
+  })
+
+  test('text click drops container ancestors and picks the only exact tab', async () => {
+    const tab = setRect(new MockNode('DIV'), 0, 0, 120, 32)
+    tab.setAttribute('role', 'tab')
+    tab.setAttribute('tabindex', '0')
+    tab.innerText = '市场数据日志'
+    const tablist = setRect(new MockNode('DIV'), 0, 0, 200, 40)
+    tablist.setAttribute('role', 'tablist')
+    tablist.innerText = '市场数据日志'
+    tablist.children = [tab]
+    const dialog = setRect(new MockNode('DIV'), 0, 0, 400, 300)
+    dialog.setAttribute('role', 'dialog')
+    dialog.innerText = '市场数据日志'
+    dialog.children = [tablist]
+
+    const result = await createHarness([dialog, tablist, tab]).find({
+      strategy: 'text',
+      query: '市场数据日志',
+      requireUnique: true,
+    })
+
+    // dialog/document/tablist 只是包含子节点文本；真正的目标是最深的 tab
+    expect(result.match).toMatchObject({ tag: 'div', role: 'tab', name: '市场数据日志' })
+  })
+
+  test('unique exact sibling wins over a substring match', async () => {
+    const exact = setRect(new MockNode('BUTTON'), 0, 0, 80, 24)
+    exact.innerText = 'Save'
+    const partial = setRect(new MockNode('BUTTON'), 100, 0, 120, 24)
+    partial.innerText = 'Save draft'
+
+    const result = await createHarness([exact, partial]).find({
+      strategy: 'text',
+      query: 'Save',
+      requireUnique: true,
+    })
+
+    expect(result.match).toMatchObject({ tag: 'button', name: 'Save' })
+  })
+
+  test('two exact text matches still report ambiguity with exact flags', async () => {
+    const left = setRect(new MockNode('BUTTON'), 0, 0, 80, 24)
+    left.innerText = 'Save'
+    const right = setRect(new MockNode('BUTTON'), 100, 0, 80, 24)
+    right.innerText = 'Save'
+
+    const error = await createHarness([left, right])
+      .find({ strategy: 'text', query: 'Save', requireUnique: true })
+      .then(() => {
+        throw new Error('expected ambiguity')
+      })
+      .catch((caught: unknown) => caught as { code?: string; candidates?: Candidate[] })
+
+    expect(error.code).toBe('AMBIGUOUS_TARGET')
+    expect(error.candidates).toHaveLength(2)
+    for (const candidate of error.candidates ?? []) {
+      expect(candidate).toMatchObject({ tag: 'button', role: 'button', exact: true })
+    }
   })
 
   test('locate keeps returning the first DOM match instead of the deduped candidate', async () => {

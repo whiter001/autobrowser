@@ -58,6 +58,27 @@ describe('tab selection', () => {
     expect(pickFallbackTab(tabs)?.id).toBe(2)
   })
 
+  test('prefers the active usable tab over a later non-active one', () => {
+    const tabs = [
+      { id: 1, active: true, url: 'https://example.com/current' },
+      { id: 2, active: false, url: 'https://example.com/old' },
+      { id: 3, active: false, url: 'https://example.com/older' },
+    ]
+
+    // 用户正在看的页面通常就是查询意图；不能因为"最后一个非活动 tab"规则选中旧页面
+    expect(pickFallbackTab(tabs)?.id).toBe(1)
+  })
+
+  test('falls back to the last non-active tab when no usable tab is active', () => {
+    const tabs = [
+      { id: 1, active: true, url: 'chrome://newtab' },
+      { id: 2, active: false, url: 'https://example.com/a' },
+      { id: 3, active: false, url: 'https://example.com/b' },
+    ]
+
+    expect(pickFallbackTab(tabs)?.id).toBe(3)
+  })
+
   test('returns null when only internal pages are open', () => {
     const tabs = [
       { id: 1, active: true, url: 'chrome://newtab' },

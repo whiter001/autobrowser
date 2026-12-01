@@ -81,7 +81,8 @@ export function createNetworkCommandHandler({ state, network }: NetworkCommandDe
     }
     if (action === 'requests') {
       const targetTabId = queryTargetTabId
-      return network.listRequests({
+      const fallbackTabId = typeof tabId === 'number' ? tabId : null
+      const result = network.listRequests({
         ...args,
         ...(args.allTabs === true || targetTabId === null ? {} : { tabId: targetTabId }),
         ...(args.allEpochs === true
@@ -91,7 +92,14 @@ export function createNetworkCommandHandler({ state, network }: NetworkCommandDe
             : targetTabId === null
               ? {}
               : { pageEpoch: getPageEpoch(state, targetTabId) }),
-      })
+      }) as Record<string, unknown>
+      // 无目标时列表是跨 tab 聚合的；scope 明示过滤范围，避免调用方把回落到别的 tab 的
+      // targetFallback 提示误当成"这些请求都来自该 tab"。
+      const allTabs = args.allTabs === true || targetTabId === null
+      const scope: Record<string, unknown> = { allTabs }
+      if (allTabs) scope.targetTabId = targetTabId ?? fallbackTabId
+      else scope.tabId = targetTabId
+      return { ...result, scope }
     }
     if (action === 'request') {
       return network.getRequestDetail(requestId, queryTargetTabId)

@@ -1467,6 +1467,26 @@ describe('command router console/errors tab isolation', () => {
     expect(listRequestsCalls[1]).toMatchObject({ tabId: 2 })
   })
 
+  test('network requests reports its cross-tab scope alongside the resolved fallback tab', async () => {
+    const { router, state } = createMinimalRouter()
+    state.targeting.targetTabId = null
+
+    const global = await router.handleCommand({ command: 'network', args: { action: 'requests' } })
+    const scoped = await router.handleCommand({
+      command: 'network',
+      args: { action: 'requests', tabId: 2 },
+    })
+    const forcedGlobal = await router.handleCommand({
+      command: 'network',
+      args: { action: 'requests', tabId: 2, allTabs: true },
+    })
+
+    expect(global).toMatchObject({ scope: { allTabs: true, targetTabId: 1 } })
+    expect(scoped).toMatchObject({ scope: { allTabs: false, tabId: 2 } })
+    // --all-tabs 显式跨 tab 时 scope 必须与过滤行为一致，同时保留当前目标 id
+    expect(forcedGlobal).toMatchObject({ scope: { allTabs: true, targetTabId: 2 } })
+  })
+
   test('console filters messages by explicit tabId', async () => {
     const { router, state } = createMinimalRouter()
     state.session.consoleMessages.push(

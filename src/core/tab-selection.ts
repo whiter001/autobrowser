@@ -45,13 +45,15 @@ export function pickLastNonActiveTab<T extends TabLike>(tabs: readonly T[]): T |
 
 /**
  * 未显式指定 tab 时的兜底选择：跳过浏览器自身页面（扩展管理页、devtools、about:blank 等）。
- * 全部都是内部页面时返回 null，让调用方报"没有可用目标"，而不是悄悄操作扩展页。
+ * 可用标签里优先当前活动页——用户正在看的页面通常就是查询意图；没有活动页时才退回
+ * 最后一个非活动标签。全部都是内部页面时返回 null，让调用方报"没有可用目标"，
+ * 而不是悄悄操作扩展页。
  */
 export function pickFallbackTab<T extends TabLike & { url?: string }>(
   tabs: readonly T[],
 ): T | null {
   const usable = tabs.filter((tab) => tab && !isInternalBrowserPage(tab.url))
-  return pickLastNonActiveTab(usable)
+  return usable.find((tab) => tab.active) ?? pickLastNonActiveTab(usable)
 }
 
 /**

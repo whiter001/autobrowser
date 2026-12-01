@@ -1379,7 +1379,7 @@ describe('executed observation expressions', () => {
     expect(serialized.code).toBe('AMBIGUOUS_TARGET')
     expect(serialized.details.candidates).toHaveLength(10)
     expect(serialized.details.candidates[0].ref).toBe('@e1#p1')
-    expect(serialized.suggestedAction).toContain('exact:true')
+    expect(serialized.suggestedAction).toContain('--exact')
     expect(new TextEncoder().encode(JSON.stringify(serialized)).length).toBeLessThan(20000)
   })
 
@@ -1680,7 +1680,7 @@ describe('executed observation expressions', () => {
     await expect(h.domain.findSemanticTarget(1, options as never, null)).rejects.toMatchObject({
       code: 'AMBIGUOUS_TARGET',
       candidates: expect.any(Array),
-      suggestedAction: expect.stringContaining('exact:true'),
+      suggestedAction: expect.stringContaining('--exact'),
     })
     expect((h.payloads.at(-1) as { candidates: unknown[] }).candidates).toHaveLength(10)
     expect(

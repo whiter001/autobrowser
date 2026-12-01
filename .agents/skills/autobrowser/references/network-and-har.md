@@ -4,12 +4,13 @@
 
 - 未启动 HAR 时只自动监控网络元数据，不预取 body；`network request <id>` 按需通过 CDP 获取 body，历史请求或失效 CDP 会话可能无法补取，须查看获取失败信息。`--include-details` 只包含已存储的详情，不保证 body 完整。
 - SPA 路由导致的 pageEpoch 变化不再自动判定 body 不可读：只要请求在 `requestMap` 中仍是 live，仍会调用 `Network.getResponseBody`，由 CDP 决定是否还能读取；不可用时把真实错误写入 detail 的 `responseBodyError`，HAR 对应 entry 的 `response.content.comment` 同步说明。HAR body 始终是 best effort，仍建议在页面和请求稳定后再采集，不要承诺整页导航后一定可补 body。
-- `network requests` 默认只看目标 tab 的当前页面 epoch；跨 tab 或跨页面历史必须显式使用 `--all-tabs` / `--all-epochs`，headers/body 用 `network request <id>` 或 `--include-details` 获取。默认按最旧记录分页（每页 50，`--page` / `--page-size` 调页；`--limit` 是 `--page-size` 的别名），调试最新流量加 `--sort newest`；`total` 是过滤后的总数，不是当前页条数。
+- `network requests` 在解析出目标 tab 时默认只看该 tab 的当前页面 epoch；跨 tab 或跨页面历史必须显式使用 `--all-tabs` / `--all-epochs`，headers/body 用 `network request <id>` 或 `--include-details` 获取。默认按最旧记录分页（每页 50，`--page` / `--page-size` 调页；`--limit` 是 `--page-size` 的别名），调试最新流量加 `--sort newest`；`total` 是过滤后的总数，不是当前页条数。
 - 列表侧过滤用 `network requests` 自己的参数：`--filter <子串>`（在 URL、方法、资源类型、状态文本等字段里做子串匹配）、`--type <xhr,fetch>`、`--method`、`--status <2xx>`、`--sort newest`，例如 `network requests --filter centralized/policy --type xhr,fetch --sort newest --limit 30`。`--include-pattern`/`--exclude-pattern` 只属于 `network har start`，传给 `network requests` 会报 `CLI_INVALID_ARGUMENT`；需要收窄结果就换 `--filter`/`--type`，不要因为参数写错就重放整条列表或改去抓 HAR。
 - `emptyReason: FILTERED_OUT` 表示已有请求历史但被当前过滤条件全部排除，**不代表请求没有发生**；`EPOCH_FILTERED` 才是被页面 epoch 过滤。前者先放宽或去掉 `--filter`/`--type`/`--method`/`--status` 并核对分页范围，后者再试 `--all-epochs`；最后用 `total`、`snapshot` 和页面自身状态判断，不要把空列表当成接口失败或"页面没发请求"的依据。
 - `performance.getEntriesByType('resource')` 不是完整的 XHR 事实源：它只反映当前执行上下文里性能缓冲还留存的条目，buffer 满、请求发自别的 frame 或微前端子应用、缓冲被清理后都会缺失，空数组不代表页面没发请求。查请求用 `network requests --filter <片段>` 定位 `rN`，再 `network request rN` 读请求与响应 body。
 - CLI 输出的 JSON 详情把请求放在 `result.request` 下（`{ok, result:{request:{...}}}`）：解析 `requestBody`/`responseBody` 时取 `result.request`，不要直接把 `result` 当请求对象。
-- 返回带 `targetFallback: "fell back to last non-active tab"` 时，列表可能来自别的标签页：核对 `meta.url` 和 `meta.tabHandle` 是否符合当前任务，不一致就显式 `--tab <tN>` 或先 `tab select <tN>` 再查，不要拿错误标签的流量下结论。
+- 结果里的 `scope` 说明过滤范围：`{allTabs:false, tabId}` 表示只查询该 tab；`{allTabs:true, targetTabId}` 表示跨 tab 聚合，`targetTabId` 是当前目标（可能来自兜底）。无目标时兜底优先当前活动标签页，其次才是最后一个非活动标签；此时列表本身仍是跨 tab 的，不能把 `targetFallback` 提示当成"这些请求都来自该 tab"。
+- 返回带 `targetFallback: "fell back to last non-active tab"` 时，说明这次命令没有显式目标、由兜底选中了某个标签页（该文案是固定历史值；现在兜底优先活动标签页，不代表一定非活动）：核对 `scope.targetTabId`、`meta.url` 和 `meta.tabHandle` 是否符合当前任务。需要确定的来源就显式 `--tab <tN>`（或先 `tab select <tN>`）；跨 tab 结果按 `requests[].tabId` 过滤，不要拿错误标签的流量下结论。
 
 ## HAR 采集限额与 body
 

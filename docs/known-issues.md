@@ -18,7 +18,7 @@
 | 采集被页面自身流量污染，stop 挂起时同 tab 后续命令超时 | 已处理：`har start` 支持 `--include-pattern` / `--exclude-pattern`，控制面独立于 per-tab 队列 | 同上 |
 | `network requests` 默认返回空、缺少引导 | 已处理：默认空且未开 `--all-tabs`/`--all-epochs` 时返回 `meta.suggestedAction` | `references/network-and-har.md`「网络请求查询」 |
 | `network requests` 默认返回最旧一页、`total` 在别的字段 | 已处理：保留 oldest 默认兼容，新增 `--sort newest`，文档补分页语义 | 同上 |
-| `network requests` 的「当前 tab」是记忆 target 而非活动 tab | 已确认现有防护：target 是有意的 agent 目标语义，已有 `targetFallback`/`meta.target.note`，`--tab` 可覆盖 | 同上 |
+| `network requests` 的「当前 tab」是记忆 target 而非活动 tab | 已处理（最小方案）：无目标时兜底改为优先活动标签（其次才退回最后一个非活动标签）；结果新增 `scope` 明示 `allTabs`/`targetTabId`，空结果提示跨 tab 聚合可按 `requests[].tabId` 或 `--tab` 收窄。默认过滤契约不变，仍可用 `--tab` 覆盖 | `references/network-and-har.md`「网络请求查询」 |
 
 ## eval、脚本与 CDP
 

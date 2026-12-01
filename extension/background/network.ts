@@ -931,12 +931,19 @@ export function createNetworkDomain({
       filters.allTabs !== true &&
       filters.allEpochs !== true
     ) {
+      const crossTabScope = scopedTabId === null
       const scopeMessage =
         requests.length === 0
-          ? 'No requests matched the current tab/current page epoch.'
+          ? crossTabScope
+            ? 'No requests matched across all tabs/page epochs.'
+            : 'No requests matched the current tab/current page epoch.'
           : 'Additional requests matching the filters exist outside the current tab/current page epoch.'
       result.meta = {
-        suggestedAction: `${scopeMessage} Run network requests --all-tabs --all-epochs to inspect historical or cross-tab requests.`,
+        suggestedAction:
+          `${scopeMessage} Run network requests --all-tabs --all-epochs to inspect historical or cross-tab requests.` +
+          (crossTabScope
+            ? ' Results are aggregated across tabs; filter requests[].tabId or pass --tab <tN> to narrow.'
+            : ''),
       }
     }
     return result

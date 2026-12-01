@@ -572,7 +572,9 @@ ${PAGE_CONTEXT_FIND_HELPERS_SOURCE}
         // 同时命中；祖先在 DOM 顺序里靠前，first 会直接选中它。这里自底向上标记"含有另一个
         // 匹配后代"的节点并剔除，只保留最深层匹配：平行分支与独立同文节点没有祖先关系，
         // 因此全部保留，剩余节点的 DOM 顺序也不变。
-        const dropMatchedAncestors = (broadMatches) => {
+        // shouldDrop 用于 interactive 匹配：只剔除真正的容器角色，不能把原生可交互祖先
+        // （button 内包 role=menuitem）或中心点不同、需要按 position 选择的嵌套目标一起删掉。
+        const dropMatchedAncestors = (broadMatches, shouldDrop = () => true) => {
           if (broadMatches.length < 2) {
             return broadMatches;
           }
@@ -582,7 +584,7 @@ ${PAGE_CONTEXT_FIND_HELPERS_SOURCE}
           for (const candidate of broadMatches) {
             let current = candidate.node.parentElement || candidate.node.parentNode;
             while (current) {
-              if (matchedNodes.has(current)) {
+              if (matchedNodes.has(current) && shouldDrop(current)) {
                 ancestorNodes.add(current);
               }
               const parent = current.parentElement || current.parentNode;
@@ -596,6 +598,16 @@ ${PAGE_CONTEXT_FIND_HELPERS_SOURCE}
             }
           }
           return broadMatches.filter((candidate) => !ancestorNodes.has(candidate.node));
+        };
+
+        // dialog/document/tablist 这些容器本身不是操作目标，只是文本包含子节点；
+        // 原生可交互祖先与普通 role 目标必须保留，否则 button>role=menuitem 会被误删。
+        const isContainerAncestor = (node) => {
+          const tagName = String(node.tagName || '').toLowerCase();
+          if (tagName === 'html' || tagName === 'body') return true;
+          return ['dialog', 'document', 'tablist', 'listbox', 'tabpanel', 'region'].includes(
+            inferRole(node),
+          );
         };
 
         // 按 DOM 顺序收集全部匹配，first/last/nth 都基于这个序列取值
@@ -626,6 +638,12 @@ ${PAGE_CONTEXT_FIND_HELPERS_SOURCE}
               });
             }
           }
+          // interactiveCandidates 含 [role] 容器，容器的可见文本包含子节点文本时会一并命中。
+          // 只剔除 dialog/document/tablist 这类容器祖先；原生祖先和普通角色目标按现有
+          // 候选排序/position 规则处理，不能被这里提前删掉。
+          const prunedMatches = dropMatchedAncestors(matches, isContainerAncestor)
+          matches.length = 0
+          matches.push(...prunedMatches)
           if (matches.length === 0) {
             const broadMatches = [];
             for (const node of getBroadTextCandidates()) {
@@ -707,10 +725,23 @@ ${PAGE_CONTEXT_FIND_HELPERS_SOURCE}
           }
         }
 
+        // 写操作在多个候选里优先采用唯一的精确匹配：包含匹配只是退路，
+        // 当只有一个候选与查询完全相等时它显然就是调用方要的目标，不必再让调用方
+        // 先 locate 或手填 position。保留多个 exact 时仍按歧义处理，绝不猜。
+        if (requireUnique && matches.length > 1) {
+          const exactMatches = matches.filter((candidate) => candidate.exact);
+          if (exactMatches.length === 1) {
+            matches.length = 0;
+            matches.push(exactMatches[0]);
+          }
+        }
         if (requireUnique && matches.length > 1) {
           return { found: false, code: 'AMBIGUOUS_TARGET',
             reason: 'Multiple targets matched (' + matches.length + ').',
-            candidates: matches.slice(0, 10).map((candidate) => toTargetDescriptor(candidate.node)),
+            candidates: matches.slice(0, 10).map((candidate) => ({
+              ...toTargetDescriptor(candidate.node),
+              exact: candidate.exact,
+            })),
           };
         }
         if (candidatesCount > 0) {
@@ -792,13 +823,12 @@ ${PAGE_CONTEXT_FIND_HELPERS_SOURCE}
       })
     }
     if (value?.code === 'AMBIGUOUS_TARGET') {
+      // 下一步动作由 src/core/error-actions.ts 的 AMBIGUOUS_TARGET 统一给出，这里不重复写文案
       const error = createToolError(
         'AMBIGUOUS_TARGET',
         value.reason || 'multiple targets matched',
         {
           details: { candidates: value.candidates },
-          suggestedAction:
-            'Refine name with exact:true, inspect candidates, or explicitly set position (first/last/nth=N).',
         },
       )
       Object.assign(error, { candidates: value.candidates })

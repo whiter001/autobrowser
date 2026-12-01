@@ -1758,7 +1758,7 @@ suite('live browser smoke test', () => {
       const ambiguous = await command('find', { ...target, action: 'click' })
       expect(ambiguous.ok).toBe(false)
       expect(ambiguous.error?.code).toBe('AMBIGUOUS_TARGET')
-      expect(ambiguous.error?.suggestedAction).toContain('exact:true')
+      expect(ambiguous.error?.suggestedAction).toContain('--exact')
       expect(await readClicks()).toEqual([0, 0])
       await checkedCommand('find', { ...target, action: 'click', exact: true })
       expect(await readClicks()).toEqual([1, 0])

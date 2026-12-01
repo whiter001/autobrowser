@@ -26,7 +26,7 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
   AMBIGUOUS_TARGET: {
     retryable: false,
     action:
-      'Narrow the locator or pass an explicit position (first|last|nth=N); re-running the same command hits the same ambiguity.',
+      "Use '--exact' for an exact text match, inspect ranked candidates with '--candidates <n>', pick one with '--position first|last|nth=N', or run 'find <strategy> <query> locate' and click the returned @eN ref. Re-running the same ambiguous query hits the same targets.",
   },
   BATCH_STEP_FAILED: {
     retryable: false,
