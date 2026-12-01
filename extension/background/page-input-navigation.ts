@@ -17,14 +17,30 @@ const DEFAULT_NAVIGATION_SETTLE_TIMEOUT_MS = 10000
 // 导航会销毁旧 renderer，chrome.debugger 的回调在目标上下文消失后可能永远不触发；
 // 不设上界时扩展侧会一直挂着，relay 只能报 COMMAND_TIMEOUT，页面"其实已刷新"的事实被丢掉。
 const NAVIGATION_DISPATCH_TIMEOUT_MS = 5000
+// dispatchWithTabsApiFallback 里 Page.enable 与真正的导航指令是串行两段，各吃一份
+// budgetMs；计算总开销时必须按两份算，否则默认 30s 预算会被 5s 的低估吃掉余量。
+export const NAVIGATION_PREPARE_TIMEOUT_MS = NAVIGATION_DISPATCH_TIMEOUT_MS * 2
 // document.readyState 探测本身有 2s 的 CDP timeout，但它同样无法中断已经挂起的等待，
 // 因此再加一档硬上界，让探测失败退化成"继续轮询"而不是整条命令卡死。
 const READY_STATE_PROBE_HARD_TIMEOUT_MS = 3000
 // 页内 MutationObserver 探测按剩余预算自兜底，这里只给 CDP 回执留一点额外余量。
-// 取 4s 而不是更大值，是为了让"分发 5s + commit 10s + settle 10s + 余量 4s < 30s"。
-const SETTLE_PROBE_ALLOWANCE_MS = 4000
+export const SETTLE_PROBE_ALLOWANCE_MS = 4000
 // 给结果组装和回执预留时间；relay 的 deadline 包含入队前耗时，内部等待不能照旧拿满。
-const NAVIGATION_RESPONSE_RESERVE_MS = 1000
+export const NAVIGATION_RESPONSE_RESERVE_MS = 1000
+
+/** relay 剩余时间；没有 deadline 时返回 Infinity，调用方按"不受限"处理。 */
+export function remainingNavigationBudgetMs(context?: CommandExecutionContext): number {
+  const deadlineMs = context?.deadlineAt ? Date.parse(context.deadlineAt) : Number.NaN
+  return Number.isFinite(deadlineMs) ? deadlineMs - Date.now() : Number.POSITIVE_INFINITY
+}
+
+/** 只有 relay 死线（而不是普通取消）才允许把等待结果降级为 partial。 */
+function isRelayDeadlineStop(error: unknown, context?: CommandExecutionContext): boolean {
+  if (!context?.deadlineAt) return false
+  const code = (error as { code?: unknown } | null)?.code
+  if (code !== 'COMMAND_CANCELLED' && code !== 'CDP_DEADLINE_EXCEEDED') return false
+  return remainingNavigationBudgetMs(context) <= NAVIGATION_RESPONSE_RESERVE_MS
+}
 
 interface WaitForPageSettledOptions {
   timeoutMs?: number
@@ -37,9 +53,10 @@ interface WaitForPageSettledOptions {
  * - commitTimeoutMs：显式 timeoutMs 优先，否则默认 10s；同时作为分发回执等待的上界
  * - settleTimeoutMs：显式 settleTimeoutMs 优先，其次沿用显式 timeoutMs（兼容只给一个
  *   预算的调用方），最后才是 settle 自己的默认 10s
- * - relay 剩余时间不足时，两段与 dispatch 按同一比例收缩，保证能在截止前返回阶段结果
+ * - relay 剩余时间不足时，先扣掉两份分发开销、settle 探测余量和响应预留，
+ *   再只在 commit/settle 之间按比例缩放，保证 prepare+commit+settle+reserve 不越界
  */
-function resolveNavigationBudgets(
+export function resolveNavigationBudgets(
   options: { timeoutMs?: number; settleTimeoutMs?: number },
   waitUntil = 'domquiet',
   context?: CommandExecutionContext,
@@ -52,16 +69,14 @@ function resolveNavigationBudgets(
     settleTimeoutMs:
       options.settleTimeoutMs ?? options.timeoutMs ?? DEFAULT_NAVIGATION_SETTLE_TIMEOUT_MS,
   }
-  const deadlineMs = context?.deadlineAt ? Date.parse(context.deadlineAt) : Number.NaN
-  if (!Number.isFinite(deadlineMs)) return budgets
+  const remainingMs = remainingNavigationBudgetMs(context)
+  if (!Number.isFinite(remainingMs)) return budgets
 
-  const settleBudget =
-    waitUntil === 'none' || waitUntil === 'commit'
-      ? 0
-      : budgets.settleTimeoutMs + (waitUntil === 'domquiet' ? SETTLE_PROBE_ALLOWANCE_MS : 0)
-  const requiredMs = NAVIGATION_DISPATCH_TIMEOUT_MS + budgets.commitTimeoutMs + settleBudget
-  const availableMs = Math.max(0, deadlineMs - Date.now() - NAVIGATION_RESPONSE_RESERVE_MS)
-  const scale = Math.min(1, availableMs / requiredMs)
+  const availableMs = Math.max(0, remainingMs - NAVIGATION_RESPONSE_RESERVE_MS)
+  const settleOverheadMs = waitUntil === 'domquiet' ? SETTLE_PROBE_ALLOWANCE_MS : 0
+  const phaseBudgetMs = Math.max(0, availableMs - NAVIGATION_PREPARE_TIMEOUT_MS - settleOverheadMs)
+  const demandMs = budgets.commitTimeoutMs + budgets.settleTimeoutMs
+  const scale = Math.min(1, phaseBudgetMs / demandMs)
   if (scale === 1) return budgets
   return {
     commitTimeoutMs: Math.max(1, Math.floor(budgets.commitTimeoutMs * scale)),
@@ -460,6 +475,24 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       waitUntil,
       context,
     )
+    // 连分发前的响应预留都不够时不再发导航：与其让 relay 报 COMMAND_TIMEOUT，
+    // 不如让调用方拿到明确的 partial 和剩余时间不足的原因。
+    if (
+      waitUntil !== 'none' &&
+      remainingNavigationBudgetMs(context) <= NAVIGATION_RESPONSE_RESERVE_MS
+    ) {
+      return {
+        tabId: tab.id,
+        url,
+        requestedUrl: url,
+        baselineEpoch,
+        outcome: 'partial',
+        phase: 'dispatch',
+        committed: false,
+        settled: false,
+        settleReason: 'relay deadline reached before navigation',
+      }
+    }
     const dispatch = await dispatchWithTabsApiFallback(
       tab.id,
       'Page.navigate',
@@ -491,13 +524,21 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     }
 
     // 先等导航 commit 再判稳定，避免旧 document 存活期间把旧页误判成新页面已加载
-    const commit = dispatch.usedTabsApi
-      ? await waitForTabsApiCommit(tab.id, commitTimeoutMs, url, tab.url, context)
-      : await waitForNavigationCommit(tab.id, baselineEpoch, commitTimeoutMs, context)
-    context?.throwIfCancelled()
+    let commit: boolean
+    let commitDeadlineStop = false
+    try {
+      commit = dispatch.usedTabsApi
+        ? await waitForTabsApiCommit(tab.id, commitTimeoutMs, url, tab.url, context)
+        : await waitForNavigationCommit(tab.id, baselineEpoch, commitTimeoutMs, context)
+    } catch (error) {
+      if (!isRelayDeadlineStop(error, context)) throw error
+      commit = false
+      commitDeadlineStop = true
+    }
+    if (!commitDeadlineStop) context?.throwIfCancelled()
     if (!commit) {
-      const observed = await getTargetTab(tab.id).catch(() => null)
-      context?.throwIfCancelled()
+      const observed = commitDeadlineStop ? null : await getTargetTab(tab.id).catch(() => null)
+      if (!commitDeadlineStop) context?.throwIfCancelled()
       return {
         ...dispatchNote,
         tabId: tab.id,
@@ -509,8 +550,9 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         observedEpoch: getPageEpoch(state, tab.id),
         outcome: 'partial',
         phase: 'commit',
+        committed: false,
         settled: false,
-        settleReason: 'navigation never committed',
+        settleReason: commitDeadlineStop ? 'relay deadline reached' : 'navigation never committed',
       }
     }
     // hash 变化是合法的同文档导航，不能强制 reload；但必须让调用方知道没有发生整页加载，
@@ -542,14 +584,40 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     }
     // 已提交的导航必须真正做一次 readyState/settle 探测：settle 拿自己的完整预算，
     // 不因 commit 用掉多少时间而被削减
-    const settle = await waitForPageSettled(tab.id, {
-      timeoutMs: settleTimeoutMs,
-      waitUntil,
-      domQuietMs: options.domQuietMs,
-      commandContext: context,
-    })
+    if (remainingNavigationBudgetMs(context) <= NAVIGATION_RESPONSE_RESERVE_MS) {
+      return {
+        ...dispatchNote,
+        ...committedNavigation,
+        tabId: tab.id,
+        url,
+        requestedUrl: url,
+        observedUrl: tab.url || null,
+        observedTitle: tab.title || null,
+        baselineEpoch,
+        observedEpoch: getPageEpoch(state, tab.id),
+        outcome: 'partial',
+        phase: 'settle',
+        committed: true,
+        settled: false,
+        settleReason: 'relay deadline reached',
+      }
+    }
+    let settle: Awaited<ReturnType<typeof waitForPageSettled>>
+    let settleDeadlineStop = false
+    try {
+      settle = await waitForPageSettled(tab.id, {
+        timeoutMs: settleTimeoutMs,
+        waitUntil,
+        domQuietMs: options.domQuietMs,
+        commandContext: context,
+      })
+    } catch (error) {
+      if (!isRelayDeadlineStop(error, context)) throw error
+      settle = { settled: false, settleReason: 'relay deadline reached' }
+      settleDeadlineStop = true
+    }
     const observed = await getTargetTab(tab.id).catch(() => null)
-    context?.throwIfCancelled()
+    if (!settleDeadlineStop) context?.throwIfCancelled()
     return {
       ...dispatchNote,
       ...committedNavigation,
@@ -711,6 +779,26 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       waitUntil,
       context,
     )
+    // 连分发前的响应预留都不够时不再发导航：与其让 relay 报 COMMAND_TIMEOUT，
+    // 不如让调用方拿到明确的 partial 和剩余时间不足的原因。
+    if (
+      waitUntil !== 'none' &&
+      remainingNavigationBudgetMs(context) <= NAVIGATION_RESPONSE_RESERVE_MS
+    ) {
+      return {
+        reloaded: false,
+        outcome: 'partial',
+        phase: 'dispatch',
+        waitUntil,
+        baselineEpoch,
+        observedEpoch: getPageEpoch(state, tab.id),
+        observedUrl: tab.url || null,
+        observedTitle: tab.title || null,
+        committed: false,
+        settled: false,
+        settleReason: 'relay deadline reached before navigation',
+      }
+    }
     const dispatch = await dispatchWithTabsApiFallback(
       tab.id,
       'Page.reload',
@@ -733,20 +821,28 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         ...dispatchNote,
       }
     }
-    const commit = dispatch.usedTabsApi
-      ? await waitForTabsApiCommit(tab.id, commitTimeoutMs, undefined, undefined, context)
-      : await waitForNavigationCommit(tab.id, baselineEpoch, commitTimeoutMs, context)
-    context?.throwIfCancelled()
+    let commit: boolean
+    let commitDeadlineStop = false
+    try {
+      commit = dispatch.usedTabsApi
+        ? await waitForTabsApiCommit(tab.id, commitTimeoutMs, undefined, undefined, context)
+        : await waitForNavigationCommit(tab.id, baselineEpoch, commitTimeoutMs, context)
+    } catch (error) {
+      if (!isRelayDeadlineStop(error, context)) throw error
+      commit = false
+      commitDeadlineStop = true
+    }
+    if (!commitDeadlineStop) context?.throwIfCancelled()
     // 所有分支都回显实际观测到的 URL / epoch：调用方才能回答"刷新到底发生了没有"，
     // 而不是在 partial 之后盲目重发 reload。committed 把"没提交"和"提交了但没稳定"分开。
-    const observed = await getTargetTab(tab.id).catch(() => null)
-    context?.throwIfCancelled()
+    const observed = commitDeadlineStop ? null : await getTargetTab(tab.id).catch(() => null)
+    if (!commitDeadlineStop) context?.throwIfCancelled()
     const progress = {
       waitUntil,
       baselineEpoch,
       observedEpoch: getPageEpoch(state, tab.id),
-      observedUrl: observed?.url || null,
-      observedTitle: observed?.title || null,
+      observedUrl: observed?.url || (commitDeadlineStop ? tab.url || null : null),
+      observedTitle: observed?.title || (commitDeadlineStop ? tab.title || null : null),
       ...dispatchNote,
     }
     if (!commit) {
@@ -757,7 +853,7 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         ...progress,
         committed: false,
         settled: false,
-        settleReason: 'navigation never committed',
+        settleReason: commitDeadlineStop ? 'relay deadline reached' : 'navigation never committed',
       }
     }
     if (waitUntil === 'commit') {
@@ -773,12 +869,31 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     }
     // 已提交的刷新必须获得真实的 readyState/settle 探测机会：
     // settle 用自己的预算，而不是 "timeoutMs - commit 已耗时"（后者可能正好是 0）
-    const settle = await waitForPageSettled(tab.id, {
-      timeoutMs: settleTimeoutMs,
-      waitUntil,
-      commandContext: context,
-    })
-    context?.throwIfCancelled()
+    if (remainingNavigationBudgetMs(context) <= NAVIGATION_RESPONSE_RESERVE_MS) {
+      return {
+        reloaded: true,
+        outcome: 'partial',
+        phase: 'settle',
+        ...progress,
+        committed: true,
+        settled: false,
+        settleReason: 'relay deadline reached',
+      }
+    }
+    let settle: Awaited<ReturnType<typeof waitForPageSettled>>
+    let settleDeadlineStop = false
+    try {
+      settle = await waitForPageSettled(tab.id, {
+        timeoutMs: settleTimeoutMs,
+        waitUntil,
+        commandContext: context,
+      })
+    } catch (error) {
+      if (!isRelayDeadlineStop(error, context)) throw error
+      settle = { settled: false, settleReason: 'relay deadline reached' }
+      settleDeadlineStop = true
+    }
+    if (!settleDeadlineStop) context?.throwIfCancelled()
     return {
       reloaded: true,
       outcome: settle.settled ? 'completed' : 'partial',

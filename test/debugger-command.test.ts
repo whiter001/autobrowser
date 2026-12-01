@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { createDebuggerCommandSender } from '../extension/background/debugger-command.js'
+import { createOperationContext } from '../extension/background/operation-context.js'
 
 describe('debugger command deadlines', () => {
   test('fails a hung input command before the relay deadline', async () => {
@@ -35,5 +36,30 @@ describe('debugger command deadlines', () => {
     await expect(sendDebuggerCommand(1, 'Runtime.evaluate')).resolves.toEqual({
       result: { value: 42 },
     })
+  })
+
+  test('bounds a hung attach by the relay deadline and tags the attach phase', async () => {
+    const operation = createOperationContext(
+      'debugger-command-test',
+      new Date(Date.now() + 2000).toISOString(),
+    )
+    const { sendDebuggerCommand } = createDebuggerCommandSender({
+      ensureDebuggerAttached: async () => await new Promise(() => {}),
+      sendRawDebuggerCommand: async <TResult = unknown>() => ({}) as TResult,
+      timeoutMs: 25_000,
+    })
+    const startedAt = Date.now()
+    try {
+      await expect(
+        sendDebuggerCommand(1, 'Page.captureScreenshot', {}, operation.context),
+      ).rejects.toMatchObject({
+        code: 'CDP_DEADLINE_EXCEEDED',
+        details: { phase: 'attach' },
+      })
+      // 不能等满默认 25s；attach 预算按 relay 剩余时间收紧
+      expect(Date.now() - startedAt).toBeLessThan(1500)
+    } finally {
+      operation.dispose()
+    }
   })
 })

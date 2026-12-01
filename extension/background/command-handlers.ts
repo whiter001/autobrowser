@@ -505,11 +505,12 @@ export function createCommandHandlers({
       scope.frameSelector,
     )
   })
-  register(['screenshot'], async ({ scope }) => {
+  register(['screenshot'], async ({ scope, context }) => {
     return await pageObserve.captureScreenshot(
       scope.tabId,
       readScreenshotOptions(scope.args),
       scope.frameSelector,
+      context,
     )
   })
 

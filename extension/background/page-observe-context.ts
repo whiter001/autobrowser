@@ -1,4 +1,6 @@
 import type { PdfBrowserApi } from './page-observe-pdf.js'
+import type { CommandExecutionContext } from './command-queue.js'
+import type { DebuggerCommandCallOptions } from './debugger-command.js'
 import type {
   EvaluateInTabContextOptions,
   ExtensionState,
@@ -34,6 +36,9 @@ export interface PageObserveDependencies {
     tabId: number,
     method: string,
     params?: Record<string, unknown>,
+    context?: CommandExecutionContext,
+    timeoutOverrideMs?: number,
+    callOptions?: DebuggerCommandCallOptions,
   ) => Promise<TResult>
   /** PDF 读取用的浏览器 API 封装；缺省时使用真实 chrome.scripting/webNavigation。 */
   pdfBrowser?: PdfBrowserApi

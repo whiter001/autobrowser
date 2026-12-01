@@ -14,6 +14,35 @@ interface DebuggerCommandDependencies {
   recoverDebugger?: (tabId: number) => Promise<void>
 }
 
+export interface DebuggerCommandCallOptions {
+  /** 截图重试路径希望保留健康会话时设为 false；默认仍按旧行为在 deadline 后恢复。 */
+  recoverOnDeadline?: boolean
+}
+
+/** attach 阶段的独立上限；首次 enableDomain/replay 脚本可能很慢，但不能吃掉整条命令。 */
+const ATTACH_TIMEOUT_MS = 20_000
+/** 给结果组装和回执预留时间，所有硬截止都提前这么多返回。 */
+const DEADLINE_RESERVE_MS = 1500
+
+function remainingBudgetMs(context?: CommandExecutionContext): number {
+  const deadlineMs = context?.deadlineAt ? Date.parse(context.deadlineAt) : Number.NaN
+  return Number.isFinite(deadlineMs)
+    ? deadlineMs - Date.now() - DEADLINE_RESERVE_MS
+    : Number.POSITIVE_INFINITY
+}
+
+function tagDeadlinePhase(error: unknown, phase: 'attach' | 'command'): unknown {
+  if (typeof error !== 'object' || error === null) return error
+  const target = error as { code?: unknown; details?: unknown }
+  if (target.code !== 'CDP_DEADLINE_EXCEEDED') return error
+  const details =
+    target.details && typeof target.details === 'object' && !Array.isArray(target.details)
+      ? (target.details as Record<string, unknown>)
+      : {}
+  target.details = { ...details, phase }
+  return error
+}
+
 /** 在发送业务 CDP 前后检查取消；已在途的 CDP 调用由具体命令决定如何恢复。 */
 export function createDebuggerCommandSender({
   ensureDebuggerAttached,
@@ -27,6 +56,7 @@ export function createDebuggerCommandSender({
     params: Record<string, unknown> = {},
     context?: CommandExecutionContext,
     timeoutOverrideMs?: number,
+    callOptions: DebuggerCommandCallOptions = {},
   ): Promise<TResult> {
     const operation = async () => {
       context?.throwIfCancelled()
@@ -34,15 +64,59 @@ export function createDebuggerCommandSender({
       context?.throwIfCancelled()
       return await sendRawDebuggerCommand<TResult>(tabId, method, params)
     }
+    // eval 的预算由页面评估器（含下一批的看门狗）接管，这里保持原有豁免。
     if (method === 'Runtime.evaluate') return await operation()
+
     // 输入事件通常应立即返回；单独收紧到 5s，给释放/诊断和 relay 回执留下预算。
-    const budgetMs = method.startsWith('Input.')
+    const configuredMs = method.startsWith('Input.')
       ? Math.min(timeoutOverrideMs ?? timeoutMs, 5000)
       : (timeoutOverrideMs ?? timeoutMs)
+    const remainingMs = remainingBudgetMs(context)
+    const totalBudgetMs = Math.max(1, Math.min(configuredMs, remainingMs))
+    // attach 与真正 CDP 调用分开计时：首次 attach 的 enableDomain/replay 不能把
+    // Page.captureScreenshot 这类单次调用挤到自己的 25s 截止里。给 attach 留 60%，
+    // 剩余时间仍按原 configured 上限给命令本身。
+    const attachBudgetMs = Math.max(1, Math.min(ATTACH_TIMEOUT_MS, Math.floor(totalBudgetMs * 0.6)))
+    const startedAt = Date.now()
     try {
-      return await withHardDeadline(operation(), budgetMs, `${method} CDP command`)
+      context?.throwIfCancelled()
+      await withHardDeadline(
+        ensureDebuggerAttached(tabId),
+        attachBudgetMs,
+        `${method} debugger attach`,
+      )
+      context?.throwIfCancelled()
     } catch (error) {
-      if (isDeadlineExceeded(error) && recoverDebugger) {
+      const tagged = tagDeadlinePhase(error, 'attach')
+      if (
+        isDeadlineExceeded(tagged) &&
+        recoverDebugger &&
+        callOptions.recoverOnDeadline !== false
+      ) {
+        await withHardDeadline(
+          recoverDebugger(tabId),
+          5000,
+          `detach debugger for tab ${tabId}`,
+        ).catch(() => {})
+      }
+      throw tagged
+    }
+
+    const elapsedMs = Date.now() - startedAt
+    const commandBudgetMs = Math.max(1, Math.min(configuredMs, totalBudgetMs - elapsedMs))
+    try {
+      return await withHardDeadline(
+        sendRawDebuggerCommand<TResult>(tabId, method, params),
+        commandBudgetMs,
+        `${method} CDP command`,
+      )
+    } catch (error) {
+      const tagged = tagDeadlinePhase(error, 'command')
+      if (
+        isDeadlineExceeded(tagged) &&
+        recoverDebugger &&
+        callOptions.recoverOnDeadline !== false
+      ) {
         // 旧 attach 可能让后续所有 CDP 都无回执；只清理会话，是否重试由调用方核实页面后决定。
         await withHardDeadline(
           recoverDebugger(tabId),
@@ -50,7 +124,7 @@ export function createDebuggerCommandSender({
           `detach debugger for tab ${tabId}`,
         ).catch(() => {})
       }
-      throw error
+      throw tagged
     }
   }
 

@@ -1,4 +1,6 @@
 import { createElementNotFoundError } from './page-input-helpers.js'
+import type { CommandExecutionContext } from './command-queue.js'
+import { isDeadlineExceeded } from './operation-context.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
 import { PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE } from './page-observe-helpers.js'
 import { resolveEffectiveFrameSelector, withFrameSelectorOptions } from './targeting.js'
@@ -178,6 +180,7 @@ ${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}
     tabId: TabInput,
     options: ScreenshotCaptureOptions = {},
     frameSelector: FrameSelector,
+    context?: CommandExecutionContext,
   ) {
     const tab = await getTargetTab(tabId)
     const effectiveFrameSelector = resolveEffectiveFrameSelector(state, tab, frameSelector)
@@ -187,7 +190,7 @@ ${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}
       throw new Error('screenshot element capture cannot be combined with --full')
     }
 
-    await sendDebuggerCommand(tab.id, 'Page.enable', {})
+    await sendDebuggerCommand(tab.id, 'Page.enable', {}, context)
 
     let annotationCount = 0
     try {
@@ -305,11 +308,28 @@ ${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}
         })
       }
 
-      const result = await sendDebuggerCommand<{ data: string }>(
-        tab.id,
-        'Page.captureScreenshot',
-        captureOptions,
-      )
+      // 截图只读，CDP deadline 后可以安全重试一次；首次调用若迟到返回会被
+      // withHardDeadline 的 race 丢弃，最终结果只取第二次，且不触发 recoverDebugger
+      // （避免为了重试把健康会话 detach 掉）。
+      const capture = () =>
+        sendDebuggerCommand<{ data: string }>(
+          tab.id,
+          'Page.captureScreenshot',
+          captureOptions,
+          context,
+          undefined,
+          { recoverOnDeadline: false },
+        )
+      let result: { data: string }
+      try {
+        result = await capture()
+      } catch (error) {
+        const remainingMs = context?.deadlineAt
+          ? Date.parse(context.deadlineAt) - Date.now()
+          : Number.POSITIVE_INFINITY
+        if (!isDeadlineExceeded(error) || remainingMs <= 2000) throw error
+        result = await capture()
+      }
 
       return {
         tabId: tab.id,

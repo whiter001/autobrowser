@@ -508,6 +508,55 @@ describe('navigation cancellation', () => {
     }
   })
 
+  test('reloadPage returns partial when a hung dispatch reaches the relay deadline', async () => {
+    const operation = createOperationContext(
+      'navigate-wait-test',
+      new Date(Date.now() + 1500).toISOString(),
+    )
+    const { pageInput } = createNavigateHarness({ hangDispatch: true })
+    const startedAt = Date.now()
+    try {
+      const result = await pageInput.reloadPage(1, {
+        timeoutMs: 10000,
+        waitUntil: 'domcontentloaded',
+        commandContext: operation.context,
+      })
+      expect(result).toMatchObject({
+        outcome: 'partial',
+        phase: 'commit',
+        committed: false,
+      })
+      expect(Date.now() - startedAt).toBeLessThan(1500)
+    } finally {
+      operation.dispose()
+    }
+  })
+
+  test('reloadPage returns partial when a hung evaluate reaches the relay deadline', async () => {
+    const operation = createOperationContext(
+      'navigate-wait-test',
+      new Date(Date.now() + 1500).toISOString(),
+    )
+    const { pageInput } = createNavigateHarness({ hangEvaluate: true })
+    const startedAt = Date.now()
+    try {
+      const result = await pageInput.reloadPage(1, {
+        timeoutMs: 10000,
+        waitUntil: 'domcontentloaded',
+        commandContext: operation.context,
+      })
+      expect(result).toMatchObject({
+        outcome: 'partial',
+        phase: 'settle',
+        committed: true,
+        settled: false,
+      })
+      expect(Date.now() - startedAt).toBeLessThan(1500)
+    } finally {
+      operation.dispose()
+    }
+  })
+
   test('reloadPage returns a settle partial instead of exceeding the relay budget', async () => {
     const operation = createOperationContext(
       'navigate-wait-test',
