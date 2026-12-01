@@ -11,7 +11,7 @@
 ## 使用指南
 
 - [`overview.md`](overview.md) — 核心流程、常用命令和功能地图。
-- [`install.md`](install.md) — 从源码构建（推荐）与 npm 安装、未打包扩展的加载、已保存连接配置、Firefox/WebKit 兜底路径。
+- [`install.md`](install.md) — 从源码构建（推荐）与 npm 安装、未打包扩展的加载、升级后用 `extension reload` 重载、已保存连接配置、Firefox/WebKit 兜底路径。
 - [`windows-demo.md`](windows-demo.md) — 面向 Windows 的原生 exe 启动示例。
 - [`bun-link.md`](bun-link.md) — Bun 包装器行为和 `link:bun` 脚本细节。
 

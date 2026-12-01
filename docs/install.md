@@ -18,6 +18,20 @@ bun run link:bun
 
 之后所有命令都直接用 `autobrowser`，例如 `autobrowser connect`。
 
+## 升级后重载扩展
+
+`bun run build:chrome` 只重建磁盘上的 `chrome/` 目录，浏览器里已加载的扩展不会自动更新。升级后用命令重载即可，不必手动去 `chrome://extensions` 点「重新加载」：
+
+```bash
+autobrowser extension reload
+```
+
+回执里的 `reloading:true` 只表示扩展将在约 50ms 后异步开始重载，**不代表重载已经完成**。稍等后用 `autobrowser status` 确认 `extension: connected`，再用 `autobrowser version` 核对 CLI 与扩展的 version/commit 一致（`versionSkew` 或 `consistent:false` 说明扩展还没加载新代码）。
+
+`autobrowser extension reconnect` 只重建 relay 连接、复用现有代码，不加载新构建；只有重载代码才需要 `reload`。两个命令都不绑定标签页、不进入页面队列，但会影响所有正在使用扩展的调用方，执行前先确认其他 workspace 是否在用。
+
+重载后浏览器可能额外打开自己的扩展管理页（`edge://extensions` 等）并成为活动标签，这类页面无法附加，用 `autobrowser tab list` 找回原来的业务标签即可。
+
 仓库内也可以用 `bun run src/cli.ts <子命令>` 直接运行源码，但它只用于开发调试，不是安装后的日常入口。
 
 ## 方式二：npm 全局安装（备选）
