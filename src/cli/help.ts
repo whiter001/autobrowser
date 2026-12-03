@@ -1063,10 +1063,11 @@ export const HELP_ROOT: HelpNode = helpNode(
         helpNode(
           'route',
           '添加网络路由，或列出生效中的路由。',
-          'autobrowser network route <url> [--abort] [--body <json>] [--status <n>] [--content-type <mime>] [--header "Name: Value"]... [--remove-headers <a,b>]',
+          'autobrowser network route <url> [--abort] [--body <json>|--body-file <path>] [--status <n>] [--content-type <mime>] [--header "Name: Value"]... [--remove-headers <a,b>]',
           [
             '--abort  让匹配的请求失败',
             '--body <json>  模拟响应体（默认 200 + application/json）',
+            '--body-file <path>  从 UTF-8 文件读取响应体 JSON（支持 BOM）；与 --body 互斥，大响应推荐用它，避免 Windows 命令行约 32KB 上限',
             '--status <n>  模拟响应状态码（100-599，默认 200）',
             '--content-type <mime>  模拟响应 content-type（默认 application/json）',
             '--header "Name: Value"  为模拟响应添加响应头（可重复使用）',

@@ -42,6 +42,37 @@ describe('cli network route and console argument parsing', () => {
     )
   })
 
+  test('parses --body-file as a path without touching the filesystem', () => {
+    expect(parseNetworkRouteArgs(['**/api/*', '--body-file', 'body.json'])).toEqual({
+      url: '**/api/*',
+      abort: false,
+      bodyFile: 'body.json',
+    })
+  })
+
+  test('keeps inline --body parsing unchanged', () => {
+    expect(parseNetworkRouteArgs(['**/api/*', '--body', '{"rows":[]}'])).toEqual({
+      url: '**/api/*',
+      abort: false,
+      body: { rows: [] },
+    })
+  })
+
+  test('rejects missing or conflicting body sources', () => {
+    expect(() => parseNetworkRouteArgs(['**/api/*', '--body-file'])).toThrow(
+      'missing body-file value',
+    )
+    expect(() => parseNetworkRouteArgs(['**/api/*', '--body-file', ''])).toThrow(
+      'missing body-file value',
+    )
+    expect(() =>
+      parseNetworkRouteArgs(['**/api/*', '--body', '{"a":1}', '--body-file', 'body.json']),
+    ).toThrow('--body and --body-file cannot be combined')
+    expect(() =>
+      parseNetworkRouteArgs(['**/api/*', '--body-file', 'body.json', '--body', '{"a":1}']),
+    ).toThrow('--body and --body-file cannot be combined')
+  })
+
   test('parses console level with strict validation', () => {
     expect(parseConsoleArgs([])).toEqual({ level: null })
     expect(parseConsoleArgs(['--level', 'warning'])).toEqual({ level: 'warning' })

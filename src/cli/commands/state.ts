@@ -17,9 +17,10 @@ import {
   throwCommandError,
 } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { stripBom } from '../../core/text.js'
 
 interface NetworkHarStopResult {
   har?: unknown
@@ -448,6 +449,30 @@ const handleState = createActionCommand({
   },
 })
 
+/**
+ * 读取 network route 的响应体文件。
+ *
+ * Windows 下单条命令行有约 32KB 上限，大响应只能走文件；读取和解析都放在发请求前，
+ * 失败时直接报错，避免把半个 mock 挂到扩展上。BOM 由 PowerShell 写文件时常见，
+ * 与 eval --file 一样统一剥掉再解析。
+ */
+async function readRouteBodyFile(filePath: string): Promise<unknown> {
+  let text: string
+  try {
+    text = await readFile(filePath, 'utf8')
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    throw new Error(`cannot read body file ${filePath}: ${reason}`)
+  }
+
+  try {
+    return JSON.parse(stripBom(text))
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    throw new Error(`invalid JSON in body file ${filePath}: ${reason}`)
+  }
+}
+
 async function handleNetwork(rest: string[], context: CommandContext): Promise<number | void> {
   const action = readAllowedArg(rest[0], context, ['network'], COMMAND_ACTIONS.network.actions)
   if (!action) {
@@ -475,11 +500,17 @@ async function handleNetwork(rest: string[], context: CommandContext): Promise<n
       return context.writeHelp(['network', 'route'])
     }
 
+    // 文件读取放在解析之后、发请求之前：互斥等用法错误由解析层拦，读盘/JSON 错误在这里拦
+    const body =
+      routeArgs.bodyFile === undefined
+        ? routeArgs.body
+        : await readRouteBodyFile(routeArgs.bodyFile)
+
     await requestAndWrite(context, 'network', {
       action: 'route',
       url: routeArgs.url,
       abort: routeArgs.abort,
-      body: routeArgs.body,
+      body,
       status: routeArgs.status,
       contentType: routeArgs.contentType,
       headers: routeArgs.headers,

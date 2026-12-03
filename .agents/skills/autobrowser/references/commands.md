@@ -52,6 +52,7 @@
 - `download <url|--media <index>> [output-path]`
 - `media list [--resolve] [--selector <css>] [--include-background]`
 - `network route` / `network unroute` / `network requests` / `network request` / `network har start` / `network har stop` / `network har status` / `network har recover`（合法 action 仅 route|unroute|requests|request|export|har；network list 不存在，列请求用 `network requests`）
+- `network route <url> --body-file <path>` 从 UTF-8 文件读取响应体 JSON（支持 BOM），与 `--body` 互斥；mock 大响应时优先用它，内联 JSON 会撞 Windows 命令行约 32KB 上限。
 - `script add [--stdin|--file <path>|--base64] <source>` / `script list` / `script remove <id|--all>`
 - `extract <spec.json>` / `collect <run|resume> <spec-or-checkpoint.json>` — spec 可用 expect 声明数据质量闸门。extract 支持 minItems/maxInvalidRatio/nonEmpty/pattern/range；collect 分 expect.page（追加前检查原始候选）与 expect.final（完成后检查累计数量、唯一键、缺失率）。QUALITY_GATE_FAILED 表示数据未满足明确契约，不等于浏览器操作失败。
 

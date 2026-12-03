@@ -336,6 +336,8 @@ interface NetworkRouteArgs {
   url: string
   abort: boolean
   body?: unknown
+  /** 响应体 JSON 的文件路径；实际读取在命令层完成，解析层保持同步与无 I/O */
+  bodyFile?: string
   status?: number
   contentType?: string
   headers?: Record<string, string>
@@ -361,7 +363,28 @@ export function parseNetworkRouteArgs(rest: string[]): NetworkRouteArgs {
         throw new Error('missing body value')
       }
 
+      // 两种响应体来源语义相同，同时给会让"最终用哪份"取决于参数顺序
+      if (result.bodyFile !== undefined) {
+        throw new Error('--body and --body-file cannot be combined')
+      }
+
       result.body = parseJsonValue(rawBody)
+      index += 1
+      continue
+    }
+
+    if (value === '--body-file') {
+      const rawBodyFile = rest[index + 1]
+      // 紧跟另一个选项说明路径漏了，直接按缺参报错，别把它当成文件名去读
+      if (!rawBodyFile || rawBodyFile.startsWith('--')) {
+        throw new Error('missing body-file value')
+      }
+
+      if (result.body !== undefined) {
+        throw new Error('--body and --body-file cannot be combined')
+      }
+
+      result.bodyFile = rawBodyFile
       index += 1
       continue
     }

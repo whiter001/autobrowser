@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { runCli } from './command-line-test-utils.js'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { cliErrorPayload, runCli } from './command-line-test-utils.js'
 
 describe('cli network/session command forwarding', () => {
   test('routes network route list to the extension', async () => {
@@ -37,6 +40,89 @@ describe('cli network/session command forwarding', () => {
         removeHeaders: ['authorization', 'x-debug'],
       },
     })
+  })
+
+  test('forwards network route --body-file JSON unchanged for large and BOM-prefixed files', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-body-file-'))
+    try {
+      // 刻意超过 Windows 命令行约 32KB 的上限，并带中文与嵌套结构，验证 relay 收到的数据完整且一致
+      const body = {
+        code: 0,
+        data: {
+          rows: Array.from({ length: 200 }, (_, index) => ({
+            id: index,
+            unitName: `测试交易单元-${index}`,
+            memo: 'x'.repeat(200),
+          })),
+        },
+      }
+      const json = JSON.stringify(body)
+      expect(json.length).toBeGreaterThan(32 * 1024)
+
+      const plainPath = path.join(dir, 'body.json')
+      const bomPath = path.join(dir, 'body-bom.json')
+      await writeFile(plainPath, json, 'utf8')
+      await writeFile(bomPath, `\uFEFF${json}`, 'utf8')
+
+      for (const filePath of [plainPath, bomPath]) {
+        const result = await runCli(['network', 'route', '**/api/*', '--body-file', filePath])
+
+        expect(result.exitCode).toBe(0)
+        expect(result.fetchCalls).toHaveLength(1)
+        expect(result.fetchCalls[0].body).toEqual({
+          command: 'network',
+          args: {
+            action: 'route',
+            url: '**/api/*',
+            abort: false,
+            body,
+          },
+        })
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('rejects unusable network route --body-file inputs before sending a request', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-body-file-err-'))
+    try {
+      const invalidPath = path.join(dir, 'invalid.json')
+      const missingPath = path.join(dir, 'missing.json')
+      await writeFile(invalidPath, '{"rows": ', 'utf8')
+
+      const cases: Array<{ argv: string[]; message: string }> = [
+        {
+          argv: ['network', 'route', '**/api/*', '--body-file'],
+          message: 'missing body-file value',
+        },
+        {
+          argv: ['network', 'route', '**/api/*', '--body-file', invalidPath],
+          message: 'invalid JSON in body file',
+        },
+        {
+          argv: ['network', 'route', '**/api/*', '--body-file', missingPath],
+          message: 'cannot read body file',
+        },
+        {
+          argv: ['network', 'route', '**/api/*', '--body', '{"a":1}', '--body-file', invalidPath],
+          message: '--body and --body-file cannot be combined',
+        },
+        {
+          argv: ['network', 'route', '**/api/*', '--body-file', invalidPath, '--body', '{"a":1}'],
+          message: '--body and --body-file cannot be combined',
+        },
+      ]
+
+      for (const testCase of cases) {
+        const result = await runCli(testCase.argv)
+        expect(result.exitCode).toBe(1)
+        expect(result.fetchCalls).toHaveLength(0)
+        expect(cliErrorPayload(result.stdout).error.message).toContain(testCase.message)
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   test('forwards cookies get filters and delete to the extension', async () => {
