@@ -9,7 +9,7 @@ import {
 import type { CommandExecutionContext } from './command-queue.js'
 import type { ExtensionState, FrameSelector, NewTabRecord, TabInput } from './types.js'
 import type { ElementActionResult, ElementBox, PageInputContext } from './page-input-context.js'
-import { createElementNotFoundError } from './page-input-helpers.js'
+import { createElementNotFoundError, getKeyboardKeyDescriptor } from './page-input-helpers.js'
 import { MONACO_INPUT_HELPER_SOURCE } from './page-input-monaco.js'
 import { isDeadlineExceeded } from './operation-context.js'
 import type { createNavigationCommands } from './page-input-navigation.js'
@@ -47,6 +47,27 @@ export const NEW_TAB_MAX_RECORDS = 20
 export const NEW_TAB_FOLLOW_WAIT_MS = 1000
 /** 显式跟随时轮询新标签记录的间隔 */
 export const NEW_TAB_FOLLOW_POLL_INTERVAL_MS = 50
+
+// Ant Design Select 在普通 DOM click 之后要等框架再渲染一拍才把展开态写回 DOM；
+// 这条受限恢复只等这一个渲染拍，不参与其它点击路径。
+const ANT_SELECT_SETTLE_MS = 100
+
+// Ant Select 没有公共的展开态 API，页面上能读到的事实只有包裹层的 ant-select-open
+// 和输入/触发器的 aria-expanded。DOM 回退脚本与后续重查共用这段判定，避免两处
+// 对"是否已展开"的口径不一致。
+const ANT_SELECT_PROBE_SOURCE = `
+  function findAntSelectRoot(node) {
+    return node && typeof node.closest === 'function' ? node.closest('.ant-select') : null;
+  }
+
+  function isAntSelectOpen(root, node) {
+    if (!root) return false;
+    if (root.classList && root.classList.contains('ant-select-open')) return true;
+    if (node && typeof node.getAttribute === 'function' && node.getAttribute('aria-expanded') === 'true') return true;
+    // 某些主题只把展开态写在内部触发器上，包裹层没有 ant-select-open
+    return !!(typeof root.querySelector === 'function' && root.querySelector('[aria-expanded="true"]'));
+  }
+`
 
 /**
  * 记录一个新建标签页。
@@ -449,15 +470,24 @@ export function createPointerCommands(
     selector: string,
     frameSelector: FrameSelector,
     context?: CommandExecutionContext,
-  ): Promise<{ found: boolean; events: string[]; domClicked: boolean } | null> {
+  ): Promise<{
+    found: boolean
+    events: string[]
+    domClicked: boolean
+    antSelect?: boolean
+    selectOpen?: boolean
+  } | null> {
     const { value } = await evaluateInTabContext<{
       found: boolean
       events: string[]
       domClicked: boolean
+      antSelect?: boolean
+      selectOpen?: boolean
     }>(
       tabId,
       `(() => {
         ${MONACO_INPUT_HELPER_SOURCE}
+        ${ANT_SELECT_PROBE_SOURCE}
         const node = deepQuerySelector(document, ${JSON.stringify(selector)});
         if (!node) return { found: false, events: [], domClicked: false };
         const key = Symbol.for('autobrowser.click.observation');
@@ -471,12 +501,145 @@ export function createPointerCommands(
         // node.click() 不会像真实鼠标点击那样移动焦点；Monaco 的隐藏输入不聚焦就收不到后续按键
         const monaco = findMonacoInput(node);
         if (monaco) focusMonacoInput(monaco);
+        const antSelect = findAntSelectRoot(node);
         node.click();
-        return { found: true, events, domClicked: true };
+        if (!antSelect) return { found: true, events, domClicked: true };
+        // 回退脚本自己先把展开态读一遍：调用方据此决定是否还需要键盘补救
+        return {
+          found: true,
+          events,
+          domClicked: true,
+          antSelect: true,
+          selectOpen: isAntSelectOpen(antSelect, node)
+        };
       })()`,
       withFrameSelectorOptions(frameSelector, { commandContext: context }),
     )
     return value ?? null
+  }
+
+  /**
+   * 读取 Ant Select 的展开态；返回 null 表示目标已不在（点击后导航或重渲染替换了节点）。
+   * 只读查询不传 commandContext：已经发生的展开事实必须能读回来。
+   */
+  async function readAntSelectOpen(
+    tabId: number,
+    selector: string,
+    frameSelector: FrameSelector,
+  ): Promise<boolean | null> {
+    try {
+      const { value } = await evaluateInTabContext<{ found: boolean; open?: boolean }>(
+        tabId,
+        `(() => {
+          ${ANT_SELECT_PROBE_SOURCE}
+          const node = deepQuerySelector(document, ${JSON.stringify(selector)});
+          if (!node) return { found: false };
+          return { found: true, open: isAntSelectOpen(findAntSelectRoot(node), node) };
+        })()`,
+        withFrameSelectorOptions(frameSelector, {}),
+      )
+      return value?.found ? value.open === true : null
+    } catch {
+      // 导航/替换节点会销毁执行上下文；此时的展开态无从得知，按未知处理
+      return null
+    }
+  }
+
+  /** 把焦点移到 Select 的输入上；只移动焦点，不再派发 click 触发第二次 toggle */
+  async function focusAntSelectInput(
+    tabId: number,
+    selector: string,
+    frameSelector: FrameSelector,
+  ): Promise<boolean> {
+    try {
+      const { value } = await evaluateInTabContext<{ found: boolean; focused?: boolean }>(
+        tabId,
+        `(() => {
+          const node = deepQuerySelector(document, ${JSON.stringify(selector)});
+          if (!node) return { found: false };
+          // 点击目标常是 placeholder 文本或容器 div：ArrowDown 只有落在输入框上才会进入
+          // AntD 组合框的按键逻辑，所以从 .ant-select 根节点里找真正的 input。
+          const root = typeof node.closest === 'function' ? node.closest('.ant-select') : null;
+          const input = node.tagName === 'INPUT'
+            ? node
+            : (root && typeof root.querySelector === 'function' ? root.querySelector('input') : null);
+          if (!input) return { found: true, focused: false };
+          input.focus();
+          return { found: true, focused: true };
+        })()`,
+        withFrameSelectorOptions(frameSelector, {}),
+      )
+      return value?.focused === true
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Ant Design Select 的受限键盘恢复：只有默认 CDP 路径已经发生 DOM click 回退、
+   * 目标输入位于 .ant-select、且下拉仍然关闭时才执行。
+   *
+   * node.click() 只派发 click、不移动焦点，而 AntD 的展开逻辑要求输入框获得焦点后
+   * 收到方向键，所以下拉停在关闭状态。这里只补一次 trusted ArrowDown：ArrowDown 只
+   * 移动高亮项，不发 Enter、不改变选中值，超出这个范围的补救不做。
+   * 恢复本身失败一律吞掉——DOM click 已经发生，不能让"补救失败"把成功点击变成错误。
+   */
+  async function recoverAntSelectDropdown(
+    tabId: number,
+    selector: string,
+    frameSelector: FrameSelector,
+    initiallyOpen: boolean,
+    context?: CommandExecutionContext,
+  ): Promise<{ selectOpen: boolean; selectFallback: boolean }> {
+    if (initiallyOpen) return { selectOpen: true, selectFallback: false }
+
+    // click 之后的框架渲染不一定同步完成：先等一拍再判定，否则会把"马上要展开"
+    // 误判成关闭，多发的 ArrowDown 会移动高亮项。
+    await sleep(ANT_SELECT_SETTLE_MS)
+    const openAfterClick = await readAntSelectOpen(tabId, selector, frameSelector)
+    if (openAfterClick === null) return { selectOpen: false, selectFallback: false }
+    if (openAfterClick) return { selectOpen: true, selectFallback: false }
+
+    // 取消后不再注入新输入；检查放在聚焦与 keyDown 之前，而不是只靠 keyUp 收尾
+    context?.throwIfCancelled()
+    if (!(await focusAntSelectInput(tabId, selector, frameSelector))) {
+      return { selectOpen: false, selectFallback: false }
+    }
+
+    const descriptor = getKeyboardKeyDescriptor('ArrowDown')
+    const keyFields = {
+      key: descriptor.key,
+      code: descriptor.code,
+      windowsVirtualKeyCode: descriptor.keyCode,
+      nativeVirtualKeyCode: descriptor.keyCode,
+    }
+    let sent = false
+    try {
+      await sendDebuggerCommand(
+        tabId,
+        'Input.dispatchKeyEvent',
+        { type: 'keyDown', ...keyFields },
+        context,
+      )
+      sent = true
+    } catch (error) {
+      // 取消是调用方的中断，必须继续冒泡；其它失败只说明恢复没生效
+      if ((error as { code?: unknown }).code === 'COMMAND_CANCELLED') throw error
+    } finally {
+      // keyUp 不带 context：按下过就必须松开，页面不能留着按住状态
+      try {
+        await sendDebuggerCommand(tabId, 'Input.dispatchKeyEvent', {
+          type: 'keyUp',
+          ...keyFields,
+        })
+      } catch {
+        // keyUp 失败同样不能掩盖已经完成的 DOM click
+      }
+    }
+
+    await sleep(ANT_SELECT_SETTLE_MS)
+    const openAfterKeys = await readAntSelectOpen(tabId, selector, frameSelector)
+    return { selectOpen: openAfterKeys === true, selectFallback: sent }
   }
 
   /**
@@ -817,6 +980,8 @@ export function createPointerCommands(
     let downloadHint: boolean
     let downloadUrl: string | undefined
     let domFallback = false
+    // 只在 Ant Select 的 DOM 回退场景填充；其它点击结果的字段保持不变
+    let antSelectEvidence: { selectOpen?: boolean; selectFallback?: 'ArrowDown' } = {}
     let delivery: ClickDeliverySuccess | null = null
 
     if (verifyDelivery) {
@@ -858,6 +1023,21 @@ export function createPointerCommands(
         // 已收到任一鼠标事件就不能再 DOM click；即使 CDP 回执丢失，也只能报告原错误。
         if (cdpError && (!observed?.found || observed.events.length > 0)) throw cdpError
         domFallback = observed?.domClicked === true
+        // AntD Select 的恢复严格限定在"observed DOM click 回退 + 目标位于 .ant-select"，
+        // 其它 DOM 回退（Monaco、不可测量坐标、verify 路径）都不经过这里
+        if (domFallback && observed?.antSelect === true) {
+          const recovered = await recoverAntSelectDropdown(
+            tab.id,
+            resolvedSelector,
+            frameSelector,
+            observed.selectOpen === true,
+            context,
+          )
+          antSelectEvidence = {
+            selectOpen: recovered.selectOpen,
+            ...(recovered.selectFallback ? { selectFallback: 'ArrowDown' } : {}),
+          }
+        }
       } else {
         // 坐标拿不到（display:none 等不可见元素）时回退到页面内 node.click()
         context?.throwIfCancelled()
@@ -938,6 +1118,7 @@ export function createPointerCommands(
         found: true,
         selector,
         ...(domFallback ? { domFallback: true } : {}),
+        ...antSelectEvidence,
         ...(delivery ? { delivery } : {}),
         navigatedToUrl: currentUrl,
         settled: settle.settled,
@@ -950,6 +1131,7 @@ export function createPointerCommands(
       found: true,
       selector,
       ...(domFallback ? { domFallback: true } : {}),
+      ...antSelectEvidence,
       ...(delivery ? { delivery } : {}),
       ...newTabEvidence,
       ...downloadEvidence,

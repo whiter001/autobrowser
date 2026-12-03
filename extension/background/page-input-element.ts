@@ -9,6 +9,9 @@ import { MONACO_INPUT_HELPER_SOURCE } from './page-input-monaco.js'
 
 // 元素读取与填写：属性读取、状态判定、焦点/选中/勾选、填充与滚动
 
+// 勾选后等受控组件重渲染的时长：只需覆盖一次 React 提交，不能依赖页面内定时器
+const CHECK_RENDER_SETTLE_MS = 100
+
 /**
  * 创建元素操作命令：click、fill、type、select、hover 等。
  */
@@ -84,40 +87,49 @@ export function createElementCommands(pageContext: PageInputContext) {
     frameSelector: FrameSelector,
   ) {
     const { tab, resolvedSelector } = await resolveElementSelectorForTab(tabId, selector)
-    const { value: result } = await evaluateInTabContext<ElementActionResult>(
+    const { value: first } = await evaluateInTabContext<
+      ElementActionResult & { clicked?: boolean }
+    >(
       tab.id,
-      `(async () => {
+      `(() => {
         const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
         if (!node) return { found: false };
+        const current = node.checked === true;
+        // 已经是目标状态就直接返回：幂等，不聚焦、不点击、不派发事件，
+        // 避免重复勾选触发受控组件的额外提交或校验。
+        if (current === ${checked}) return { found: true, checked: current, clicked: false };
         node.focus();
-        node.checked = ${checked};
-        node.dispatchEvent(new Event('input', { bubbles: true }));
-        node.dispatchEvent(new Event('change', { bubbles: true }));
-        // 受控组件（Ant Design Vue / React）在事件回调里会把 checked 同步回滚成模型值，
-        // 真正的状态要等框架下一帧重渲染后才写回 DOM；事件派发后立刻读只会拿到回滚后的旧值。
-        await new Promise((resolve) => {
-          let settled = false;
-          const finish = () => {
-            if (settled) return;
-            settled = true;
-            resolve();
-          };
-          // 后台标签页不会触发 rAF，用定时器兜底，避免命令一直挂到求值超时
-          requestAnimationFrame(finish);
-          setTimeout(finish, 100);
-        });
-        // 重渲染可能替换节点，重新查询拿当前节点的真实状态
-        const current = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
-        if (!current) return { found: true, checked: ${checked} };
-        return { found: true, checked: current.checked === true };
+        // 受控组件（Ant Design / React）只认原生 click 激活产生的原生事件；直接写 checked
+        // 或手工 dispatch 会被其状态模型忽略，重渲染时又覆盖回旧值。
+        node.click();
+        return { found: true, checked: current, clicked: true };
       })()`,
       withFrameSelectorOptions(frameSelector),
     )
 
-    if (result?.found) {
-      return result
+    if (!first?.found) {
+      throw createElementNotFoundError(selector)
     }
-    throw createElementNotFoundError(selector)
+    if (first.clicked !== true) {
+      return { found: true, checked: first.checked === true }
+    }
+
+    // 等待框架把新状态渲染回 DOM。等待放在扩展侧：页面内的 rAF/setTimeout 在后台标签页
+    // 会被节流甚至永不回调，曾导致命令挂到求值超时。
+    await pageContext.sleep(CHECK_RENDER_SETTLE_MS)
+
+    // 重渲染可能替换节点，重新查询拿当前节点的真实状态；节点被移除时保持既有语义，
+    // 回显请求值而不是伪报找不到。
+    const { value: current } = await evaluateInTabContext<ElementActionResult>(
+      tab.id,
+      `(() => {
+        const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
+        if (!node) return { found: true, checked: ${checked} };
+        return { found: true, checked: node.checked === true };
+      })()`,
+      withFrameSelectorOptions(frameSelector),
+    )
+    return current?.found ? current : { found: true, checked }
   }
 
   async function scrollElement(

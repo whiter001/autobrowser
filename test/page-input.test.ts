@@ -1822,12 +1822,25 @@ describe('page input click CDP-first priority', () => {
     browserDownload?: boolean
     observedEvents?: string[]
     cdpError?: Error
+    /** 目标输入位于 .ant-select：DOM 回退脚本会识别它并回传展开态 */
+    antSelect?: boolean
+    /** DOM 回退脚本读到的展开态（默认关闭） */
+    antSelectOpenInitially?: boolean
+    /** 等一拍后重查到的展开态：默认仍关闭，触发键盘恢复 */
+    antSelectOpenAfterSettle?: boolean
+    /** 发送 ArrowDown 后读回的展开态（默认已展开） */
+    antSelectOpenAfterArrowDown?: boolean
+    /** 让 ArrowDown 的 keyDown 失败，验证 keyUp 仍然补发 */
+    arrowDownKeyDownError?: Error
   }
 
   function createClickHarness(options: ClickHarnessOptions) {
     const state = createExtensionState(9222)
     const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
     const evaluateCalls: string[] = []
+    // 页面求值与 CDP 输入按发生顺序记录，用来断言"先聚焦、后按键"
+    const trace: string[] = []
+    let arrowDowns = 0
     const initialUrl = 'https://example.com'
     const currentUrl = options.currentTabUrl ?? initialUrl
     const remainingValues = [...options.evaluateValues]
@@ -1855,13 +1868,30 @@ describe('page input click CDP-first priority', () => {
         }
         let value: unknown
         if (expression.includes("Symbol.for('autobrowser.click.observation')")) {
+          const domClicked =
+            expression.includes('observation.events') && options.observedEvents?.length === 0
           value = expression.includes('observation.events')
             ? {
                 found: true,
                 events: options.observedEvents ?? ['mousedown', 'mouseup', 'click'],
-                domClicked: options.observedEvents?.length === 0,
+                domClicked,
+                ...(options.antSelect && domClicked
+                  ? { antSelect: true, selectOpen: options.antSelectOpenInitially === true }
+                  : {}),
               }
             : { found: true }
+        } else if (options.antSelect && expression.includes('findAntSelectRoot')) {
+          // 重查展开态：按键前后的结果由不同选项控制，覆盖"其实已经展开"的分支
+          value = {
+            found: true,
+            open:
+              arrowDowns > 0
+                ? options.antSelectOpenAfterArrowDown !== false
+                : options.antSelectOpenAfterSettle === true,
+          }
+        } else if (options.antSelect && expression.includes('input.focus()')) {
+          trace.push('focus')
+          value = { found: true, focused: true }
         } else {
           value = remainingValues.shift()
         }
@@ -1873,6 +1903,13 @@ describe('page input click CDP-first priority', () => {
         params?: Record<string, unknown>,
       ) => {
         debuggerCalls.push({ method, params })
+        if (method === 'Input.dispatchKeyEvent') {
+          trace.push(String(params?.type))
+          if (params?.type === 'keyDown') {
+            if (options.arrowDownKeyDownError) throw options.arrowDownKeyDownError
+            arrowDowns += 1
+          }
+        }
         if (options.cdpError && params?.type === 'mousePressed') throw options.cdpError
         if (options.fileResponse && method === 'Input.dispatchMouseEvent') {
           state.network.requests.push({
@@ -1921,7 +1958,7 @@ describe('page input click CDP-first priority', () => {
       },
     })
 
-    return { pageInput, state, debuggerCalls, evaluateCalls }
+    return { pageInput, state, debuggerCalls, evaluateCalls, trace }
   }
 
   test('prefers a trusted CDP mouse click when the element box is available', async () => {
@@ -2005,6 +2042,210 @@ describe('page input click CDP-first priority', () => {
     })
 
     await expect(pageInput.clickSelector(1, '#btn', null, 1000)).rejects.toBe(cdpError)
+  })
+
+  test('sends one trusted ArrowDown after an Ant Select DOM fallback and re-reads the open state', async () => {
+    const cdpError = new Error('input timed out') as Error & { code: string }
+    cdpError.code = 'CDP_DEADLINE_EXCEEDED'
+    const { pageInput, debuggerCalls, trace } = createClickHarness({
+      evaluateValues: [{ x: 10, y: 20, width: 100, height: 50 }],
+      cdpError,
+      observedEvents: [],
+      antSelect: true,
+    })
+
+    const result = await pageInput.clickSelector(1, '#btn', null, 1000)
+
+    expect(result).toEqual({
+      found: true,
+      selector: '#btn',
+      domFallback: true,
+      selectFallback: 'ArrowDown',
+      selectOpen: true,
+    })
+    // 键盘补救必须在聚焦输入之后，且只发一次 down/up，绝不发 Enter
+    expect(trace).toEqual(['focus', 'keyDown', 'keyUp'])
+    const keyEvents = debuggerCalls
+      .filter((call) => call.method === 'Input.dispatchKeyEvent')
+      .map((call) => call.params)
+    expect(keyEvents).toEqual([
+      {
+        type: 'keyDown',
+        key: 'ArrowDown',
+        code: 'ArrowDown',
+        windowsVirtualKeyCode: 40,
+        nativeVirtualKeyCode: 40,
+      },
+      {
+        type: 'keyUp',
+        key: 'ArrowDown',
+        code: 'ArrowDown',
+        windowsVirtualKeyCode: 40,
+        nativeVirtualKeyCode: 40,
+      },
+    ])
+  })
+
+  test('does not send ArrowDown when the Ant Select dropdown is already open', async () => {
+    const cdpError = new Error('input timed out') as Error & { code: string }
+    cdpError.code = 'CDP_DEADLINE_EXCEEDED'
+    const initiallyOpen = createClickHarness({
+      evaluateValues: [{ x: 10, y: 20, width: 100, height: 50 }],
+      cdpError,
+      observedEvents: [],
+      antSelect: true,
+      antSelectOpenInitially: true,
+    })
+
+    await expect(initiallyOpen.pageInput.clickSelector(1, '#btn', null, 1000)).resolves.toEqual({
+      found: true,
+      selector: '#btn',
+      domFallback: true,
+      selectOpen: true,
+    })
+    expect(initiallyOpen.trace).toEqual([])
+    expect(
+      initiallyOpen.debuggerCalls.some((call) => call.method === 'Input.dispatchKeyEvent'),
+    ).toBe(false)
+
+    // click 之后框架异步展开：等一拍的重查已经看到 open，同样不补键
+    const openedLate = createClickHarness({
+      evaluateValues: [{ x: 10, y: 20, width: 100, height: 50 }],
+      cdpError,
+      observedEvents: [],
+      antSelect: true,
+      antSelectOpenAfterSettle: true,
+    })
+    await expect(openedLate.pageInput.clickSelector(1, '#btn', null, 1000)).resolves.toEqual({
+      found: true,
+      selector: '#btn',
+      domFallback: true,
+      selectOpen: true,
+    })
+    expect(openedLate.trace).toEqual([])
+  })
+
+  test('keeps the plain DOM fallback result for non-Ant-Select targets', async () => {
+    const cdpError = new Error('input timed out') as Error & { code: string }
+    cdpError.code = 'CDP_DEADLINE_EXCEEDED'
+    const { pageInput, debuggerCalls, evaluateCalls } = createClickHarness({
+      evaluateValues: [{ x: 10, y: 20, width: 100, height: 50 }],
+      cdpError,
+      observedEvents: [],
+    })
+
+    await expect(pageInput.clickSelector(1, '#btn', null, 1000)).resolves.toEqual({
+      found: true,
+      selector: '#btn',
+      domFallback: true,
+    })
+    expect(debuggerCalls.some((call) => call.method === 'Input.dispatchKeyEvent')).toBe(false)
+    // 普通元素既不会聚焦输入，也不会触发 Ant Select 的重查脚本
+    expect(evaluateCalls.some((source) => source.includes('node.focus()'))).toBe(false)
+    expect(evaluateCalls.some((source) => source.includes('open: isAntSelectOpen'))).toBe(false)
+  })
+
+  test('sends no keyboard recovery when the timed out CDP click already delivered mouse events', async () => {
+    const cdpError = new Error('input timed out') as Error & { code: string }
+    cdpError.code = 'CDP_DEADLINE_EXCEEDED'
+    const { pageInput, debuggerCalls, evaluateCalls } = createClickHarness({
+      evaluateValues: [{ x: 10, y: 20, width: 100, height: 50 }],
+      cdpError,
+      observedEvents: ['mousedown'],
+      antSelect: true,
+    })
+
+    await expect(pageInput.clickSelector(1, '#btn', null, 1000)).rejects.toBe(cdpError)
+    expect(debuggerCalls.some((call) => call.method === 'Input.dispatchKeyEvent')).toBe(false)
+    // 已送达鼠标事件时既不重放 DOM click，也不做 Ant Select 的聚焦/重查（评估次数保持 3 次）
+    expect(evaluateCalls).toHaveLength(3)
+    expect(evaluateCalls.some((source) => source.includes('open: isAntSelectOpen'))).toBe(false)
+  })
+
+  test('still releases ArrowDown when keyDown fails during the Ant Select recovery', async () => {
+    const cdpError = new Error('input timed out') as Error & { code: string }
+    cdpError.code = 'CDP_DEADLINE_EXCEEDED'
+    const { pageInput, debuggerCalls } = createClickHarness({
+      evaluateValues: [{ x: 10, y: 20, width: 100, height: 50 }],
+      cdpError,
+      observedEvents: [],
+      antSelect: true,
+      arrowDownKeyDownError: new Error('key dispatch failed'),
+    })
+
+    // 补救失败不能把已完成的 DOM click 变成错误，也不能伪报键盘回退生效
+    await expect(pageInput.clickSelector(1, '#btn', null, 1000)).resolves.toEqual({
+      found: true,
+      selector: '#btn',
+      domFallback: true,
+      selectOpen: false,
+    })
+    const keyTypes = debuggerCalls
+      .filter((call) => call.method === 'Input.dispatchKeyEvent')
+      .map((call) => call.params?.type)
+    expect(keyTypes).toEqual(['keyDown', 'keyUp'])
+  })
+
+  test('focuses the inner input when the Ant Select click target is not an input', async () => {
+    const cdpError = new Error('input timed out') as Error & { code: string }
+    cdpError.code = 'CDP_DEADLINE_EXCEEDED'
+    const { pageInput, evaluateCalls } = createClickHarness({
+      evaluateValues: [{ x: 10, y: 20, width: 100, height: 50 }],
+      cdpError,
+      observedEvents: [],
+      antSelect: true,
+    })
+
+    await expect(pageInput.clickSelector(1, '#btn', null, 1000)).resolves.toMatchObject({
+      selectFallback: 'ArrowDown',
+      selectOpen: true,
+    })
+
+    const focusSource = evaluateCalls.find((source) => source.includes("node.tagName === 'INPUT'"))
+    expect(focusSource).toBeDefined()
+
+    // 真实执行聚焦表达式：deepQuerySelector 在注入的 helper 里按 document 查询，
+    // 所以用一个只包含目标节点的假 document 走同一条查找路径。
+    const focused: string[] = []
+    const inner = { tagName: 'INPUT', focus: () => focused.push('inner') }
+    const root = { querySelector: (selector: string) => (selector === 'input' ? inner : null) }
+    const placeholder = {
+      tagName: 'SPAN',
+      matches: (selector: string) => selector === '#btn',
+      closest: (selector: string) => (selector === '.ant-select' ? root : null),
+      focus: () => focused.push('placeholder'),
+    }
+    const runFocus = (node: unknown) =>
+      new Function('document', 'source', 'return eval(source)')(
+        { querySelectorAll: () => [node] },
+        focusSource,
+      )
+
+    expect(runFocus(placeholder)).toEqual({ found: true, focused: true })
+    expect(focused).toEqual(['inner'])
+
+    // 原节点本身就是 input 时直接聚焦它，不去根节点下另找
+    focused.length = 0
+    const directInput = {
+      tagName: 'INPUT',
+      matches: (selector: string) => selector === '#btn',
+      closest: () => root,
+      focus: () => focused.push('input'),
+    }
+    expect(runFocus(directInput)).toEqual({ found: true, focused: true })
+    expect(focused).toEqual(['input'])
+
+    // 没有内部输入可聚焦时如实返回 focused:false，让恢复路径放弃
+    focused.length = 0
+    const emptyRoot = { querySelector: () => null }
+    expect(
+      runFocus({
+        tagName: 'DIV',
+        matches: (selector: string) => selector === '#btn',
+        closest: () => emptyRoot,
+      }),
+    ).toEqual({ found: true, focused: false })
+    expect(focused).toEqual([])
   })
 
   test('falls back to node.click() when the box cannot be measured', async () => {

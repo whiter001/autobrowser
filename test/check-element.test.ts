@@ -2,9 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import { createPageInputDomain } from '../extension/background/page-input.js'
 import { createExtensionState } from '../extension/background/state.js'
 
-// 受控组件（Ant Design Vue / React）模拟：
-// 1) 事件回调里同步把 DOM 的 checked 回滚成模型值；
-// 2) 模型更新与重渲染发生在下一帧，重渲染可能替换或移除节点。
+// 受控组件（Ant Design / React）模拟：
+// 1) 原生 click 激活先切换 DOM checked，再派发 input/change；
+// 2) 事件回调里同步把 checked 回滚成模型值；
+// 3) 模型更新与重渲染发生在微任务里，重渲染可能替换或移除节点。
 
 class FakeEvent {
   type: string
@@ -19,6 +20,7 @@ class FakeEvent {
 class FakeInput {
   checked: boolean
   focusCount = 0
+  clickCount = 0
 
   constructor(
     readonly selector: string,
@@ -39,6 +41,14 @@ class FakeInput {
   dispatchEvent(event: FakeEvent): boolean {
     this.onEvent(this, event)
     return true
+  }
+
+  /** 模拟浏览器原生 click：先切换 checked，再依次派发 input/change */
+  click(): void {
+    this.clickCount += 1
+    this.checked = !this.checked
+    this.dispatchEvent(new FakeEvent('input', { bubbles: true }))
+    this.dispatchEvent(new FakeEvent('change', { bubbles: true }))
   }
 }
 
@@ -79,7 +89,7 @@ class ControlledCheckbox {
       // 受控组件在事件回调里同步回滚 DOM 值
       input.checked = this.controlled
       this.syncCheckedAfterDispatch = input.checked
-      // 模型更新与重渲染在下一帧发生
+      // 模型更新与重渲染在微任务里发生
       queueMicrotask(() => {
         if (this.acceptChange(requested)) {
           this.controlled = requested
@@ -101,12 +111,8 @@ class ControlledCheckbox {
   }
 }
 
-interface HarnessOptions {
-  /** 页面侧的 requestAnimationFrame；默认下一帧回调，可换成永不回调来模拟后台标签页 */
-  requestAnimationFrame?: (callback: (time: number) => void) => number
-}
-
-function createHarnessDomain(harness: ControlledCheckbox, options: HarnessOptions = {}) {
+function createHarnessDomain(harness: ControlledCheckbox) {
+  const pageTimerCalls = { requestAnimationFrame: 0, setTimeout: 0 }
   const fakeDocument = {
     querySelectorAll(selector: string) {
       const node = harness.node
@@ -116,18 +122,22 @@ function createHarnessDomain(harness: ControlledCheckbox, options: HarnessOption
     },
     activeElement: null,
   }
-  const requestAnimationFrame =
-    options.requestAnimationFrame ??
-    ((callback: (time: number) => void) => {
-      setTimeout(() => callback(Date.now()), 0)
-      return 1
-    })
+  // 后台标签页的极端情况：页面侧 rAF 与 setTimeout 都只登记、永不回调
+  const pageRequestAnimationFrame = (_callback: (time: number) => void) => {
+    pageTimerCalls.requestAnimationFrame += 1
+    return 1
+  }
+  const pageSetTimeout = (_callback: () => void, _ms?: number) => {
+    pageTimerCalls.setTimeout += 1
+    return 1
+  }
   // 页面表达式在扩展里是拼出来的字符串，这里用 eval 在伪页面作用域里执行，
-  // 注入的 document / requestAnimationFrame / Event 由参数提供。
+  // 注入的 document / 页面定时器 / Event 由参数提供。
   // oxlint-disable-next-line no-eval -- 需要复现页面里真实执行的注入脚本
   const runInPage = new Function(
     'document',
     'requestAnimationFrame',
+    'setTimeout',
     'Event',
     'source',
     'return eval(source)',
@@ -141,54 +151,101 @@ function createHarnessDomain(harness: ControlledCheckbox, options: HarnessOption
     resolveFrameTarget: async () => ({}) as never,
     getFrameExecutionContext: async () => ({}) as never,
     evaluateInTabContext: async (_tabId: unknown, source: string) => {
-      const value = await runInPage(fakeDocument, requestAnimationFrame, FakeEvent, source)
+      const value = await runInPage(
+        fakeDocument,
+        pageRequestAnimationFrame,
+        pageSetTimeout,
+        FakeEvent,
+        source,
+      )
       return { value } as never
     },
   } as never)
 
-  return pageInput
+  return { pageInput, pageTimerCalls }
 }
 
-describe('checkElement 返回下一帧的真实勾选状态', () => {
+describe('checkElement 点击后返回重渲染后的真实勾选状态', () => {
   test('受控组件同步回滚后仍返回勾选成功（不是回滚后的旧值）', async () => {
     const harness = new ControlledCheckbox({ checked: false })
-    const pageInput = createHarnessDomain(harness)
+    const { pageInput, pageTimerCalls } = createHarnessDomain(harness)
 
     const result = await pageInput.checkElement(1, '.ant-checkbox-input', true, null)
 
     expect(result).toEqual({ found: true, checked: true })
-    // 事件派发后同步读到的是回滚后的旧值，说明返回值来自下一帧而不是即时读取
+    // 事件派发后同步读到的是回滚后的旧值，说明返回值来自扩展侧等待后的重新读取
     expect(harness.syncCheckedAfterDispatch).toBe(false)
     expect(harness.renderCount).toBe(1)
+    // 走原生 click 激活而不是直接写 checked：点击一次，聚焦一次，事件只由 click 产生
+    expect(harness.node?.clickCount).toBe(1)
+    expect(harness.node?.focusCount).toBe(1)
+    expect(harness.events).toEqual(['input', 'change'])
+    // 完成过程不依赖页面侧 rAF / setTimeout
+    expect(pageTimerCalls).toEqual({ requestAnimationFrame: 0, setTimeout: 0 })
   })
 
-  test('取消勾选同样返回下一帧的真实状态', async () => {
+  test('取消勾选同样返回重渲染后的真实状态', async () => {
     const harness = new ControlledCheckbox({ checked: true })
-    const pageInput = createHarnessDomain(harness)
+    const { pageInput } = createHarnessDomain(harness)
 
     const result = await pageInput.checkElement(1, '.ant-checkbox-input', false, null)
 
     expect(result).toEqual({ found: true, checked: false })
     expect(harness.syncCheckedAfterDispatch).toBe(true)
+    expect(harness.node?.clickCount).toBe(1)
+    expect(harness.node?.focusCount).toBe(1)
   })
 
-  test('重渲染替换节点后读取新节点的状态', async () => {
-    let replacement: FakeInput | null = null
-    const harness = new ControlledCheckbox({
-      checked: false,
-      render: (current) => {
-        // 受控值写回新节点，旧节点停留在回滚后的旧值
-        replacement = new FakeInput(current.selector, current.controlled, () => {})
-        current.node = replacement
-      },
-    })
-    const pageInput = createHarnessDomain(harness)
+  test('已经是目标状态时幂等：不点击、不派发事件、不聚焦', async () => {
+    const harness = new ControlledCheckbox({ checked: true })
+    const { pageInput } = createHarnessDomain(harness)
 
     const result = await pageInput.checkElement(1, '.ant-checkbox-input', true, null)
 
     expect(result).toEqual({ found: true, checked: true })
-    expect(replacement).not.toBeNull()
-    expect(harness.node).toBe(replacement)
+    expect(harness.node?.clickCount).toBe(0)
+    expect(harness.node?.focusCount).toBe(0)
+    expect(harness.events).toEqual([])
+    expect(harness.renderCount).toBe(0)
+    expect(harness.syncCheckedAfterDispatch).toBeNull()
+  })
+
+  test('重复勾选不会多点：第二次调用保持既有状态', async () => {
+    const harness = new ControlledCheckbox({ checked: false })
+    const { pageInput } = createHarnessDomain(harness)
+
+    await expect(pageInput.checkElement(1, '.ant-checkbox-input', true, null)).resolves.toEqual({
+      found: true,
+      checked: true,
+    })
+    await expect(pageInput.checkElement(1, '.ant-checkbox-input', true, null)).resolves.toEqual({
+      found: true,
+      checked: true,
+    })
+
+    expect(harness.node?.clickCount).toBe(1)
+    expect(harness.events).toEqual(['input', 'change'])
+    expect(harness.renderCount).toBe(1)
+  })
+
+  test('重渲染替换节点后读取新节点的状态', async () => {
+    const holder: { node: FakeInput | null } = { node: null }
+    const harness = new ControlledCheckbox({
+      checked: false,
+      render: (current) => {
+        // 受控值写回新节点，旧节点停留在回滚后的旧值
+        holder.node = new FakeInput(current.selector, current.controlled, () => {})
+        current.node = holder.node
+      },
+    })
+    const { pageInput } = createHarnessDomain(harness)
+
+    const result = await pageInput.checkElement(1, '.ant-checkbox-input', true, null)
+
+    expect(result).toEqual({ found: true, checked: true })
+    expect(holder.node).not.toBeNull()
+    expect(harness.node).toBe(holder.node)
+    expect(holder.node?.checked).toBe(true)
   })
 
   test('节点在重渲染后被移除时返回请求值而不是伪造 found:false', async () => {
@@ -198,7 +255,7 @@ describe('checkElement 返回下一帧的真实勾选状态', () => {
         current.node = null
       },
     })
-    const pageInput = createHarnessDomain(harness)
+    const { pageInput } = createHarnessDomain(harness)
 
     const result = await pageInput.checkElement(1, '.ant-checkbox-input', true, null)
 
@@ -210,26 +267,18 @@ describe('checkElement 返回下一帧的真实勾选状态', () => {
       checked: false,
       acceptChange: () => false,
     })
-    const pageInput = createHarnessDomain(harness)
+    const { pageInput } = createHarnessDomain(harness)
 
     const result = await pageInput.checkElement(1, '.ant-checkbox-input', true, null)
 
     expect(result).toEqual({ found: true, checked: false })
-  })
-
-  test('保持 input → change 的事件顺序并在事件前聚焦', async () => {
-    const harness = new ControlledCheckbox({ checked: false })
-    const pageInput = createHarnessDomain(harness)
-
-    await pageInput.checkElement(1, '.ant-checkbox-input', true, null)
-
-    expect(harness.events).toEqual(['input', 'change'])
-    expect(harness.node?.focusCount).toBe(1)
+    expect(harness.node?.clickCount).toBe(1)
+    expect(harness.renderCount).toBe(1)
   })
 
   test('初始就找不到元素时仍然报 ELEMENT_NOT_FOUND', async () => {
     const harness = new ControlledCheckbox({ checked: false })
-    const pageInput = createHarnessDomain(harness)
+    const { pageInput } = createHarnessDomain(harness)
     harness.node = null
 
     await expect(
@@ -237,22 +286,15 @@ describe('checkElement 返回下一帧的真实勾选状态', () => {
     ).rejects.toMatchObject({ code: 'ELEMENT_NOT_FOUND' })
   })
 
-  test('后台标签页 rAF 不回调时由定时器兜底，仍返回更新后的真实状态', async () => {
+  test('后台标签页页面 rAF 与定时器都不回调时仍能完成', async () => {
     const harness = new ControlledCheckbox({ checked: false })
-    let rafRegistered = 0
-    const pageInput = createHarnessDomain(harness, {
-      // 模拟后台标签页：rAF 注册了但永不回调，等待只能靠 setTimeout 兜底
-      requestAnimationFrame: () => {
-        rafRegistered += 1
-        return 1
-      },
-    })
+    const { pageInput, pageTimerCalls } = createHarnessDomain(harness)
 
     const result = await pageInput.checkElement(1, '.ant-checkbox-input', true, null)
 
-    expect(rafRegistered).toBe(1)
     expect(result).toEqual({ found: true, checked: true })
-    // 事件派发后同步读到的仍是回滚旧值，说明返回值来自兜底等待后的重新读取
+    // 页面侧定时器一次都没有被注册，等待完全由扩展侧 sleep 完成
+    expect(pageTimerCalls).toEqual({ requestAnimationFrame: 0, setTimeout: 0 })
     expect(harness.syncCheckedAfterDispatch).toBe(false)
     expect(harness.renderCount).toBe(1)
   })
