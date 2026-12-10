@@ -9,6 +9,8 @@
 - `emptyReason: FILTERED_OUT` 表示已有请求历史但被当前过滤条件全部排除，**不代表请求没有发生**；`EPOCH_FILTERED` 才是被页面 epoch 过滤。前者先放宽或去掉 `--filter`/`--type`/`--method`/`--status` 并核对分页范围，后者再试 `--all-epochs`；最后用 `total`、`snapshot` 和页面自身状态判断，不要把空列表当成接口失败或"页面没发请求"的依据。
 - `performance.getEntriesByType('resource')` 不是完整的 XHR 事实源：它只反映当前执行上下文里性能缓冲还留存的条目，buffer 满、请求发自别的 frame 或微前端子应用、缓冲被清理后都会缺失，空数组不代表页面没发请求。查请求用 `network requests --filter <片段>` 定位 `rN`，再 `network request rN` 读请求与响应 body。
 - CLI 输出的 JSON 详情把请求放在 `result.request` 下（`{ok, result:{request:{...}}}`）：解析 `requestBody`/`responseBody` 时取 `result.request`，不要直接把 `result` 当请求对象。
+- `network route <pattern> --body ...` 的静态 mock 默认带 `Access-Control-Allow-Origin/Methods/Headers: *`，OPTIONS 预检与实际请求走同一套默认头；需要收紧时通过重复 `--header "Name: Value"` 按头名大小写不敏感覆盖。带凭据或特定非简单头时仍应按真实客户端要求显式配置，并分别核对预检和实际请求，不要只看 OPTIONS 200。
+- 跨全部 tab 和历史 epoch 查询超时只代表结果未知，不代表接口未调用：先按 `error.details.commandId` 查 `command status <id>`，再缩小到当前 tab/epoch、更具体的 `--filter` 和分页范围；记录淘汰后只能依据现有历史与页面状态判断，不要盲目重放产生请求的写操作。
 - 结果里的 `scope` 说明过滤范围：`{allTabs:false, tabId}` 表示只查询该 tab；`{allTabs:true, targetTabId}` 表示跨 tab 聚合，`targetTabId` 是当前目标（可能来自兜底）。无目标时兜底优先当前活动标签页，其次才是最后一个非活动标签；此时列表本身仍是跨 tab 的，不能把 `targetFallback` 提示当成"这些请求都来自该 tab"。
 - 返回带 `targetFallback: "fell back to last non-active tab"` 时，说明这次命令没有显式目标、由兜底选中了某个标签页（该文案是固定历史值；现在兜底优先活动标签页，不代表一定非活动）：核对 `scope.targetTabId`、`meta.url` 和 `meta.tabHandle` 是否符合当前任务。需要确定的来源就显式 `--tab <tN>`（或先 `tab select <tN>`）；跨 tab 结果按 `requests[].tabId` 过滤，不要拿错误标签的流量下结论。
 

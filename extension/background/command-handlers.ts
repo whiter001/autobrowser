@@ -824,7 +824,16 @@ export function createCommandHandlers({
   register(['batch'], async ({ scope, context }) => await handleBatchCommand(scope.args, context))
   register(['script'], async ({ scope }) => {
     const { action, args } = scope
-    if (action === 'add') return await initScripts.addScript(readStringArg(args, 'source'))
+    if (action === 'add') {
+      const source = readStringArg(args, 'source')
+      if (readBooleanArg(args, 'global', false)) {
+        return await initScripts.addScript(source, { global: true })
+      }
+      // 默认只绑定本次命令解析出的目标 tab；解析不出目标时直接报错，
+      // 不能退化成 global 把脚本注入到其他 workspace 的页面。
+      const tab = await getTargetTab(scope.tabId)
+      return await initScripts.addScript(source, { targetTabId: tab.id })
+    }
     if (action === 'list') return await initScripts.listScripts()
     if (action === 'remove') {
       if (readBooleanArg(args, 'all')) return await initScripts.removeAllScripts()

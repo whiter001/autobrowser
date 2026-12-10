@@ -188,6 +188,10 @@ export function presentCommandResponse(
   if (!isRecord(payload) || payload.ok !== true || payload.result === undefined) return payload
   const result = presentCommandResult(command, payload.result, format)
   if (format === 'concise' && isRecord(payload.meta)) {
+    // 截图回执必须保留完整 meta：事后要靠 tabId/tabHandle/url 核对这张图实际来自哪个标签。
+    if (command === 'screenshot') {
+      return { ...payload, result, meta: { ...payload.meta } }
+    }
     const meta = { ...payload.meta }
     delete meta.tabId
     delete meta.url

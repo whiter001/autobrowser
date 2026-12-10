@@ -485,9 +485,14 @@ export const HELP_ROOT: HelpNode = helpNode(
       [
         helpNode(
           'add',
-          '注册一个初始化脚本：每次导航后、页面自身脚本之前执行；对所有已附着的标签页生效，包括之后才附着的标签页。',
-          'autobrowser script add [--stdin|--file <path>|--base64] <source>',
-          ['--stdin', '--file <path>', '--base64'],
+          '注册一个初始化脚本：每次导航后、页面自身脚本之前执行。默认只注册到命令解析出的当前标签页；加 --global 注册到所有已附着的标签页，以及之后才附着的标签页。--global 与 --tab 互斥。',
+          'autobrowser script add [--global] [--stdin|--file <path>|--base64] [--tab <id|tN>] <source>',
+          [
+            '--stdin',
+            '--file <path>',
+            '--base64',
+            '--global  注册到所有已附着和之后附着的标签页（默认只注册当前目标标签页；不能与 --tab 同用）',
+          ],
         ),
         helpNode('list', '列出已注册的初始化脚本及其 id 与源码预览。', 'autobrowser script list'),
         helpNode(

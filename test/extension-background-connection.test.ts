@@ -629,4 +629,216 @@ describe('extension background connection', () => {
       harness.restore()
     }
   })
+
+  test('ignores late events from a superseded socket without disturbing the new connection', async () => {
+    const originalGlobals = {
+      chrome: globalThis.chrome,
+      WebSocket: globalThis.WebSocket,
+    }
+    const alarmListeners: Array<(alarm: { name?: string }) => void> = []
+
+    defineGlobalValue('chrome', {
+      runtime: {
+        id: 'ext-id',
+        getManifest: () => ({ version: '1.2.3' }),
+        lastError: undefined,
+        onInstalled: { addListener: () => {} },
+        onStartup: { addListener: () => {} },
+        onMessage: { addListener: () => {} },
+        openOptionsPage: async () => {},
+      },
+      storage: {
+        local: { set: async () => {}, get: async () => ({}) },
+        onChanged: { addListener: () => {} },
+      },
+      tabs: { onRemoved: { addListener: () => {} } },
+      debugger: { onEvent: { addListener: () => {} } },
+      alarms: {
+        create: () => {},
+        onAlarm: {
+          addListener: (listener: (alarm: { name?: string }) => void) =>
+            alarmListeners.push(listener),
+        },
+      },
+    })
+    defineGlobalValue('WebSocket', MockWebSocket)
+    MockWebSocket.instances = []
+
+    const state = createExtensionState(57978)
+    const cancelledCommands: string[] = []
+    const commandInvocations: string[] = []
+    let uploadDisposes = 0
+    let playwrightClears = 0
+
+    const runtime = createConnectionRuntime({
+      state,
+      handleDebuggerDetach: () => {},
+      handlePageNavigation: () => {},
+      network: { handleRequestPaused: async () => {}, handleEvent: async () => {} },
+      fileUploads: {
+        confirm: () => {},
+        dispose: () => {
+          uploadDisposes += 1
+        },
+      },
+      playwrightCdp: {
+        handleMessage: async () => true,
+        handleDebuggerEvent: () => {},
+        handleDebuggerDetach: () => {},
+        handleTabRemoved: () => {},
+        ownsTab: () => false,
+        clear: () => {
+          playwrightClears += 1
+        },
+      } as never,
+      listTabs: async () => [],
+      handleCommand: async (message) => {
+        commandInvocations.push(String(message.id))
+        if (message.id === 'stale-command') {
+          // 旧连接上挂一条永不完成的命令，用于验证迟到的 close 仍会释放它
+          return await new Promise(() => {})
+        }
+        return { ok: true }
+      },
+      cancelCommand: (id) => {
+        cancelledCommands.push(id)
+        return true
+      },
+      sendDebuggerCommand: async <TResult = unknown>(): Promise<TResult> => ({}) as TResult,
+      storageLocalGet: (async (keys: string | string[] | null) => {
+        if (Array.isArray(keys)) {
+          return Object.fromEntries(keys.map((key) => [key, key === STORAGE_KEY ? 't' : 57978]))
+        }
+        if (typeof keys === 'string') return { [keys]: keys === STORAGE_KEY ? 't' : 57978 }
+        return { [STORAGE_KEY]: 't', [RELAY_PORT_STORAGE_KEY]: 57978 }
+      }) as never,
+      storageLocalSet: async () => {},
+      clearTabRuntimeState: () => {},
+      detachDebugger: async () => {},
+      getDialogStatus: () => ({}),
+    })
+
+    try {
+      runtime.registerChromeListeners()
+      runtime.initialize()
+      await flushMicrotasks()
+      await flushMicrotasks()
+
+      expect(MockWebSocket.instances).toHaveLength(1)
+      const staleSocket = MockWebSocket.instances[0]
+      staleSocket.dispatch('open')
+      await flushMicrotasks()
+
+      expect(state.connection.status).toBe('connected')
+      expect(state.connection.heartbeatTimer).not.toBeNull()
+
+      staleSocket.dispatch('message', {
+        data: JSON.stringify({ type: 'command', id: 'stale-command', command: 'eval', args: {} }),
+      })
+      expect(commandInvocations).toEqual(['stale-command'])
+
+      // 旧 socket 已 CLOSED 但 close 事件尚未派发：keepalive 先拨了一条新连接
+      staleSocket.readyState = MockWebSocket.CLOSED
+      alarmListeners[0]?.({ name: 'autobrowser-keepalive' })
+      await flushMicrotasks()
+      await flushMicrotasks()
+
+      expect(MockWebSocket.instances).toHaveLength(2)
+      const currentSocket = MockWebSocket.instances[1]
+      currentSocket.dispatch('open')
+      await flushMicrotasks()
+
+      currentSocket.dispatch('message', {
+        data: JSON.stringify({
+          type: 'heartbeat',
+          sentAt: '2026-05-09T11:59:59.000Z',
+          receivedAt: '2026-05-09T12:00:00.000Z',
+        }),
+      })
+
+      expect(state.connection.socket as unknown as MockWebSocket).toBe(currentSocket)
+      expect(state.connection.status).toBe('connected')
+      expect(state.connection.lastHeartbeatAt).toBe('2026-05-09T12:00:00.000Z')
+
+      const heartbeatTimer = state.connection.heartbeatTimer
+      expect(heartbeatTimer).not.toBeNull()
+      // 模拟新连接上还有一个等待 relay 回执的心跳超时定时器
+      state.connection.heartbeatTimeoutTimer = setTimeout(() => {}, 60_000)
+      const heartbeatTimeoutTimer = state.connection.heartbeatTimeoutTimer
+      state.connection.reconnectAttempts = 4
+      state.connection.fileUploadSupported = true
+
+      // 旧 socket 迟到的 close：不得清掉新连接、新心跳、上传/Playwright 状态，也不得安排重连
+      staleSocket.dispatch('close', { code: 1006, reason: 'late relay close', wasClean: false })
+
+      expect(state.connection.socket as unknown as MockWebSocket).toBe(currentSocket)
+      expect(state.connection.status).toBe('connected')
+      expect(state.connection.error).toBeNull()
+      expect(state.connection.heartbeatTimer).toBe(heartbeatTimer)
+      expect(state.connection.heartbeatTimeoutTimer).toBe(heartbeatTimeoutTimer)
+      expect(state.connection.lastHeartbeatAt).toBe('2026-05-09T12:00:00.000Z')
+      expect(state.connection.lastSocketClose).toBeNull()
+      expect(state.connection.reconnectTimer).toBeNull()
+      expect(state.connection.reconnectAttempts).toBe(4)
+      expect(state.connection.fileUploadSupported).toBe(true)
+      expect(MockWebSocket.instances).toHaveLength(2)
+      expect(uploadDisposes).toBe(0)
+      expect(playwrightClears).toBe(0)
+      // 旧 socket 自己的未完成命令仍要释放，不能占住全局 FIFO
+      expect(cancelledCommands).toEqual(['stale-command'])
+
+      // 旧 socket 的 message 不能处理命令，也不能更新新连接的心跳与握手能力
+      staleSocket.dispatch('message', {
+        data: JSON.stringify({
+          type: 'command',
+          id: 'late-command',
+          command: 'snapshot',
+          args: {},
+        }),
+      })
+      staleSocket.dispatch('message', {
+        data: JSON.stringify({ type: 'hello', capabilities: {} }),
+      })
+      staleSocket.dispatch('message', {
+        data: JSON.stringify({ type: 'heartbeat', receivedAt: '2026-05-09T13:00:00.000Z' }),
+      })
+      expect(commandInvocations).toEqual(['stale-command'])
+      expect(state.connection.fileUploadSupported).toBe(true)
+      expect(state.connection.lastHeartbeatAt).toBe('2026-05-09T12:00:00.000Z')
+
+      // 旧 socket 迟到的 open 不能重置重连计数、状态或接管心跳
+      staleSocket.dispatch('open')
+      expect(state.connection.socket as unknown as MockWebSocket).toBe(currentSocket)
+      expect(state.connection.status).toBe('connected')
+      expect(state.connection.heartbeatTimer).toBe(heartbeatTimer)
+      expect(state.connection.reconnectAttempts).toBe(4)
+
+      // 旧 socket 迟到的 error 同样只清理自己
+      staleSocket.dispatch('error')
+      expect(state.connection.socket as unknown as MockWebSocket).toBe(currentSocket)
+      expect(state.connection.status).toBe('connected')
+      expect(state.connection.error).toBeNull()
+      expect(state.connection.heartbeatTimer).toBe(heartbeatTimer)
+      expect(state.connection.lastSocketClose).toBeNull()
+      expect(MockWebSocket.instances).toHaveLength(2)
+
+      // 新连接仍能正常处理命令
+      currentSocket.dispatch('message', {
+        data: JSON.stringify({ type: 'command', id: 'new-command', command: 'snapshot', args: {} }),
+      })
+      await flushMicrotasks()
+      expect(commandInvocations).toContain('new-command')
+      expect(state.connection.socket as unknown as MockWebSocket).toBe(currentSocket)
+      expect(playwrightClears).toBe(0)
+    } finally {
+      state.connection.shouldReconnect = false
+      if (state.connection.heartbeatTimer) clearInterval(state.connection.heartbeatTimer)
+      if (state.connection.heartbeatTimeoutTimer)
+        clearTimeout(state.connection.heartbeatTimeoutTimer)
+      if (state.connection.reconnectTimer) clearTimeout(state.connection.reconnectTimer)
+      defineGlobalValue('chrome', originalGlobals.chrome)
+      defineGlobalValue('WebSocket', originalGlobals.WebSocket)
+      MockWebSocket.instances = []
+    }
+  })
 })

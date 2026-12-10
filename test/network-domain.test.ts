@@ -86,7 +86,7 @@ describe('network domain routes', () => {
     expect(headers).toContainEqual({ name: 'x-mock', value: 'yes' })
   })
 
-  test('mock 默认仍是 200 + application/json', async () => {
+  test('mock 默认仍是 200 + application/json，并带默认 CORS 头', async () => {
     const { network, sendCalls } = createRouteHarness()
 
     await network.routeRequest(1, '/api/user', { body: { ok: true } })
@@ -99,7 +99,84 @@ describe('network domain routes', () => {
     const fulfill = sendCalls.find((call) => call.method === 'Fetch.fulfillRequest')
     expect(fulfill?.params?.responseCode).toBe(200)
     const headers = fulfill?.params?.responseHeaders as Array<{ name: string; value: string }>
-    expect(headers).toEqual([{ name: 'content-type', value: 'application/json; charset=utf-8' }])
+    expect(headers).toEqual([
+      { name: 'content-type', value: 'application/json; charset=utf-8' },
+      { name: 'access-control-allow-origin', value: '*' },
+      { name: 'access-control-allow-methods', value: '*' },
+      { name: 'access-control-allow-headers', value: '*' },
+    ])
+  })
+
+  test('OPTIONS 预检命中静态 mock 时同样返回默认 CORS 头', async () => {
+    const { network, sendCalls } = createRouteHarness()
+
+    await network.routeRequest(1, '/api/user', { body: { ok: true } })
+    await network.handleRequestPaused(1, {
+      requestId: 'preflight-1',
+      resourceType: 'Preflight',
+      request: {
+        url: 'https://example.com/api/user',
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://app.example.com',
+          'Access-Control-Request-Method': 'POST',
+          'Access-Control-Request-Headers': 'content-type',
+        },
+      },
+    })
+
+    const fulfill = sendCalls.find((call) => call.method === 'Fetch.fulfillRequest')
+    expect(fulfill).toBeDefined()
+    expect(fulfill?.params?.responseCode).toBe(200)
+    const headers = fulfill?.params?.responseHeaders as Array<{ name: string; value: string }>
+    expect(headers).toContainEqual({ name: 'access-control-allow-origin', value: '*' })
+    expect(headers).toContainEqual({ name: 'access-control-allow-methods', value: '*' })
+    expect(headers).toContainEqual({ name: 'access-control-allow-headers', value: '*' })
+    expect(headers).toHaveLength(4)
+  })
+
+  test('显式 header 按大小写不敏感覆盖默认头，且不产生重复头', async () => {
+    const { network, sendCalls } = createRouteHarness()
+
+    await network.routeRequest(1, '/api/user', {
+      body: { ok: true },
+      headers: {
+        'Access-Control-Allow-Origin': 'https://app.example.com',
+        'ACCESS-CONTROL-ALLOW-METHODS': 'GET, POST',
+        'Content-Type': 'text/plain; charset=utf-8',
+        'x-mock': 'yes',
+      },
+    })
+    await network.handleRequestPaused(1, {
+      requestId: 'req-override',
+      request: { url: 'https://example.com/api/user', method: 'POST', headers: {} },
+    })
+
+    const fulfill = sendCalls.find((call) => call.method === 'Fetch.fulfillRequest')
+    const headers = fulfill?.params?.responseHeaders as Array<{ name: string; value: string }>
+    const names = headers.map((header) => header.name.toLowerCase())
+    // 每个头只出现一次：Content-Type / ACAO / ACAM 都命中默认头并被覆盖
+    expect(names).toEqual([
+      'content-type',
+      'access-control-allow-origin',
+      'access-control-allow-methods',
+      'access-control-allow-headers',
+      'x-mock',
+    ])
+    expect(headers).toContainEqual({
+      name: 'Access-Control-Allow-Origin',
+      value: 'https://app.example.com',
+    })
+    expect(headers).toContainEqual({
+      name: 'ACCESS-CONTROL-ALLOW-METHODS',
+      value: 'GET, POST',
+    })
+    expect(headers).toContainEqual({
+      name: 'Content-Type',
+      value: 'text/plain; charset=utf-8',
+    })
+    // 未被覆盖的默认头保持原值
+    expect(headers).toContainEqual({ name: 'access-control-allow-headers', value: '*' })
   })
 
   test('removeHeaders 的 route 删除指定请求头后放行', async () => {

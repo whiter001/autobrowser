@@ -602,12 +602,20 @@ ${PAGE_CONTEXT_FIND_HELPERS_SOURCE}
 
         // dialog/document/tablist 这些容器本身不是操作目标，只是文本包含子节点；
         // 原生可交互祖先与普通 role 目标必须保留，否则 button>role=menuitem 会被误删。
+        // radiogroup 同理：组容器的可见文本是所有单选项文案的拼接，点它不会选中任何选项，
+        // 只有它确实包住另一个匹配目标时才被剔除（见 dropMatchedAncestors 的祖先判定）。
         const isContainerAncestor = (node) => {
           const tagName = String(node.tagName || '').toLowerCase();
           if (tagName === 'html' || tagName === 'body') return true;
-          return ['dialog', 'document', 'tablist', 'listbox', 'tabpanel', 'region'].includes(
-            inferRole(node),
-          );
+          return [
+            'dialog',
+            'document',
+            'tablist',
+            'listbox',
+            'tabpanel',
+            'region',
+            'radiogroup',
+          ].includes(inferRole(node));
         };
 
         // 按 DOM 顺序收集全部匹配，first/last/nth 都基于这个序列取值
@@ -641,7 +649,9 @@ ${PAGE_CONTEXT_FIND_HELPERS_SOURCE}
           // interactiveCandidates 含 [role] 容器，容器的可见文本包含子节点文本时会一并命中。
           // 只剔除 dialog/document/tablist 这类容器祖先；原生祖先和普通角色目标按现有
           // 候选排序/position 规则处理，不能被这里提前删掉。
-          const prunedMatches = dropMatchedAncestors(matches, isContainerAncestor)
+          // 单匹配时 dropMatchedAncestors 直接返回原数组；先复制再清空 matches，
+          // 避免把 prunedMatches 一起清空，导致 aria-label 独有的匹配被误丢。
+          const prunedMatches = dropMatchedAncestors(matches.slice(), isContainerAncestor)
           matches.length = 0
           matches.push(...prunedMatches)
           if (matches.length === 0) {

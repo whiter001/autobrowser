@@ -337,8 +337,14 @@ describe('cli command routing', () => {
       {
         ok: true,
         result: {
+          tabId: 42,
           data: screenshotBytes.toString('base64'),
           mimeType: 'image/jpeg',
+        },
+        meta: {
+          tabId: 42,
+          tabHandle: 't42',
+          url: 'https://example.com/power?panel=forecast',
         },
       },
     )
@@ -358,13 +364,45 @@ describe('cli command routing', () => {
       ok: true,
       result: {
         path: outputPath,
+        tabId: 42,
         mimeType: 'image/jpeg',
         format: 'jpeg',
         full: true,
         annotate: true,
       },
+      meta: {
+        tabId: 42,
+        tabHandle: 't42',
+        url: 'https://example.com/power?panel=forecast',
+      },
     })
     expect((await readFile(outputPath)).toString()).toBe('screenshot-bytes')
+  })
+
+  test('keeps concise meta trimming for non-screenshot commands', async () => {
+    const result = await runCli(['get', 'text', '#pay'], {
+      ok: true,
+      result: { found: true, value: 'paid' },
+      meta: {
+        tabId: 7,
+        tabHandle: 't7',
+        url: 'https://example.com/power?panel=forecast',
+        title: 'Power',
+        pageEpoch: 3,
+        target: { tabId: 7, handle: 't7', explicit: true },
+      },
+    })
+
+    expect(result.exitCode).toBe(0)
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: true,
+      result: { found: true, value: 'paid' },
+    })
+    // 非 screenshot 命令的 concise 回执仍按原规则裁掉 tabId/url/title/target
+    expect((JSON.parse(result.stdout) as { meta?: unknown }).meta).toEqual({
+      tabHandle: 't7',
+      pageEpoch: 3,
+    })
   })
 
   test('adds global tab and frame overrides to screenshot commands', async () => {

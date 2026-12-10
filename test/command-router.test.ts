@@ -126,6 +126,7 @@ export function createMinimalRouter(overrides?: {
   const tracingCalls: Array<{ action: string; tabId: unknown }> = []
   const videoCalls: Array<{ action: string; args: unknown[] }> = []
   const webmcpCalls: Array<{ action: string; args: unknown[] }> = []
+  const addScriptCalls: Array<{ source: string; options?: Record<string, unknown> }> = []
 
   const state = {
     targeting: {
@@ -423,10 +424,13 @@ export function createMinimalRouter(overrides?: {
     mediaDomain: { list: overrides?.mediaList ?? (async () => ({ media: [] })) },
     fileTransfer: { download: overrides?.download ?? (async () => ({})) },
     initScripts: {
-      addScript: async (source: string) => ({
-        script: { id: 'script_1', preview: source },
-        scripts: [{ id: 'script_1', preview: source }],
-      }),
+      addScript: async (source: string, options?: Record<string, unknown>) => {
+        addScriptCalls.push({ source, options })
+        return {
+          script: { id: 'script_1', preview: source },
+          scripts: [{ id: 'script_1', preview: source }],
+        }
+      },
       listScripts: () => ({ scripts: [{ id: 'script_1', preview: 'window.x = 1' }] }),
       removeScript: async (id: string) => ({ removed: id, scripts: [] }),
       removeAllScripts: async () => ({ removed: ['script_1'], scripts: [] }),
@@ -526,6 +530,7 @@ export function createMinimalRouter(overrides?: {
     tracingCalls,
     videoCalls,
     webmcpCalls,
+    addScriptCalls,
   }
 }
 
@@ -803,7 +808,7 @@ describe('command router network/session extensions', () => {
 
 describe('command router script management', () => {
   test('routes script add to the init script domain', async () => {
-    const { router } = createMinimalRouter()
+    const { router, addScriptCalls } = createMinimalRouter()
 
     const result = await router.handleCommand({
       command: 'script',
@@ -815,6 +820,59 @@ describe('command router script management', () => {
       scripts: [{ id: 'script_1', preview: 'window.__injected = true' }],
       meta: EMPTY_META,
     })
+    // 默认作用域是命令解析后的当前 tab，不是全部已附加 tab
+    expect(addScriptCalls).toEqual([
+      { source: 'window.__injected = true', options: { targetTabId: 1 } },
+    ])
+  })
+
+  test('routes script add --global without resolving a tab target', async () => {
+    const { router, addScriptCalls } = createMinimalRouter()
+
+    await router.handleCommand({
+      command: 'script',
+      args: { action: 'add', source: 'window.__injected = true', global: true },
+    })
+
+    expect(addScriptCalls).toEqual([
+      { source: 'window.__injected = true', options: { global: true } },
+    ])
+  })
+
+  test('resolves the explicit tab before registering a scoped script', async () => {
+    const resolved: unknown[] = []
+    const { router, addScriptCalls } = createMinimalRouter({
+      getTargetTab: async (tabId?: unknown) => {
+        resolved.push(tabId)
+        return { id: 7 }
+      },
+    })
+
+    await router.handleCommand({
+      command: 'script',
+      args: { action: 'add', source: 'window.__injected = true', handle: 't9' },
+    })
+
+    // tN 句柄先被解析成 tabId（9），再由 getTargetTab 拿真实 tab（mock 返回 7）
+    expect(resolved).toEqual([9])
+    expect(addScriptCalls[0].options).toEqual({ targetTabId: 7 })
+  })
+
+  test('keeps script list and remove target-less', async () => {
+    let targetCalls = 0
+    const { router } = createMinimalRouter({
+      getTargetTab: async () => {
+        targetCalls += 1
+        return { id: 1 }
+      },
+    })
+
+    await router.handleCommand({ command: 'script', args: { action: 'list' } })
+    await router.handleCommand({ command: 'script', args: { action: 'remove', id: 'script_1' } })
+    await router.handleCommand({ command: 'script', args: { action: 'remove', all: true } })
+
+    // list/remove 是控制面命令：不解析目标、不触发 attach
+    expect(targetCalls).toBe(0)
   })
 
   test('routes script list to the init script domain', async () => {

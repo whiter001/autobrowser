@@ -92,6 +92,35 @@ interface NetworkRouteOptions {
   removeHeaders?: string[]
 }
 
+/**
+ * mock 响应的默认头。静态 mock 直接由 CDP 在浏览器侧 fulfill，不经过真实服务端，
+ * 跨域请求（含预检 OPTIONS）会因缺少 CORS 头被浏览器拦掉，所以默认放开；
+ * 需要收紧时用 --header 覆盖对应项。
+ */
+const DEFAULT_MOCK_RESPONSE_HEADERS: Record<string, string> = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': '*',
+  'access-control-allow-headers': '*',
+}
+
+/**
+ * 默认头先铺底，显式 --header 按头名大小写不敏感覆盖（保留用户写的头名）。
+ * 不能直接对象展开：`Content-Type` 与 `content-type` 是不同键，会在 CDP 侧变成重复头。
+ */
+function mergeMockResponseHeaders(
+  defaults: Record<string, string>,
+  explicit: Record<string, string> | undefined,
+): Array<{ name: string; value: string }> {
+  const merged = new Map<string, { name: string; value: string }>()
+  for (const [name, value] of Object.entries(defaults)) {
+    merged.set(name.toLowerCase(), { name, value })
+  }
+  for (const [name, value] of Object.entries(explicit ?? {})) {
+    merged.set(name.toLowerCase(), { name, value })
+  }
+  return [...merged.values()]
+}
+
 /** 常见状态码对应的 reason phrase，未知状态码则不传（Fetch.fulfillRequest 的 responsePhrase 可省略） */
 const HTTP_STATUS_PHRASES: Record<number, string> = {
   200: 'OK',
@@ -501,11 +530,14 @@ export function createNetworkDomain({
         )
         const mockStatus = route.status ?? 200
         const mockContentType = route.contentType ?? 'application/json; charset=utf-8'
-        // 显式 --header 允许覆盖默认 content-type
-        const mockHeaders = normalizeHeaderPairs({
-          'content-type': mockContentType,
-          ...route.headers,
-        })
+        // 静态 mock 补默认 CORS 头，显式 --header 可按头名覆盖默认值（含 content-type）
+        const mockHeaders = mergeMockResponseHeaders(
+          {
+            'content-type': mockContentType,
+            ...DEFAULT_MOCK_RESPONSE_HEADERS,
+          },
+          route.headers,
+        )
         try {
           await sendRawDebuggerCommand(tabId, 'Fetch.fulfillRequest', {
             requestId: fetchRequestId,

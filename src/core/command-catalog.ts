@@ -2,6 +2,11 @@ export interface CommandDescriptor {
   name: string
   supportsTabTarget?: boolean
   supportsFrameTarget?: boolean
+  /**
+   * 只有这些 action 才绑定 tab 目标。用于 script 这类混合命令：
+   * add 注册在具体 tab 上，list/remove 仍是无目标的控制面命令。
+   */
+  tabTargetActions?: readonly string[]
 }
 
 const TAB_TARGET_COMMANDS = [
@@ -122,6 +127,16 @@ const CONTROL_COMMANDS = [
 
 const FRAME_TARGET_COMMAND_SET = new Set<string>(FRAME_TARGET_COMMANDS)
 
+/**
+ * 按 action 限定 tab 目标的命令。
+ *
+ * script add 默认只注册到命令解析出的当前 tab，因此必须参与正常的目标解析；
+ * list/remove 不需要页面上下文，留在控制面避免被强制 attach。
+ */
+const TAB_TARGET_ACTIONS: Record<string, readonly string[]> = {
+  script: ['add'],
+}
+
 /** CLI、relay 与扩展共享的命令目录；各接口仍可保留自己的语法和说明文案。 */
 export const COMMAND_CATALOG: CommandDescriptor[] = [
   ...CONTROL_COMMANDS,
@@ -132,6 +147,7 @@ export const COMMAND_CATALOG: CommandDescriptor[] = [
     ? { supportsTabTarget: true }
     : {}),
   ...(FRAME_TARGET_COMMAND_SET.has(name) ? { supportsFrameTarget: true } : {}),
+  ...(TAB_TARGET_ACTIONS[name] ? { tabTargetActions: TAB_TARGET_ACTIONS[name] } : {}),
 }))
 
 const COMMAND_CATALOG_BY_NAME = new Map(COMMAND_CATALOG.map((spec) => [spec.name, spec]))
@@ -142,6 +158,14 @@ export function getCommandDescriptor(command: string): CommandDescriptor | undef
 
 export function commandSupportsTabTarget(command: string): boolean {
   return getCommandDescriptor(command)?.supportsTabTarget === true
+}
+
+/** action 粒度判定：只有 script add 这类显式列出的 action 才需要 tab 目标。 */
+export function commandSupportsTabTargetAction(command: string, action?: string): boolean {
+  const descriptor = getCommandDescriptor(command)
+  if (!descriptor) return false
+  if (descriptor.supportsTabTarget) return true
+  return Boolean(action && descriptor.tabTargetActions?.includes(action))
 }
 
 export function commandSupportsFrameTarget(command: string): boolean {

@@ -3,6 +3,7 @@ import {
   COMMAND_SPECS,
   commandSupportsFrameTarget,
   commandSupportsTabTarget,
+  commandSupportsTabTargetForAction,
   getCommandSpec,
   validateCommandArgs,
 } from '../src/core/command-spec.js'
@@ -234,18 +235,34 @@ describe('command specs', () => {
     expect(() =>
       validateCommandArgs('script', { action: 'add', source: 'window.x = 1' }),
     ).not.toThrow()
+    expect(() =>
+      validateCommandArgs('script', { action: 'add', source: 'window.x = 1', global: true }),
+    ).not.toThrow()
     expect(() => validateCommandArgs('script', { action: 'list' })).not.toThrow()
     expect(() => validateCommandArgs('script', { action: 'remove', id: 'script_1' })).not.toThrow()
     expect(() => validateCommandArgs('script', { action: 'remove', all: true })).not.toThrow()
     expect(() => validateCommandArgs('script', { action: 'add' })).toThrow(
       'invalid command arguments for script: source must be a non-empty string',
     )
+    expect(() =>
+      validateCommandArgs('script', { action: 'add', source: 'window.x = 1', global: 'yes' }),
+    ).toThrow('invalid command arguments for script: global must be a boolean')
     expect(() => validateCommandArgs('script', { action: 'remove', all: 'yes' })).toThrow(
       'invalid command arguments for script: all must be a boolean',
     )
     expect(() => validateCommandArgs('script', { action: 'run' })).toThrow(
       'invalid command arguments for script: unsupported action',
     )
+  })
+
+  test('scopes the script tab target to the add action', () => {
+    // 命令级仍是控制面（list/remove 不能被强制 attach），只有 add 需要 tab 目标
+    expect(commandSupportsTabTarget('script')).toBe(false)
+    expect(commandSupportsTabTargetForAction('script', 'add')).toBe(true)
+    expect(commandSupportsTabTargetForAction('script', 'list')).toBe(false)
+    expect(commandSupportsTabTargetForAction('script', 'remove')).toBe(false)
+    expect(commandSupportsTabTargetForAction('script')).toBe(false)
+    expect(commandSupportsTabTargetForAction('click', 'anything')).toBe(true)
   })
 
   test('validates fillform fields', () => {

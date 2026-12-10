@@ -13,6 +13,7 @@ import {
 import {
   COMMAND_CATALOG,
   commandSupportsTabTarget as catalogCommandSupportsTabTarget,
+  commandSupportsTabTargetAction as catalogCommandSupportsTabTargetAction,
   getCommandDescriptor,
   type CommandDescriptor,
 } from './command-catalog.js'
@@ -22,6 +23,16 @@ export { commandSupportsFrameTarget, type CommandDescriptor } from './command-ca
 /** run 在 relay 本地执行，但与其他页面命令一样接受根级 --tab。 */
 export function commandSupportsTabTarget(command: string): boolean {
   return command === 'run' || catalogCommandSupportsTabTarget(command)
+}
+
+/**
+ * 解析出 action 之后必须用这个版本判定 tab 目标。
+ *
+ * script 同时有 add（绑定具体 tab）和 list/remove（无目标控制面），只看命令名会把
+ * script add 当成控制面命令，从而跳过目标解析并注册到全部已附加 tab。
+ */
+export function commandSupportsTabTargetForAction(command: string, action?: string): boolean {
+  return command === 'run' || catalogCommandSupportsTabTargetAction(command, action)
 }
 
 /**
@@ -1364,6 +1375,7 @@ function validateCommandArgsShape(command: string, args: unknown): void {
       const action = readStringField(normalizedArgs, 'action', command)
       if (action === 'add') {
         readStringField(normalizedArgs, 'source', command)
+        readBooleanField(normalizedArgs, 'global', command)
       } else if (action === 'remove') {
         readStringField(normalizedArgs, 'id', command, { required: false })
         readBooleanField(normalizedArgs, 'all', command)

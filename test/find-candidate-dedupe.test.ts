@@ -572,3 +572,81 @@ describe('find candidates dedupe leaves matching semantics untouched', () => {
     })
   })
 })
+
+describe('find text treats radiogroup as a container ancestor', () => {
+  // radiogroup 的可见文本是全部单选项文案的拼接，容器本身不可点击；命中它的文本查询必须
+  // 收敛到内部的 radio/label，而完整包住 label 的结构才能复现"first 选中容器"的问题。
+  function radioGroup(labels: string[], ariaLabel?: string) {
+    const group = setRect(new MockNode('DIV'), 0, 0, 300, 80)
+    group.setAttribute('role', 'radiogroup')
+    group.setAttribute('tabindex', '0')
+    if (ariaLabel) group.setAttribute('aria-label', ariaLabel)
+    group.innerText = labels.join('')
+
+    const options = labels.map((text, index) => {
+      const input = setRect(new MockInput(), 10 + index * 150, 10, 10, 10)
+      input.setAttribute('type', 'radio')
+      const label = setRect(new MockNode('LABEL'), index * 150, 0, 120, 30)
+      label.innerText = text
+      label.children = [input]
+      input.labels = [label]
+      return { input, label }
+    })
+    group.children = options.map((option) => option.label)
+    return { group, options, nodes: [group, ...options.flatMap((o) => [o.label, o.input])] }
+  }
+
+  test('default first returns the radio instead of the wrapping radiogroup', async () => {
+    const { nodes } = radioGroup(['选项一', '选项二'])
+
+    const result = await createHarness(nodes).find({ strategy: 'text', query: '选项二' })
+
+    // 修复前 radiogroup 在 DOM 里更靠前，first 会直接落到容器上
+    expect(result.match).toMatchObject({ tag: 'input', role: 'radio', name: '选项二' })
+  })
+
+  test('write ambiguity is resolved because the container no longer counts as a match', async () => {
+    const { nodes } = radioGroup(['直飞'])
+
+    const result = await createHarness(nodes).find({
+      strategy: 'text',
+      query: '直飞',
+      requireUnique: true,
+    })
+
+    // 单选项时组容器文本与 label 完全相等，修复前两个 exact 会报 AMBIGUOUS_TARGET
+    expect(result.match).toMatchObject({ tag: 'input', role: 'radio', name: '直飞' })
+  })
+
+  test('parallel options and position still select among the radios, not the group', async () => {
+    const { nodes } = radioGroup(['选项一', '选项二'])
+    const h = createHarness(nodes)
+    const options = { strategy: 'text', query: '选项' }
+
+    const candidates = await h.find({ ...options, candidates: 5 })
+    expect(candidateTags(candidates.candidates as Candidate[])).toEqual(['input', 'input'])
+
+    expect((await h.find({ ...options, position: 'first' })).match).toMatchObject({
+      tag: 'input',
+      name: '选项一',
+    })
+    expect((await h.find({ ...options, position: 'nth=2' })).match).toMatchObject({
+      tag: 'input',
+      name: '选项二',
+    })
+    expect((await h.find({ ...options, position: 'last' })).match).toMatchObject({
+      tag: 'input',
+      name: '选项二',
+    })
+  })
+
+  test('a radiogroup with no matching descendant is still selectable', async () => {
+    const { group, nodes } = radioGroup(['红', '蓝'], '颜色选择')
+    // 仅 accessible name 命中且没有匹配后代：单匹配数组不能在原地清理时被一起清空
+    group.innerText = '红 蓝'
+
+    const result = await createHarness(nodes).find({ strategy: 'text', query: '颜色选择' })
+
+    expect(result.match).toMatchObject({ tag: 'div', role: 'radiogroup', name: '颜色选择' })
+  })
+})

@@ -61,8 +61,10 @@
 
 ## 脚本注入注册
 
-- `script add` 注册的是"下一次文档加载前注入"的脚本：返回 `registration.appliesTo:"next-document-load"`、`attachedTabs`、`failures`，必要时附 `warnings`。`registeredTabs: []` 表示当时没有已附加的标签页——配置已保存但不会注入，要等导航/刷新后才生效；`failures` 非空说明注册失败，不要只看 `ok:true`。
-- 已注册的 init script 会持久化：扩展被回收或重载后，重新 attach 时自动 replay。`script list` 为空就是确实没有注册，不要把它当成"已注册但没生效"。
+- `script add` 注册的是"下一次文档加载前注入"的脚本，默认只绑定本次命令解析出的当前 tab；要让脚本对所有 tab（含之后才 attach 的 tab）生效必须显式加 `--global`。二者互斥：`--global` 与 `--tab` 同用会被 CLI 直接拒绝，不要靠其中一个"覆盖"另一个。
+- 返回 `registration.appliesTo:"next-document-load"`、`scope`（`global`/`tab`）、`targetTabId`、`attachedTabs`、`failures`，必要时附 `warnings`。`scope:"tab"` 且 `attachedTabs: []` 表示目标 tab 当时未 attach——配置已保存但不会注入，要等该 tab attach 并导航后才生效；`failures` 非空说明注册失败，不要只看 `ok:true`。
+- 已注册的 init script 会持久化：扩展被回收或重载后，重新 attach 时自动 replay。global 脚本在任何 tab attach 时重放，tab 作用域的只在该 tab 重放；`script list` 的 `registeredTabs` 为空只表示当前没有注册在活会话上。
+- tab 作用域记录跨扩展 reload / SW 重启保留，但浏览器整体重启时会清掉（tabId 可能被复用），global 记录保留。重启后 `script list` 里少了 tab 作用域脚本是预期行为，需要时重新 add。
 
 ## Playwright Page 脚本
 

@@ -20,7 +20,10 @@ import { createTabsCommandHandler } from './command-router-tabs.js'
 import { createWorkspaceManager } from './workspaces.js'
 import type { CommandRunScope } from './command-router-context.js'
 import { getCommandRequestBudgetMs } from '../../src/core/command-budget.js'
-import { commandSupportsTabTarget, validateCommandArgs } from '../../src/core/command-spec.js'
+import {
+  commandSupportsTabTargetForAction,
+  validateCommandArgs,
+} from '../../src/core/command-spec.js'
 import type { ExtensionControlDomain } from './extension-control.js'
 import type {
   DownloadsDomain,
@@ -332,9 +335,10 @@ export function createCommandRouter({
 
   async function pinCommandTargetTabId(
     command: string,
+    action: string,
     tabTarget: TabInput,
   ): Promise<number | null> {
-    if (!commandSupportsTabTarget(command)) return null
+    if (!commandSupportsTabTargetForAction(command, action)) return null
     const resolved = resolveTabInput(state, tabTarget)
     if (typeof resolved === 'number') return resolved
     // 显式但无法解析的 handle 留到执行阶段抛 STALE_TAB_HANDLE。
@@ -492,6 +496,9 @@ export function createCommandRouter({
     const pageSize = readOptionalNumberArg(args, 'pageSize')
     const limit = readOptionalNumberArg(args, 'limit')
     const cursor = readStringArg(args, 'cursor')
+    // tab 目标按 action 粒度判定：script add 要走正常目标解析，script list/remove 仍是控制面命令
+    const tabTargetable = commandSupportsTabTargetForAction(command, action)
+    const controlCommand = CONTROL_COMMANDS.has(command) && !tabTargetable
 
     // fallback note 与旧模式的全局查询口径都要用固定之前的目标。
     const targetTabIdBeforeCommand = state.targeting.targetTabId
@@ -550,7 +557,7 @@ export function createCommandRouter({
           'tab.detach',
         ].includes(command)
         const workspaceTargetCommand =
-          commandSupportsTabTarget(command) ||
+          tabTargetable ||
           command === 'open' ||
           ['tab.select', 'tab.close'].includes(command) ||
           (command === 'target' && action === 'set') ||
@@ -586,9 +593,9 @@ export function createCommandRouter({
         }
       } else {
         pinnedTabId =
-          CONTROL_COMMANDS.has(command) || networkControl
+          controlCommand || networkControl
             ? null
-            : await pinCommandTargetTabId(command, explicitTabTarget)
+            : await pinCommandTargetTabId(command, action, explicitTabTarget)
       }
       tabId = typeof pinnedTabId === 'number' ? pinnedTabId : explicitTabTarget
       queryTargetTabId = workspace
@@ -723,7 +730,7 @@ export function createCommandRouter({
       return withMeta
     }
 
-    const runsInQueue = !options.skipQueue && !CONTROL_COMMANDS.has(command) && !networkControl
+    const runsInQueue = !options.skipQueue && !controlCommand && !networkControl
     const actionStartedAt = Date.now()
     try {
       const result = runsInQueue

@@ -89,7 +89,8 @@ const initScripts = createInitScriptDomain({
   state,
   sendRawDebuggerCommand,
   // 用 storage.local 而非 storage.session：实测 chrome.runtime.reload() 会清掉 session 区，
-  // 而重载扩展正是"升级后脚本还在不在"的主要场景；脚本本身是配置，跨浏览器会话保留也符合预期
+  // 而重载扩展正是"升级后脚本还在不在"的主要场景。global 脚本跨浏览器会话保留；
+  // tab 作用域脚本依赖 tabId，只在扩展 reload / SW 重启后保留，浏览器启动时由 onStartup 清除。
   storage: { get: storageLocalGet, set: storageLocalSet },
 })
 
@@ -338,4 +339,10 @@ connection.initialize()
 // 点击后据此判断"这次点击是不是开了新标签"。记录是有界的，不会无限增长。
 chrome.tabs.onCreated.addListener((tab) => {
   recordCreatedTab(state, tab)
+})
+
+// tab 作用域的 init script 依赖 tabId，而 tabId 只在单次浏览器会话内有效：重启后可能被
+// 复用，留着旧记录会把脚本注入到无关页面。global 记录与 tabId 无关，保持不变。
+chrome.runtime.onStartup.addListener(() => {
+  void initScripts.clearTabScopedScripts()
 })

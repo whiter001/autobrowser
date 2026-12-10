@@ -17,7 +17,7 @@ export interface InitScriptStorage {
 interface InitScriptDomainDependencies {
   state: ExtensionState
   sendRawDebuggerCommand: SendDebuggerCommand
-  // 缺省时退化为纯内存（旧行为），便于单测与不支持 storage.session 的环境
+  // 缺省时退化为纯内存（旧行为），便于单测和不注入 storage 的环境
   storage?: InitScriptStorage
 }
 
@@ -31,6 +31,13 @@ interface PersistedInitScript {
   id: string
   source: string
   createdAt: string
+  /**
+   * 缺省表示引入 tab 作用域之前的旧记录，按 global 兼容（当时只会向所有 tab 注册）。
+   * 显式 scope 一律严格校验：tab 缺 targetTabId 或值非法时整条丢弃，绝不回退成 global，
+   * 否则损坏/被改写的记录会变成跨 tab、跨 workspace 的注入。
+   */
+  scope?: 'global' | 'tab'
+  targetTabId?: number | null
 }
 
 function createInitScriptId(): string {
@@ -44,12 +51,25 @@ function previewInitScriptSource(source: string): string {
     : flattened
 }
 
+/** 没有 targetTabId 即 global：注册到全部已附着 tab，并在未来 attach 时重放 */
+function isGlobalInitScript(record: InitScriptRecord): boolean {
+  return typeof record.targetTabId !== 'number'
+}
+
+/** 持久化的 tabId 必须是正安全整数：0/负数/NaN 都无法定位 tab，恢复后只会误注入 */
+function isValidPersistedTabId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
 function summarizeInitScript(record: InitScriptRecord): Record<string, unknown> {
   return {
     id: record.id,
     preview: previewInitScriptSource(record.source),
     sourceLength: record.source.length,
     createdAt: record.createdAt,
+    // 作用域必须明示：registeredTabs 为空时，global 与"目标 tab 尚未附加"的语义完全不同
+    scope: isGlobalInitScript(record) ? 'global' : 'tab',
+    targetTabId: isGlobalInitScript(record) ? null : record.targetTabId,
     registeredTabs: Array.from(record.identifiersByTab.keys()),
   }
 }
@@ -63,16 +83,29 @@ function parsePersistedScripts(raw: unknown): PersistedInitScript[] {
   if (record.version !== STORAGE_VERSION || !Array.isArray(record.scripts)) {
     return []
   }
-  return record.scripts.flatMap((item) => {
+  return record.scripts.flatMap((item): PersistedInitScript[] => {
     if (!item || typeof item !== 'object') {
       return []
     }
     const candidate = item as Record<string, unknown>
-    const { id, source, createdAt } = candidate
+    const { id, source, createdAt, scope, targetTabId } = candidate
     if (typeof id !== 'string' || !id || typeof source !== 'string' || !source) {
       return []
     }
-    return [{ id, source, createdAt: typeof createdAt === 'string' ? createdAt : '' }]
+    const createdAtValue = typeof createdAt === 'string' ? createdAt : ''
+    if (scope === undefined || scope === 'global') {
+      // 没有 scope 的是引入 tab 作用域之前的旧记录，当时的语义就是"对所有 tab 生效"
+      return [{ id, source, createdAt: createdAtValue, scope: 'global' }]
+    }
+    if (scope === 'tab') {
+      // fail closed：tab 记录必须带合法 tabId，否则丢弃整条而不是退回 global
+      if (!isValidPersistedTabId(targetTabId)) {
+        return []
+      }
+      return [{ id, source, createdAt: createdAtValue, scope: 'tab', targetTabId }]
+    }
+    // 未知 scope 说明记录来自不兼容的版本或被改写，既不认 global 也不猜 tab
+    return []
   })
 }
 
@@ -104,7 +137,13 @@ export function createInitScriptDomain({
           if (existingIds.has(script.id)) {
             continue
           }
-          state.initScripts.push({ ...script, identifiersByTab: new Map() })
+          state.initScripts.push({
+            id: script.id,
+            source: script.source,
+            createdAt: script.createdAt,
+            identifiersByTab: new Map(),
+            ...(typeof script.targetTabId === 'number' ? { targetTabId: script.targetTabId } : {}),
+          })
         }
       } catch (error) {
         // 还原失败不该让命令直接失败：最坏退化成本次会话不记得旧脚本
@@ -118,10 +157,13 @@ export function createInitScriptDomain({
     if (!storage) {
       return
     }
-    const scripts: PersistedInitScript[] = state.initScripts.map(({ id, source, createdAt }) => ({
-      id,
-      source,
-      createdAt,
+    const scripts: PersistedInitScript[] = state.initScripts.map((record) => ({
+      id: record.id,
+      source: record.source,
+      createdAt: record.createdAt,
+      ...(isGlobalInitScript(record)
+        ? { scope: 'global' as const }
+        : { scope: 'tab' as const, targetTabId: record.targetTabId }),
     }))
     try {
       await storage.set({ [INIT_SCRIPTS_STORAGE_KEY]: { version: STORAGE_VERSION, scripts } })
@@ -142,21 +184,42 @@ export function createInitScriptDomain({
     }
   }
 
-  async function addScript(source: string): Promise<Record<string, unknown>> {
+  interface AddInitScriptOptions {
+    /** 注册到全部已附着 tab 和之后 attach 的 tab；缺省只绑定 targetTabId */
+    global?: boolean
+    targetTabId?: number
+  }
+
+  async function addScript(
+    source: string,
+    options: AddInitScriptOptions,
+  ): Promise<Record<string, unknown>> {
     await ensureHydrated()
+    const global = options.global === true
+    // 默认作用域必须有明确目标 tab：静默退化成 global 会把脚本注入到别的 workspace
+    if (!global && typeof options.targetTabId !== 'number') {
+      throw new Error(
+        'init script add requires a target tab, or --global to register on every attached tab',
+      )
+    }
     const record: InitScriptRecord = {
       id: createInitScriptId(),
       source,
       createdAt: new Date().toISOString(),
       identifiersByTab: new Map(),
+      ...(global ? {} : { targetTabId: options.targetTabId }),
     }
     state.initScripts.push(record)
     // 先落盘再注册：注册可能失败，配置本身必须留下来
     await persist()
-    // 已 attach 的 tab 立即注册；之后新 attach 的 tab 由 replayForTab 补齐
+    // global 对全部已 attach 的 tab 立即注册；tab 作用域只碰它绑定的那个 tab。
+    // 之后新 attach 的 tab 由 replayForTab 补齐。
     const attachedTabs = Array.from(state.targeting.attachedTabs)
+    const targetTabs = global
+      ? attachedTabs
+      : attachedTabs.filter((tabId) => tabId === record.targetTabId)
     const results = await Promise.allSettled(
-      attachedTabs.map((tabId) => registerOnTab(tabId, record)),
+      targetTabs.map((tabId) => registerOnTab(tabId, record)),
     )
     // allSettled 会吞掉失败，旧实现于是出现"ok: true + registeredTabs: []"这种看不出
     // 到底有没有生效的响应。注册失败明细与"只保存了配置"的语义都必须显式交出来。
@@ -164,7 +227,7 @@ export function createInitScriptDomain({
       result.status === 'rejected'
         ? [
             {
-              tabId: attachedTabs[index],
+              tabId: targetTabs[index],
               message:
                 result.reason instanceof Error ? result.reason.message : String(result.reason),
             },
@@ -172,7 +235,13 @@ export function createInitScriptDomain({
         : [],
     )
     const warnings: string[] = []
-    if (attachedTabs.length === 0) {
+    if (!global && targetTabs.length === 0) {
+      warnings.push(
+        `target tab ${record.targetTabId} is not attached to the extension: the script is stored as configuration only and is registered on no tab; ` +
+          'it will be registered when that tab attaches, and it only runs on the next document load',
+      )
+    }
+    if (global && attachedTabs.length === 0) {
       warnings.push(
         'no tab is attached to the extension: the script is stored as configuration only and is registered on no tab; ' +
           'it will be registered when a tab attaches, and it only runs on the next document load',
@@ -190,7 +259,9 @@ export function createInitScriptDomain({
       registration: {
         // addScriptToEvaluateOnNewDocument 只影响之后加载的文档，当前页面不会立刻注入
         appliesTo: 'next-document-load',
-        attachedTabs,
+        scope: global ? 'global' : 'tab',
+        targetTabId: global ? null : record.targetTabId,
+        attachedTabs: targetTabs,
         failures,
         ...(warnings.length > 0 ? { warnings } : {}),
       },
@@ -246,11 +317,34 @@ export function createInitScriptDomain({
   async function replayForTab(tabId: number): Promise<void> {
     // attach 通常发生在 SW 刚被唤醒时，先把持久化的脚本捞回来再重放
     await ensureHydrated()
-    if (state.initScripts.length === 0) {
+    // 只重放 global 和绑定到本 tab 的记录：tab 作用域脚本不能串到别的 tab/workspace
+    const records = state.initScripts.filter(
+      (record) => isGlobalInitScript(record) || record.targetTabId === tabId,
+    )
+    if (records.length === 0) {
       return
     }
 
-    await Promise.allSettled(state.initScripts.map((record) => registerOnTab(tabId, record)))
+    await Promise.allSettled(records.map((record) => registerOnTab(tabId, record)))
+  }
+
+  /**
+   * 浏览器启动时清掉 tab 作用域的脚本。
+   *
+   * tabId 只在单次浏览器会话内有效，重启后可能被复用：留着旧记录会把脚本注入到
+   * 完全无关的页面。global 记录不依赖 tabId，保持不变。
+   */
+  async function clearTabScopedScripts(): Promise<Record<string, unknown>> {
+    await ensureHydrated()
+    const tabScoped = state.initScripts.filter((record) => !isGlobalInitScript(record))
+    if (tabScoped.length === 0) {
+      return { removed: [] }
+    }
+    await Promise.all(tabScoped.map((record) => removeScripts(record)))
+    const removed = new Set(tabScoped.map((record) => record.id))
+    state.initScripts = state.initScripts.filter((record) => !removed.has(record.id))
+    await persist()
+    return { removed: [...removed] }
   }
 
   return {
@@ -259,5 +353,6 @@ export function createInitScriptDomain({
     removeScript,
     removeAllScripts,
     replayForTab,
+    clearTabScopedScripts,
   }
 }

@@ -454,9 +454,25 @@ async function handleScript(rest: string[], context: CommandContext): Promise<nu
   }
 
   if (action === 'add') {
-    const scriptArgs = rest.slice(1)
+    // --global 是 add 的作用域开关，必须先剥掉，否则会被当成脚本源码的一部分
+    let globalScope = false
+    const scriptArgs: string[] = []
+    for (const token of rest.slice(1)) {
+      if (token === '--global') {
+        globalScope = true
+        continue
+      }
+      scriptArgs.push(token)
+    }
     if (helpRequested(scriptArgs[0], context, ['script', 'add'])) {
       return 0
+    }
+
+    // 二者语义冲突：静默忽略 --tab 会让调用方以为只注册了某个 tab，实际是全量注入
+    if (globalScope && context.flags.tab) {
+      return throwCommandError(
+        'script add cannot combine --global with --tab: --global registers on every attached and future tab',
+      )
     }
 
     // 源码输入与 eval 完全同一条管线：位置参数、--file、--stdin、--base64
@@ -465,7 +481,14 @@ async function handleScript(rest: string[], context: CommandContext): Promise<nu
       return throwCommandError('missing script source')
     }
 
-    await requestAndWrite(context, 'script', { action: 'add', source })
+    await requestAndWrite(context, 'script', {
+      action: 'add',
+      source,
+      ...(globalScope ? { global: true } : {}),
+      // 根级 --tab 的通用转发按命令名判断，而 script 只有 add 需要 tab 目标，
+      // 所以在这里显式补上；--global 已在上方与 --tab 互斥。
+      ...(!globalScope && context.flags.tab ? { tabId: context.flags.tab } : {}),
+    })
     return 0
   }
 
@@ -663,16 +686,34 @@ async function handleScreenshot(rest: string[], context: CommandContext): Promis
   await writeFile(outputPath, data)
 
   if (context.flags.json) {
-    context.writeResult({
-      ok: true,
+    // 截图字节只落盘，回执里必须剔除 data/dataUrl；同时保留 tabId 与原响应 meta
+    // （tabHandle/url/title/pageEpoch），多标签场景才能核对这张图到底来自哪个标签。
+    // 老扩展或 WebDriver 没有这些字段时保持缺省，不补默认值。
+    const sourceResult = isRecord(payload.result) ? payload.result : {}
+    const { data: _data, dataUrl: _dataUrl, meta: nestedMeta, ...screenshotResult } = sourceResult
+    // CommandResponse 类型上没有 meta，但响应体可能带（扩展把 meta 挂在 result.meta，
+    // WebDriver 或更老的扩展可能没有）；统一提到顶层，AI 才能按 meta.tabHandle/meta.url
+    // 核对目标，缺字段时保持缺省、不补默认值。
+    const topLevelMeta = isRecord(payload) ? payload.meta : undefined
+    const responseMeta = isRecord(topLevelMeta)
+      ? topLevelMeta
+      : isRecord(nestedMeta)
+        ? nestedMeta
+        : null
+    const receipt = {
+      ...payload,
       result: {
+        ...screenshotResult,
         path: outputPath,
         mimeType,
         format: screenshotArgs.format,
         full: screenshotArgs.full,
         annotate: screenshotArgs.annotate,
       },
-    })
+      ...(responseMeta ? { meta: responseMeta } : {}),
+    }
+    // concise 下 presenter 会为 screenshot 保留完整 meta，这里统一交回 writeResult 输出。
+    context.writeResult(receipt)
     return 0
   }
 

@@ -106,10 +106,23 @@ export function createConnectionRuntime({
     }
   }
 
+  /**
+   * socket 是否仍是 state.connection.socket 上的当前连接。
+   * 旧 socket 的延迟事件（close/error/open/message）只能清理自身资源，
+   * 不能改写新连接的心跳、全局状态或重连调度。
+   */
+  function isCurrentSocket(socket: WebSocket): boolean {
+    return state.connection.socket === socket
+  }
+
   function startHeartbeat(socket: WebSocket): void {
     clearHeartbeatTimers()
 
     const sendHeartbeat = () => {
+      if (!isCurrentSocket(socket)) {
+        return
+      }
+
       if (socket.readyState !== WebSocket.OPEN) {
         return
       }
@@ -142,6 +155,10 @@ export function createConnectionRuntime({
       }
 
       state.connection.heartbeatTimeoutTimer = setTimeout(() => {
+        if (!isCurrentSocket(socket)) {
+          return
+        }
+
         if (socket.readyState !== WebSocket.OPEN) {
           return
         }
@@ -248,7 +265,7 @@ export function createConnectionRuntime({
   }
 
   async function publishState(socket: WebSocket): Promise<void> {
-    if (socket.readyState !== WebSocket.OPEN) {
+    if (!isCurrentSocket(socket) || socket.readyState !== WebSocket.OPEN) {
       return
     }
 
@@ -257,7 +274,8 @@ export function createConnectionRuntime({
       tabs.map((tab) => [tab.id, typeof tab.id === 'number' ? getPageEpoch(state, tab.id) : 0]),
     )
 
-    if (socket.readyState !== WebSocket.OPEN) {
+    // listTabs 是异步的：期间连接可能已被替换，避免向旧 socket 推送过期状态
+    if (!isCurrentSocket(socket) || socket.readyState !== WebSocket.OPEN) {
       return
     }
 
@@ -539,6 +557,16 @@ export function createConnectionRuntime({
       const activeCommands = new Map<string, { cancelled: boolean }>()
 
       socket.addEventListener('open', () => {
+        if (!isCurrentSocket(socket)) {
+          // 已被新连接取代：旧 socket 迟到的 open 不能重置新连接的重连计数或接管心跳
+          try {
+            socket.close()
+          } catch (error) {
+            console.warn('failed to close superseded relay socket on open', error)
+          }
+          return
+        }
+
         state.connection.lastHeartbeatAt = null
         state.connection.lastHeartbeatSentAt = null
         // 连接成功，重置重试计数
@@ -565,6 +593,11 @@ export function createConnectionRuntime({
       })
 
       socket.addEventListener('message', async (event) => {
+        // 旧 socket 的 message 不能更新新连接的握手/心跳，也不能再处理命令
+        if (!isCurrentSocket(socket)) {
+          return
+        }
+
         let message
         try {
           message = JSON.parse(event.data)
@@ -648,13 +681,16 @@ export function createConnectionRuntime({
         } catch (error) {
           if (transfer.cancelled) return
           const err = error as ErrorWithCode
-          state.connection.lastCommandError = {
-            command: String(message.command || ''),
-            message: err.message,
-            code: err.code || 'EXTENSION_COMMAND_ERROR',
-            at: new Date().toISOString(),
+          // 命令执行可能跨过一次连接替换；旧 socket 的失败不能写进新连接的全局诊断
+          if (isCurrentSocket(socket)) {
+            state.connection.lastCommandError = {
+              command: String(message.command || ''),
+              message: err.message,
+              code: err.code || 'EXTENSION_COMMAND_ERROR',
+              at: new Date().toISOString(),
+            }
+            persistDiagnostics()
           }
-          persistDiagnostics()
           try {
             await responseSender.send(
               { type: 'response', id: message.id, ...serializeCommandFailure(error) },
@@ -682,10 +718,11 @@ export function createConnectionRuntime({
       })
 
       socket.addEventListener('close', (event) => {
+        const isCurrent = isCurrentSocket(socket)
+
+        // 无论新旧连接，这条 socket 自己的发送器和命令都必须释放，
+        // 否则旧连接挂起的任务会一直占着全局 FIFO
         responseSender.dispose()
-        // 断线后未完成的文件上传登记必须失效，否则扩展会一直等 relay 的回执
-        fileUploads?.dispose()
-        playwrightCdp?.clear()
         // 先取消队尾再取消运行项，避免 cancel 触发 pump 时在断连窗口启动下一条命令。
         for (const [id, transfer] of [...activeCommands].reverse()) {
           transfer.cancelled = true
@@ -693,6 +730,16 @@ export function createConnectionRuntime({
           cancelCommand(id)
         }
         activeCommands.clear()
+
+        if (!isCurrent) {
+          // 旧 socket 迟到的 close：不得置空新 socket、清掉新心跳/上传/Playwright 状态，
+          // 也不得再安排一次重连
+          return
+        }
+
+        // 断线后未完成的文件上传登记必须失效，否则扩展会一直等 relay 的回执
+        fileUploads?.dispose()
+        playwrightCdp?.clear()
         clearHeartbeatTimers()
         state.connection.socket = null
         state.connection.connecting = false
@@ -708,6 +755,17 @@ export function createConnectionRuntime({
 
       socket.addEventListener('error', () => {
         responseSender.dispose()
+
+        if (!isCurrentSocket(socket)) {
+          // 旧 socket 的错误只关掉自己，不能覆盖新连接状态或清掉新心跳
+          try {
+            socket.close()
+          } catch (error) {
+            console.warn('failed to close superseded relay socket after websocket error', error)
+          }
+          return
+        }
+
         fileUploads?.dispose()
         clearHeartbeatTimers()
         state.connection.connecting = false

@@ -109,6 +109,12 @@ export interface InitScriptRecord {
   id: string
   source: string
   createdAt: string
+  /**
+   * 脚本绑定的 tab。缺省表示 global：注册到全部已附着 tab 以及之后 attach 的 tab。
+   * tab 作用域跨扩展 reload / SW 重启保留，但依赖只在单次浏览器会话内有效的 tabId，
+   * 因此浏览器 onStartup 时会清掉这类记录。
+   */
+  targetTabId?: number | null
   /** addScriptToEvaluateOnNewDocument 按 CDP 会话注册，identifier 必须按 tab 记录，remove 时逐一移除 */
   identifiersByTab: Map<number, string>
 }
