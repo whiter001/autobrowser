@@ -502,7 +502,7 @@ async function collectFeedPage(context: CommandContext, session: CollectSession)
     await request(context, 'wait', {
       type: 'fn',
       fn: feedSignatureWaitExpression(feedSelector, baseline),
-      timeout: feed.waitTimeoutMs ?? 30_000,
+      timeout: feed.waitTimeoutMs ?? 100_000,
     })
     const current = await requestValue(context, 'get', { attr: 'url' })
     nextUrl = typeof current === 'string' ? current : sourceUrl

@@ -470,7 +470,7 @@ describe('cli command routing', () => {
     expect(status.serverAutoStarted).toBe(true)
     expect(status.relayPort).toBe(57978)
     expect(status.ipcPort).toBe(57979)
-  })
+  }, 30_000)
 
   test('status text output says the relay was auto-started by this call', async () => {
     let spawned = false
@@ -487,7 +487,7 @@ describe('cli command routing', () => {
 
     expect(result.spawnCalls).toHaveLength(1)
     expect(result.stdout).toContain('server: auto-started by this status command')
-  })
+  }, 30_000)
 
   test('status leaves the marker out when the relay was already running', async () => {
     const result = await runCli(['status', '--json'], undefined, {

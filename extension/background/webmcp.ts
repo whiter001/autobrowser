@@ -7,7 +7,7 @@ import type {
   TabWithId,
 } from './types.js'
 
-const WEBMCP_EVALUATE_TIMEOUT_MS = 30_000
+const WEBMCP_EVALUATE_TIMEOUT_MS = 100_000
 
 interface WebMcpDependencies {
   getTargetTab: (tabId: TabInput) => Promise<TabWithId>

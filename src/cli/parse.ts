@@ -691,7 +691,7 @@ export function parseCommandListArgs(rest: string[]): CommandListArgs {
 
 export function parseWaitArgs(rest: string[]): WaitArgs {
   const waitArgs: WaitArgs = {
-    timeout: 30000,
+    timeout: 100000,
     state: 'visible',
   }
 

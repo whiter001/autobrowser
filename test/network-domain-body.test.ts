@@ -437,7 +437,7 @@ describe('network body scheduler', () => {
       callback: () => void,
       delay?: number,
     ) => {
-      if (delay === 10_000) {
+      if (delay === 30_000) {
         timers.push(callback)
         return original(() => {}, 60_000)
       }

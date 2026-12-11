@@ -9,16 +9,16 @@ import type { PageInputContext } from './page-input-context.js'
 //   settle —— 等新文档 readyState 达标 / 页面稳定
 // 两段不能共用一个倒计时：commit 用满自己的预算时页面往往已经 readyState=complete，
 // 若用"总预算 - 已耗时"去 clamp settle，就会立刻得到 0，把成功的刷新报成
-// settleReason: 'timeout after 0ms'。默认各 10s，加上分发上界 5s 与探测余量 4s，
-// 最坏仍落在 relay 默认 30s 请求预算之内。
-const DEFAULT_NAVIGATION_COMMIT_TIMEOUT_MS = 10000
-const DEFAULT_NAVIGATION_SETTLE_TIMEOUT_MS = 10000
+// settleReason: 'timeout after 0ms'。默认各 30s，加上 prepare 10s、探测余量 4s 与响应预留 1s，
+// 最坏 10+30+30+4+1=75s，仍落在 relay 默认 100s 请求预算之内。
+const DEFAULT_NAVIGATION_COMMIT_TIMEOUT_MS = 30000
+const DEFAULT_NAVIGATION_SETTLE_TIMEOUT_MS = 30000
 // 导航指令本身（Page.reload / Page.navigate / navigateToHistoryEntry）的回执上界。
 // 导航会销毁旧 renderer，chrome.debugger 的回调在目标上下文消失后可能永远不触发；
 // 不设上界时扩展侧会一直挂着，relay 只能报 COMMAND_TIMEOUT，页面"其实已刷新"的事实被丢掉。
 const NAVIGATION_DISPATCH_TIMEOUT_MS = 5000
 // dispatchWithTabsApiFallback 里 Page.enable 与真正的导航指令是串行两段，各吃一份
-// budgetMs；计算总开销时必须按两份算，否则默认 30s 预算会被 5s 的低估吃掉余量。
+// budgetMs；计算总开销时必须按两份算，否则默认 100s 预算会被 5s 的低估吃掉余量。
 export const NAVIGATION_PREPARE_TIMEOUT_MS = NAVIGATION_DISPATCH_TIMEOUT_MS * 2
 // document.readyState 探测本身有 2s 的 CDP timeout，但它同样无法中断已经挂起的等待，
 // 因此再加一档硬上界，让探测失败退化成"继续轮询"而不是整条命令卡死。
@@ -50,9 +50,9 @@ interface WaitForPageSettledOptions {
 
 /**
  * 计算导航的两段预算，二者互不扣减：commit 用掉多少时间都不影响 settle 拿到的额度。
- * - commitTimeoutMs：显式 timeoutMs 优先，否则默认 10s；同时作为分发回执等待的上界
+ * - commitTimeoutMs：显式 timeoutMs 优先，否则默认 30s；同时作为分发回执等待的上界
  * - settleTimeoutMs：显式 settleTimeoutMs 优先，其次沿用显式 timeoutMs（兼容只给一个
- *   预算的调用方），最后才是 settle 自己的默认 10s
+ *   预算的调用方），最后才是 settle 自己的默认 30s
  * - relay 剩余时间不足时，先扣掉两份分发开销、settle 探测余量和响应预留，
  *   再只在 commit/settle 之间按比例缩放，保证 prepare+commit+settle+reserve 不越界
  */

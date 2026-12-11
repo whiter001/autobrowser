@@ -93,13 +93,13 @@ describe('cli helpers', () => {
     expect(parseWaitArgs(['time', '3'])).toMatchObject({
       type: 'time',
       ms: 3,
-      timeout: 30000,
+      timeout: 100000,
     })
 
     expect(parseWaitArgs(['3'])).toMatchObject({
       type: 'time',
       ms: 3,
-      timeout: 30000,
+      timeout: 100000,
     })
   })
 

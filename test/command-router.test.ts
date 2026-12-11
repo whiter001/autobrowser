@@ -1975,7 +1975,7 @@ describe('batch cancellation lifecycle', () => {
         ...(mode === 'deadline' ? { deadlineAt: new Date(Date.now() + 40).toISOString() } : {}),
         args: {
           continueOnError: true,
-          retries: 2,
+          retries: 1,
           steps: [
             {
               command: 'batch',

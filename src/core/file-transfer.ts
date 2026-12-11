@@ -12,7 +12,7 @@ export const FILE_UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
 /** 超过该大小的下载改走流式上传：扩展按块读取，不把整个文件留在内存里 */
 export const FILE_UPLOAD_STREAM_THRESHOLD_BYTES = 8 * 1024 * 1024
 /** 传输无进展的判定时长 */
-export const FILE_UPLOAD_IDLE_TIMEOUT_MS = 15_000
+export const FILE_UPLOAD_IDLE_TIMEOUT_MS = 30_000
 export const FILE_TRANSFER_ID_PATTERN = /^[A-Za-z0-9_-]{16,128}$/
 export const FILE_SHA256_PATTERN = /^[a-f0-9]{64}$/
 /** 空文件没有合法的字节区间，约定 bytes 0-0/0 表示"零字节确认" */

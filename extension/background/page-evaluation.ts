@@ -9,8 +9,8 @@ import type {
   TabWithId,
 } from './types.js'
 
-// 页面脚本挂起时先于 server 30s 命令超时把 evaluate 掐掉，避免长等
-const DEFAULT_EVALUATE_TIMEOUT_MS = 25_000
+// 页面脚本挂起时先于 server 100s 命令超时把 evaluate 掐掉，避免长等；默认 60s
+const DEFAULT_EVALUATE_TIMEOUT_MS = 60_000
 
 interface PageEvaluationDependencies {
   getFrameExecutionContext: (

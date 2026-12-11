@@ -226,7 +226,7 @@ export function createUploadResponseSender(socket: UploadSocket, options: Upload
           'RESPONSE_TOO_LARGE',
         )
       const requestedDeadline = Date.parse(deadlineAt || '')
-      const deadline = Number.isFinite(requestedDeadline) ? requestedDeadline : Date.now() + 30_000
+      const deadline = Number.isFinite(requestedDeadline) ? requestedDeadline : Date.now() + 100_000
       if (deadline <= Date.now()) throw uploadError('Response upload deadline already exceeded')
       await upload(response, bytes, deadline)
     },

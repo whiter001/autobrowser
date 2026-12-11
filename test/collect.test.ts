@@ -439,7 +439,7 @@ describe('collect orchestration', () => {
       const waitCall = calls.find((call) => call.command === 'wait')!
       expect(waitCall.args.type).toBe('fn')
       expect(waitCall.args.state).toBeUndefined()
-      expect(waitCall.args.timeout).toBe(30000)
+      expect(waitCall.args.timeout).toBe(100000)
       // 不再使用 wait new
       expect(calls.some((call) => call.command === 'wait' && call.args.state === 'new')).toBe(false)
 

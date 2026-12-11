@@ -66,7 +66,7 @@ describe('cli command routing', () => {
     expect(result.fetchCalls[0].body).toEqual({
       command: 'wait',
       args: {
-        timeout: 30000,
+        timeout: 100000,
         state: 'visible',
         type: 'time',
         ms: 3,
@@ -171,7 +171,7 @@ describe('cli command routing', () => {
     expect(result.fetchCalls[0].body).toEqual({
       command: 'wait',
       args: {
-        timeout: 30000,
+        timeout: 100000,
         state: 'visible',
         type: 'selector',
         selector: '#spinner',
@@ -187,7 +187,7 @@ describe('cli command routing', () => {
     expect(result.fetchCalls[0].body).toEqual({
       command: 'wait',
       args: {
-        timeout: 30000,
+        timeout: 100000,
         state: 'hidden',
         type: 'selector',
         selector: '#spinner',
@@ -204,7 +204,7 @@ describe('cli command routing', () => {
     expect(waitCall?.body).toEqual({
       command: 'wait',
       args: {
-        timeout: 30000,
+        timeout: 100000,
         state: 'visible',
         type: 'text',
         text: 'Welcome',
@@ -220,7 +220,7 @@ describe('cli command routing', () => {
     expect(result.fetchCalls[0].body).toEqual({
       command: 'wait',
       args: {
-        timeout: 30000,
+        timeout: 100000,
         state: 'visible',
         type: 'url',
         url: '**/dash',
@@ -236,7 +236,7 @@ describe('cli command routing', () => {
     expect(loadResult.fetchCalls[0].body).toEqual({
       command: 'wait',
       args: {
-        timeout: 30000,
+        timeout: 100000,
         state: 'visible',
         type: 'networkidle',
       },
@@ -249,7 +249,7 @@ describe('cli command routing', () => {
     expect(fnResult.fetchCalls[0].body).toEqual({
       command: 'wait',
       args: {
-        timeout: 30000,
+        timeout: 100000,
         state: 'visible',
         type: 'fn',
         fn: 'window.ready === true',
@@ -623,7 +623,7 @@ describe('cli command routing', () => {
     expect(result.fetchCalls[0].body).toEqual({
       command: 'wait',
       args: {
-        timeout: 30000,
+        timeout: 100000,
         state: 'visible',
         type: 'text',
         text: 'Loading',

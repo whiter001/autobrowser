@@ -833,8 +833,8 @@ describe('read_page 命令接入', () => {
 
   test('read_page 的显式 timeoutMs 计入 relay 请求预算', async () => {
     const { getCommandRequestBudgetMs } = await import('../src/core/command-budget.js')
-    expect(getCommandRequestBudgetMs('read_page', { timeoutMs: 60_000 })).toBe(65_000)
-    expect(getCommandRequestBudgetMs('read_page', {})).toBe(30_000)
+    expect(getCommandRequestBudgetMs('read_page', { timeoutMs: 60_000 })).toBe(100_000)
+    expect(getCommandRequestBudgetMs('read_page', {})).toBe(100_000)
   })
 
   test('batch 步骤里的 read_page 同样受协议校验约束', async () => {

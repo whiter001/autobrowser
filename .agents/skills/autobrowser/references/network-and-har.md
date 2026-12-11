@@ -20,7 +20,7 @@
   - `--har-max-requests <n>`
   - `--har-max-body-bytes <n>`
   - `--har-unlimited`
-- HAR body 获取使用 4 个并发槽和每次 10 秒逻辑超时；底层 CDP 不可中止时仍占槽直到结束，不会因超时无限启动新请求。`stop` 只等待本次 capture 的有界任务。
+- HAR body 获取使用 4 个并发槽和每次 30 秒逻辑超时；底层 CDP 不可中止时仍占槽直到结束，不会因超时无限启动新请求。`stop` 只等待本次 capture 的有界任务。
 - `--har-max-body-bytes` 只限制 body 存储大小，不限制 CDP 下载或传输量。
 - `--har-unlimited` 不限制 autobrowser 自身保存的 body 大小，但不是绕过 CDP/传输资源上限；若浏览器 CDP 对 `Network.getResponseBody` 触发配额错误，HAR 仍会导出，并在对应 entry 的 `response.content.comment` 标明 body 获取失败原因。
 
@@ -30,7 +30,7 @@
 - `network har start` 返回 `checkpoint.saved:false` 时 capture 已经启动，调用方必须保留同时返回的 `captureId`；checkpoint 只影响恢复能力，不应把该结果当成未启动而盲目重试。正常结束后仍按 captureId stop。
 - 恢复副本（`chrome.storage.local` 里的 checkpoint）有独立的大小上限：整份 UTF-8 JSON 最多 4MiB，单条 `postData`/`responseBody` 最多 16KiB。超过总上限时优先保留最新请求、丢弃最老请求；文本 body 截断并置 `postDataTruncated`/`responseBodyTruncated`，base64 body 沿用清空 body + truncated 语义，恢复出的 HAR entry 自带既有 `comment`。这些上限**只作用于恢复副本**，正常 `network har stop` 返回的 HAR 与 `requestCount` 仍基于完整 retained，不受裁剪影响。
 - `network har start/stop/status/recover` 都会暴露裁剪情况：start/stop 的 `checkpoint.recovery`、status 的 `checkpoint.recovery`、recover 结果顶层的 `recovery` 给出 `truncated`、`originalRequestCount`、`storedRequestCount`、`droppedRequestCount`、`bodiesTruncated`、`maxBytes`、`maxBodyBytes`（未裁剪时 `truncated:false`；`bodiesTruncated` 是被截断的 body 字段数）。看到 `truncated:true` 即表示恢复数据不完整，需要完整数据应使用 capture 正常结束时 stop 返回的 HAR。
-- `network har stop [output.har]` 的输出路径可放在选项前后；等大结果在 relay 支持时走“WebSocket 控制消息 + 本地鉴权 HTTP 数据通道”：扩展发送响应元数据，HTTP 按字节范围上传，relay 落盘并校验 SHA-256 后重组；中断会从已确认偏移续传，15 秒无数据进度才判定传输停滞，整体仍受原命令预算约束。旧 relay 或小响应自动沿用 WebSocket 内联/分片协议，CLI 返回格式不变；传输超限明确报错，不静默截断。CLI 只会在面对较旧扩展时回退到重新组装网络请求。
+- `network har stop [output.har]` 的输出路径可放在选项前后；等大结果在 relay 支持时走“WebSocket 控制消息 + 本地鉴权 HTTP 数据通道”：扩展发送响应元数据，HTTP 按字节范围上传，relay 落盘并校验 SHA-256 后重组；中断会从已确认偏移续传，30 秒无数据进度才判定传输停滞，整体仍受原命令预算约束。旧 relay 或小响应自动沿用 WebSocket 内联/分片协议，CLI 返回格式不变；传输超限明确报错，不静默截断。CLI 只会在面对较旧扩展时回退到重新组装网络请求。
 - HAR start 默认包含目标 tab 的全部请求，可用 `--include-pattern <text>` 只采 URL 子串命中项，或用 `--exclude-pattern <text>` 排除页面播放器/无关流量；过滤不会删除全局请求历史。保存 start 返回的 captureId，stop 传 `--capture-id <id>` 防止误停其他 capture——captureId 同时标明「当前是哪一个 capture」，是防误停的依据；stop 加 `--include-urls` 可直接返回本次捕获的去重 URL。中断或 stop 超时后先查 `network har status` 的 `checkpoint.recoverable`，再用 `network har recover [output.har]`；大采集可用 `--timeout-ms <ms>` 延长预算。stop/recover 的 `meta.har` 回显 captureId、原 capture tab 和请求数。
 - 在旧扩展上，`network har stop` 可能只返回元数据；CLI 会自动兜底重建 HAR。
 - `network har status` 里有两个 `recording`，语义不同：顶层 `recording` 是扩展当前运行时的实时状态，`checkpoint.recording` 是上一次落盘时的持久化状态。扩展运行态重建（例如 service worker 重启）后内存状态会被清空，顶层可能已是 `false`，而 checkpoint 仍记着 `true`；这不代表 capture 还在进行。此时 `checkpoint.stale` 为 `true`，并会在顶层返回 `suggestedAction`：可 `network har recover` 导出旧检查点，或 `network har start` 开始新捕获（start 会替换旧检查点）。除「顶层无实时录制且 `checkpoint.recording===true`」外，`stale` 恒为 `false`，正常 stop 后两者都是 `false`。

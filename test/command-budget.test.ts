@@ -10,28 +10,32 @@ import { validateCommandArgs } from '../src/core/command-spec.js'
 
 describe('bounded command budgets', () => {
   test('media wait includes both readiness and collection budgets', () => {
-    expect(getCommandRequestBudgetMs('media', { waitFor: 'article', timeoutMs: 45000 })).toBe(80000)
-    expect(getCommandRequestBudgetMs('media', { waitFor: 'article' })).toBe(65000)
-    expect(getCommandRequestBudgetMs('media', {})).toBe(30000)
+    expect(getCommandRequestBudgetMs('media', { waitFor: 'article', timeoutMs: 45000 })).toBe(
+      150000,
+    )
+    expect(getCommandRequestBudgetMs('media', { waitFor: 'article' })).toBe(205000)
+    expect(getCommandRequestBudgetMs('media', {})).toBe(100000)
   })
 
   test('keeps default and short runtime defaults, but honors explicit durations', () => {
-    expect(getCommandRequestBudgetMs('snapshot')).toBe(30_000)
+    expect(getCommandRequestBudgetMs('snapshot')).toBe(100_000)
     expect(getCommandRequestBudgetMs('snapshot', {}, 25)).toBe(25)
     for (const command of ['eval', 'goto', 'open', 'click', 'reload', 'network']) {
-      expect(getCommandRequestBudgetMs(command, { timeoutMs: 35_000 })).toBe(40_000)
+      expect(getCommandRequestBudgetMs(command, { timeoutMs: 35_000 })).toBe(100_000)
     }
-    expect(getCommandRequestBudgetMs('wait', { timeout: 60_000 })).toBe(65_000)
-    expect(getCommandRequestBudgetMs('wait', { ms: 80_000 })).toBe(85_000)
+    expect(getCommandRequestBudgetMs('wait', { timeout: 60_000 })).toBe(100_000)
+    expect(getCommandRequestBudgetMs('wait', { ms: 80_000 })).toBe(100_000)
     for (const command of ['reload', 'goto', 'open']) {
-      expect(getCommandRequestBudgetMs(command, { timeoutMs: 35_000, waitFor: 'url' })).toBe(75_000)
+      expect(getCommandRequestBudgetMs(command, { timeoutMs: 35_000, waitFor: 'url' })).toBe(
+        100_000,
+      )
     }
   })
 
   test('gives the download command the same transport allowance as eval and network', () => {
-    expect(getCommandRequestBudgetMs('download')).toBe(30_000)
-    expect(getCommandRequestBudgetMs('download', { timeoutMs: 35_000 })).toBe(40_000)
-    expect(getCommandRequestBudgetMs('download', { timeoutMs: 1_000 })).toBe(30_000)
+    expect(getCommandRequestBudgetMs('download')).toBe(100_000)
+    expect(getCommandRequestBudgetMs('download', { timeoutMs: 35_000 })).toBe(100_000)
+    expect(getCommandRequestBudgetMs('download', { timeoutMs: 1_000 })).toBe(100_000)
     // 可填上限就是总预算减去传输余量；1800000 本身会被拒绝，不能当成有效 timeoutMs。
     const maxTimeoutMs = MAX_REQUEST_TIMEOUT_MS - COMMAND_TRANSPORT_ALLOWANCE_MS
     expect(maxTimeoutMs).toBe(1_795_000)
@@ -93,7 +97,7 @@ describe('bounded command budgets', () => {
         },
       ],
     }
-    expect(getCommandRequestBudgetMs('batch', args)).toBe(330_400)
+    expect(getCommandRequestBudgetMs('batch', args)).toBe(800_400)
   })
 
   test('accepts exact ceiling including allowance and rejects rather than clamps', () => {
@@ -126,7 +130,7 @@ describe('bounded command budgets', () => {
     expect(detail).toContain('batch request budget must not exceed')
     expect(detail).toContain('61 steps')
     expect(detail).toContain('eval=265000ms')
-    expect(detail).toContain('eval=30000ms')
+    expect(detail).toContain('eval=100000ms')
     expect(() => validateCommandArgs('batch', { steps: [], retries: 1e100 })).toThrow('retries')
     expect(() => validateCommandArgs('batch', { steps: [], retryDelayMs: 2 ** 32 })).toThrow()
     expect(() => validateCommandArgs('wait', { ms: Infinity })).toThrow()
@@ -145,54 +149,45 @@ describe('bounded command budgets', () => {
   })
 
   test('budgets feed scrolling like the extension collectFeed defaults', () => {
-    // 与 extension collectFeed 对齐：maxScrolls 默认 20、pauseMs 默认 900，滚动预算之外再留执行与传输余量
-    expect(getCommandRequestBudgetMs('feed')).toBe(
-      20 * 900 + FEED_EXECUTION_ALLOWANCE_MS + COMMAND_TRANSPORT_ALLOWANCE_MS,
-    )
-    expect(getCommandRequestBudgetMs('feed', {})).toBe(
-      20 * 900 + FEED_EXECUTION_ALLOWANCE_MS + COMMAND_TRANSPORT_ALLOWANCE_MS,
-    )
+    // 与 extension collectFeed 对齐：maxScrolls 默认 20、pauseMs 默认 900，滚动预算之外再留执行与传输余量；
+    // 20*900+60000+5000 仍低于 100 秒默认预算，因此取默认下限。
+    expect(getCommandRequestBudgetMs('feed')).toBe(100_000)
+    expect(getCommandRequestBudgetMs('feed', {})).toBe(100_000)
+    // 40*1000+60000+5000 已超过默认下限，按公式算得 105000。
     expect(
       getCommandRequestBudgetMs('feed', { maxScrolls: 40, pauseMs: 1_000, stallRounds: 2 }),
-    ).toBe(40 * 1_000 + FEED_EXECUTION_ALLOWANCE_MS + COMMAND_TRANSPORT_ALLOWANCE_MS)
+    ).toBe(105_000)
     // 扩展把滚动轮数收敛到 FEED_MAX_SCROLLS，超出部分不会真的滚，预算按有效值算
-    expect(getCommandRequestBudgetMs('feed', { maxScrolls: 500, pauseMs: 1_000 })).toBe(
-      FEED_MAX_SCROLLS * 1_000 + FEED_EXECUTION_ALLOWANCE_MS + COMMAND_TRANSPORT_ALLOWANCE_MS,
-    )
+    expect(getCommandRequestBudgetMs('feed', { maxScrolls: 500, pauseMs: 1_000 })).toBe(105_000)
 
     expect(() => validateCommandArgs('feed', { maxScrolls: 40, pauseMs: 100_000 })).toThrow()
     expect(() => validateCommandArgs('feed', { maxScrolls: -1 })).toThrow()
   })
 
   test('matches collectFeed normalization for zero and fractional feed counts', () => {
-    const idleBudget = FEED_EXECUTION_ALLOWANCE_MS + COMMAND_TRANSPORT_ALLOWANCE_MS
-    // 0 轮/0 停顿都是合法输入，预算退化为页内解析余量
-    expect(getCommandRequestBudgetMs('feed', { maxScrolls: 0 })).toBe(idleBudget)
-    expect(getCommandRequestBudgetMs('feed', { maxScrolls: 0, pauseMs: 0 })).toBe(idleBudget)
-    expect(getCommandRequestBudgetMs('feed', { pauseMs: 0 })).toBe(idleBudget)
+    // 0 轮/0 停顿的公式值 65000 低于 100 秒默认下限，统一落到默认预算
+    expect(getCommandRequestBudgetMs('feed', { maxScrolls: 0 })).toBe(100_000)
+    expect(getCommandRequestBudgetMs('feed', { maxScrolls: 0, pauseMs: 0 })).toBe(100_000)
+    expect(getCommandRequestBudgetMs('feed', { pauseMs: 0 })).toBe(100_000)
     expect(getCommandRequestBudgetMs('feed', { maxScrolls: 0, pauseMs: 0, stallRounds: 0 })).toBe(
-      idleBudget,
+      100_000,
     )
-    // 归一化与 collectFeed 一致：向下取整
-    expect(getCommandRequestBudgetMs('feed', { maxScrolls: 3.9, pauseMs: 1_000 })).toBe(
-      3 * 1_000 + FEED_EXECUTION_ALLOWANCE_MS + COMMAND_TRANSPORT_ALLOWANCE_MS,
-    )
-    expect(getCommandRequestBudgetMs('feed', { maxScrolls: 2, pauseMs: 900.7 })).toBe(
-      2 * 900 + FEED_EXECUTION_ALLOWANCE_MS + COMMAND_TRANSPORT_ALLOWANCE_MS,
-    )
+    // 归一化与 collectFeed 一致：向下取整；小规模滚动同样低于默认下限
+    expect(getCommandRequestBudgetMs('feed', { maxScrolls: 3.9, pauseMs: 1_000 })).toBe(100_000)
+    expect(getCommandRequestBudgetMs('feed', { maxScrolls: 2, pauseMs: 900.7 })).toBe(100_000)
   })
 
   test('caps feed counts before bounding time and does not treat stall rounds as milliseconds', () => {
     const idleBudget = FEED_EXECUTION_ALLOWANCE_MS + COMMAND_TRANSPORT_ALLOWANCE_MS
     const large = MAX_REQUEST_TIMEOUT_MS + 1
-    expect(getCommandRequestBudgetMs('feed', { maxScrolls: large, pauseMs: 0 })).toBe(idleBudget)
+    expect(getCommandRequestBudgetMs('feed', { maxScrolls: large, pauseMs: 0 })).toBe(100_000)
     expect(getCommandRequestBudgetMs('feed', { maxScrolls: Number.MAX_VALUE, pauseMs: 1 })).toBe(
-      idleBudget + FEED_MAX_SCROLLS,
+      100_000,
     )
     expect(getCommandRequestBudgetMs('feed', { stallRounds: Number.MAX_VALUE })).toBe(
       getCommandRequestBudgetMs('feed'),
     )
-    expect(getCommandRequestBudgetMs('feed', { maxScrolls: 0, pauseMs: large })).toBe(idleBudget)
+    expect(getCommandRequestBudgetMs('feed', { maxScrolls: 0, pauseMs: large })).toBe(100_000)
     expect(() =>
       validateCommandArgs('feed', { maxScrolls: large, pauseMs: 0, stallRounds: large }),
     ).not.toThrow()
@@ -211,12 +206,13 @@ describe('bounded command budgets', () => {
   })
 
   test('gives nested feed steps the same budget inside a batch', () => {
-    const feedBudget = 20 * 900 + FEED_EXECUTION_ALLOWANCE_MS + COMMAND_TRANSPORT_ALLOWANCE_MS
+    // 默认 feed 预算被 100 秒下限抬高到 100000，嵌套时按该值累加
+    const feedBudget = 100_000
     expect(
       getCommandRequestBudgetMs('batch', {
         steps: [{ command: 'feed', args: { maxScrolls: 5, pauseMs: 1_000 } }],
       }),
-    ).toBe(5 * 1_000 + FEED_EXECUTION_ALLOWANCE_MS + COMMAND_TRANSPORT_ALLOWANCE_MS)
+    ).toBe(100_000)
     expect(
       getCommandRequestBudgetMs('batch', {
         steps: [{ command: 'batch', args: { steps: ['feed', { command: 'feed', args: {} }] } }],

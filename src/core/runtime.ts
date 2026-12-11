@@ -569,7 +569,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
     const downloadOutputPath = command === 'download' ? resolveDownloadOutputPath(args) : null
     if (options.trackCommand !== false) setLastCommand(command, args)
 
-    const connectionTimeoutMs = Math.min(requestTimeoutMs, 10_000)
+    const connectionTimeoutMs = Math.min(requestTimeoutMs, 30_000)
     const socket = await connection.waitForConnection(connectionTimeoutMs)
 
     const id = createId('cmd')
@@ -678,7 +678,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
     validateCommandArgs('run', args)
     const budgetMs = getCommandRequestBudgetMs('run', args, requestTimeoutMs)
     setLastCommand('run', args)
-    await connection.waitForConnection(Math.min(requestTimeoutMs, 10_000))
+    await connection.waitForConnection(Math.min(requestTimeoutMs, 30_000))
     if (runtime.extensionCapabilities.playwrightRun !== 1) {
       const error = new Error(
         'the connected extension does not support Playwright Page scripts',
@@ -775,7 +775,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
           getCommandRequestBudgetMs(command, args, requestTimeoutMs) - (Date.now() - startedAt)
         if (remainingMs <= 0) throw error
         try {
-          await connection.waitForConnection(Math.min(remainingMs, 10_000))
+          await connection.waitForConnection(Math.min(remainingMs, 30_000))
         } catch {
           throw error
         }

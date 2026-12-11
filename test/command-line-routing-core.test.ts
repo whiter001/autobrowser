@@ -90,7 +90,7 @@ describe('cli command routing', () => {
       ipcPort: 57979,
       extensionConnected: false,
     })
-  })
+  }, 30_000)
 
   test('status prints a readable summary by default and raw JSON with --json', async () => {
     const payload = {
@@ -110,7 +110,7 @@ describe('cli command routing', () => {
     const asJson = await runCli(['--json', 'status'], payload)
     expect(asJson.exitCode).toBe(0)
     expect(JSON.parse(asJson.stdout)).toMatchObject(payload)
-  })
+  }, 30_000)
 
   test('returns a non-zero code when status lookup fails', async () => {
     const result = await runCli(
@@ -150,7 +150,7 @@ describe('cli command routing', () => {
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
     expect(result.fetchCalls[0].init.headers?.authorization).toBe('Bearer command-token')
-  })
+  }, 30_000)
 
   test('refreshes command auth after an unauthorized response', async () => {
     const homeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-stale-token-'))

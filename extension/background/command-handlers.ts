@@ -229,7 +229,7 @@ export function createCommandHandlers({
   }
 
   async function handleWait(tabId: TabInput, args: CommandArgs, frameSelector: FrameSelector) {
-    const timeout = readNumberArg(args, 'timeout', 30000)
+    const timeout = readNumberArg(args, 'timeout', 100000)
     const waitType = readStringArg(args, 'type')
     const waitMs = readNumberArg(args, 'ms', 0)
     const waitSelector = readStringArg(args, 'selector')
@@ -350,7 +350,7 @@ export function createCommandHandlers({
   register(['goto', 'open'], async ({ scope, context }) => {
     const { args, tabId, url, frameSelector } = scope
     const navigationResult = await pageInput.navigateTo(tabId, url, {
-      timeoutMs: readNumberArg(args, 'timeoutMs', 10000),
+      timeoutMs: readNumberArg(args, 'timeoutMs', 30000),
       wait: readBooleanArg(args, 'wait', true),
       waitUntil: readStringArg(args, 'waitUntil', 'domquiet'),
       settleTimeoutMs: readOptionalNumberArg(args, 'settleTimeoutMs'),
@@ -365,7 +365,7 @@ export function createCommandHandlers({
         tabId,
         {
           type: waitFor,
-          timeout: readNumberArg(args, 'timeoutMs', 30000),
+          timeout: readNumberArg(args, 'timeoutMs', 100000),
           ...(waitFor === 'url' ? { url: value } : { selector: value, state: 'visible' }),
         },
         frameSelector,
@@ -519,7 +519,7 @@ export function createCommandHandlers({
       scope.tabId,
       readStringArg(scope.args, 'selector'),
       scope.frameSelector,
-      readNumberArg(scope.args, 'timeoutMs', 10000),
+      readNumberArg(scope.args, 'timeoutMs', 30000),
       context,
       // 调用方打算接管新标签时才愿意为"onCreated 晚到"多等一小段
       readBooleanArg(scope.args, 'followNewTab', false),
@@ -703,7 +703,7 @@ export function createCommandHandlers({
       commandContext: context,
     })
     const waitFor = readOptionalStringArg(args, 'waitFor')
-    const timeout = readNumberArg(args, 'timeoutMs', 30000)
+    const timeout = readNumberArg(args, 'timeoutMs', 100000)
     if (waitFor === 'url') {
       return {
         ...(reloadResult as Record<string, unknown>),
@@ -793,7 +793,7 @@ export function createCommandHandlers({
               type: 'selector',
               selector: waitFor,
               state: 'visible',
-              timeout: readNumberArg(args, 'timeoutMs', 30000),
+              timeout: readNumberArg(args, 'timeoutMs', 100000),
             },
             executionFrame,
           ),

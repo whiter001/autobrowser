@@ -31,8 +31,8 @@ describe('navigation budget planning', () => {
     const plan = resolveNavigationBudgets({}, 'domquiet', contextWithDeadline(30_000))
     const total = worstCaseTotalMs(plan.commitTimeoutMs, plan.settleTimeoutMs)
 
-    expect(plan.commitTimeoutMs).toBeLessThanOrEqual(10_000)
-    expect(plan.settleTimeoutMs).toBeLessThanOrEqual(10_000)
+    expect(plan.commitTimeoutMs).toBeLessThanOrEqual(30_000)
+    expect(plan.settleTimeoutMs).toBeLessThanOrEqual(30_000)
     expect(total).toBeLessThanOrEqual(30_000)
     expect(plan.commitTimeoutMs).toBeGreaterThan(0)
     expect(plan.settleTimeoutMs).toBeGreaterThan(0)

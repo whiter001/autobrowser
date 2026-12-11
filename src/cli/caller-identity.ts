@@ -76,7 +76,7 @@ const LAUNCHER_NAME_PATTERN = /^autobrowser(-[a-z0-9]+)*$/
 
 // Windows 枚举 Win32_Process 冷启动常超过 5s，默认预算需要覆盖这段固定成本。
 const POSIX_DEFAULT_TIMEOUT_MS = 5000
-const WINDOWS_DEFAULT_TIMEOUT_MS = 15_000
+const WINDOWS_DEFAULT_TIMEOUT_MS = 30_000
 
 /** 自动身份解析的默认预算；显式 options.timeoutMs 仍优先。 */
 export function defaultIdentityTimeoutMs(platform: NodeJS.Platform = process.platform): number {

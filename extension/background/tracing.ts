@@ -1,7 +1,7 @@
 import type { TabInput, TabWithId } from './types.js'
 
 const TRACING_MAX_BYTES = 32 * 1024 * 1024
-const TRACING_COMPLETION_TIMEOUT_MS = 10_000
+const TRACING_COMPLETION_TIMEOUT_MS = 30_000
 const encoder = new TextEncoder()
 
 interface TracingDependencies {

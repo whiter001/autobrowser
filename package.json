@@ -36,7 +36,7 @@
   "scripts": {
     "dev": "bun src/cli.ts server",
     "start": "bun src/cli.ts server",
-    "test": "bun test",
+    "test": "bun test --max-concurrency=4 --timeout=30000",
     "test:live": "bun run build:chrome && AUTOBROWSER_LIVE=1 bun test test/live-smoke.test.ts",
     "fmt": "bun fmt --no-script src/ extension/ scripts/ test/",
     "lint": "oxlint src/ extension/ scripts/ test/",

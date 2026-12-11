@@ -66,7 +66,7 @@ autobrowser 是面向 Chrome/Edge 的浏览器自动化 CLI，通过本地 relay
 - `COMMAND_TIMEOUT`（`error.details.commandId`）时导航往往已发生：用 `command status <id>` 查最终状态并核对页面。`completed_late` 的 `result` 是迟到结果，不要重复执行；`failed_late` 看 `error` 再检查页面。
 - `COMMAND_EXECUTION_UNKNOWN` 始终先查 `command status` 和页面。已发送命令断连时结果可能未知；仅 `snapshot/get/tab.list/status` 等白名单只读命令会按剩余预算自动重试一次，点击/填写/导航等副作用不会重放。batch 的 `retries` 不是幂等保证，提交/付款/删除不要仅因报错重放。
 - `pageEpoch` 在重连/重载后从 1 重计，旧 `@eN#pX`/`@fN#pX` 会过期：先 `snapshot` 再操作。页面卡死时用 `command list`、`tab list`、`target clear`、`tab close <tN>` 恢复；页面仍可响应时再运行 `snapshot`，不要连续重试堆积命令。
-- 请求预算默认 30 秒，显式超时加 5 秒传输余量；完整预算、feed/batch 上限见 [diagnostics-and-waiting.md](references/diagnostics-and-waiting.md)。
+- 请求预算默认 100 秒，显式超时加 5 秒传输余量；完整预算、feed/batch 上限见 [diagnostics-and-waiting.md](references/diagnostics-and-waiting.md)。
 
 ## 按需参考文档
 

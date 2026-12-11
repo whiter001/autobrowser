@@ -724,13 +724,13 @@ describe('command router batch handling', () => {
 
   for (const command of ['goto', 'open']) {
     for (const waitFor of ['url', 'selector']) {
-      test(`${command} ${waitFor} wait defaults to 30000 and returns matching execution proof`, async () => {
+      test(`${command} ${waitFor} wait defaults to 100000 and returns matching execution proof`, async () => {
         const { router, waitUrlCalls, waitSelectorCalls } = createMinimalRouter()
         const result = await router.handleCommand({
           command,
           args: { url: 'https://example.com', waitFor, waitUrl: '#ready', selector: 'article' },
         })
-        expect((waitFor === 'url' ? waitUrlCalls : waitSelectorCalls)[0]?.timeout).toBe(30000)
+        expect((waitFor === 'url' ? waitUrlCalls : waitSelectorCalls)[0]?.timeout).toBe(100000)
         expect(result).toHaveProperty(
           'wait',
           expect.objectContaining({

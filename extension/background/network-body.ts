@@ -5,7 +5,7 @@ import type { HarCapture } from './network-capture.js'
 
 const BODY_FETCH_CONCURRENCY = 4
 const BODY_FETCH_QUEUE_LIMIT = 1000
-const BODY_FETCH_TIMEOUT_MS = 10_000
+const BODY_FETCH_TIMEOUT_MS = 30_000
 
 /** 估算文本的 UTF-8 字节长度。 */
 export function estimateTextByteLength(text: string): number {
@@ -243,7 +243,7 @@ export function createBodyFetcher({
     }
     // 等待队列也计入预算，stop 不会被排队工作无限拖延。
     const timer = setTimeout(() => {
-      task.finish('Network.getResponseBody timed out after 10000ms (including queue wait)')
+      task.finish('Network.getResponseBody timed out after 30000ms (including queue wait)')
       pumpBodyQueue()
     }, BODY_FETCH_TIMEOUT_MS)
     bodyTasks.set(record, task)

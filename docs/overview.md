@@ -39,7 +39,7 @@ autobrowser open https://example.com
 
 ### 导航附加等待协议
 
-`goto` / `open --wait-for url|selector <value>` 在导航成功后再等待，附加等待默认超时为 30000ms（与 `reload` / `tab new` 相同）。协议中 `url` 始终是 goto/open 的导航目的地，URL 等待条件另用 `waitUrl`；`reload` 没有导航目的地，因历史兼容继续用 `url` 作为 URL 等待条件，不应互换这两个字段。成功响应的 `result.wait` 包含 `type`、`value`、`completed: true` 执行证明；CLI 会拒绝缺少匹配证明的旧扩展响应。等待失败仍返回 `ok: false`，在 `result`（以及 `error.details.result`）保留成功的导航结果和最终 URL。`tab new` 等待失败也保留已创建的 tab，不会自动关闭。
+`goto` / `open --wait-for url|selector <value>` 在导航成功后再等待，附加等待默认超时为 100000ms（与 `reload` / `tab new` 相同）。协议中 `url` 始终是 goto/open 的导航目的地，URL 等待条件另用 `waitUrl`；`reload` 没有导航目的地，因历史兼容继续用 `url` 作为 URL 等待条件，不应互换这两个字段。成功响应的 `result.wait` 包含 `type`、`value`、`completed: true` 执行证明；CLI 会拒绝缺少匹配证明的旧扩展响应。等待失败仍返回 `ok: false`，在 `result`（以及 `error.details.result`）保留成功的导航结果和最终 URL。`tab new` 等待失败也保留已创建的 tab，不会自动关闭。
 
 CLI / batch 的 goto/open 可用 frame 定位附加 selector 等待。
 
@@ -83,7 +83,7 @@ autobrowser find label "Email" fill "agent@example.com"
 autobrowser find role button click --name "删除" --within '.records' --within '#record-42'
 ```
 
-对依赖 trusted 事件、或经常被浮层/骨架屏挡住的目标，用 `click --verify-delivery`（batch `args.verifyDelivery`）：它先等目标可见、启用、在视口内、未被遮挡且几何稳定，再在按下前安装捕获阶段探针，确认 `isTrusted` 的 `pointerdown`/`mousedown` 确实落在目标上。成功结果多出 `delivery:{status:"delivered",trusted:true,events:[...]}`；失败按阶段报 `CLICK_NOT_READY` / `CLICK_NOT_DELIVERED` / `CLICK_DELIVERY_UNKNOWN`，且不会在发出输入后回退 DOM 点击或盲目重放。`delivery` 只证明输入到达目标，不证明业务提交成功；默认不开启时 click 行为与耗时保持原样。`--timeout-ms <ms>` 可调整总预算（默认 10000，上限 1800000），ready 阶段取它与 5000ms 的较小值。
+对依赖 trusted 事件、或经常被浮层/骨架屏挡住的目标，用 `click --verify-delivery`（batch `args.verifyDelivery`）：它先等目标可见、启用、在视口内、未被遮挡且几何稳定，再在按下前安装捕获阶段探针，确认 `isTrusted` 的 `pointerdown`/`mousedown` 确实落在目标上。成功结果多出 `delivery:{status:"delivered",trusted:true,events:[...]}`；失败按阶段报 `CLICK_NOT_READY` / `CLICK_NOT_DELIVERED` / `CLICK_DELIVERY_UNKNOWN`，且不会在发出输入后回退 DOM 点击或盲目重放。`delivery` 只证明输入到达目标，不证明业务提交成功；默认不开启时 click 行为与耗时保持原样。`--timeout-ms <ms>` 可调整总预算（默认 30000，上限 1800000），ready 阶段取它与 15000ms 的较小值。
 
 ```bash
 autobrowser click '#submit' --verify-delivery

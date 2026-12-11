@@ -5,7 +5,7 @@ import type { ErrorWithCode } from './types.js'
 // 单测可以直接用假 DOM 执行同一份源码，而不是断言字符串片段。
 
 /** 目标 ready 的等待上限：即使 click 的 timeoutMs 更大，也不会在准备阶段无限等 */
-export const CLICK_READY_MAX_WAIT_MS = 5000
+export const CLICK_READY_MAX_WAIT_MS = 15000
 /** ready 轮询间隔；两次采样用于确认几何稳定 */
 export const CLICK_READY_POLL_INTERVAL_MS = 50
 /** mousePressed 之后等待事件探针落账的上限 */

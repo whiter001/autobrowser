@@ -40,7 +40,7 @@ import {
 // 坐标测量与导航等待都来自共享的 navigation 模块，避免重复实现
 
 /** 新标签记录的时间窗：超过这个时间的记录不再参与"这次点击是否开了新标签"的判断 */
-export const NEW_TAB_WINDOW_MS = 15000
+export const NEW_TAB_WINDOW_MS = 30000
 /** 新标签记录的最大条数，避免长时间运行后无界增长 */
 export const NEW_TAB_MAX_RECORDS = 20
 /** 显式跟随时等待 onCreated 的最长时长 */
@@ -950,7 +950,7 @@ export function createPointerCommands(
     tabId: TabInput,
     selector: string,
     frameSelector: FrameSelector,
-    timeoutMs = 10000,
+    timeoutMs = 30000,
     context?: CommandExecutionContext,
     followNewTab = false,
     verifyDelivery = false,

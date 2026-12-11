@@ -21,14 +21,14 @@ import type { CommandContext, CommandRegistry } from './types.js'
 const FOLLOW_NEW_TAB_FLAG = '--follow-new-tab'
 /** 送达验证开关：默认 false，保证现有 click 行为与耗时完全不变 */
 const VERIFY_DELIVERY_FLAG = '--verify-delivery'
-/** click 的总预算选项：同时约束 ready 等待（封顶 5000ms）和点击后的导航等待 */
+/** click 的总预算选项：同时约束 ready 等待（封顶 15000ms）和点击后的导航等待 */
 const TIMEOUT_MS_FLAG = '--timeout-ms'
 
 export interface ClickArgs {
   selector: string
   followNewTab: boolean
   verifyDelivery: boolean
-  /** 未传时保持扩展侧现有的 10000ms click 预算 */
+  /** 未传时保持扩展侧现有的 30000ms click 预算 */
   timeoutMs?: number
 }
 

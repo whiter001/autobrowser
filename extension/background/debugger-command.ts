@@ -20,7 +20,7 @@ export interface DebuggerCommandCallOptions {
 }
 
 /** attach 阶段的独立上限；首次 enableDomain/replay 脚本可能很慢，但不能吃掉整条命令。 */
-const ATTACH_TIMEOUT_MS = 20_000
+const ATTACH_TIMEOUT_MS = 30_000
 /** 给结果组装和回执预留时间，所有硬截止都提前这么多返回。 */
 const DEADLINE_RESERVE_MS = 1500
 
@@ -47,7 +47,7 @@ function tagDeadlinePhase(error: unknown, phase: 'attach' | 'command'): unknown 
 export function createDebuggerCommandSender({
   ensureDebuggerAttached,
   sendRawDebuggerCommand,
-  timeoutMs = 25_000,
+  timeoutMs = 60_000,
   recoverDebugger,
 }: DebuggerCommandDependencies) {
   async function sendDebuggerCommand<TResult = unknown>(
@@ -74,7 +74,7 @@ export function createDebuggerCommandSender({
     const remainingMs = remainingBudgetMs(context)
     const totalBudgetMs = Math.max(1, Math.min(configuredMs, remainingMs))
     // attach 与真正 CDP 调用分开计时：首次 attach 的 enableDomain/replay 不能把
-    // Page.captureScreenshot 这类单次调用挤到自己的 25s 截止里。给 attach 留 60%，
+    // Page.captureScreenshot 这类单次调用挤到自己的 60s 截止里。给 attach 留 60%，
     // 剩余时间仍按原 configured 上限给命令本身。
     const attachBudgetMs = Math.max(1, Math.min(ATTACH_TIMEOUT_MS, Math.floor(totalBudgetMs * 0.6)))
     const startedAt = Date.now()

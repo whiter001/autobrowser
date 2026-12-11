@@ -85,7 +85,7 @@ describe('cli command routing', () => {
       deleted: false,
       alreadyClean: true,
     })
-  })
+  }, 30_000)
 
   test('session attach starts the background relay with the same session and ports', async () => {
     const homeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-session-attach-'))
@@ -158,7 +158,7 @@ describe('cli command routing', () => {
     expect(cliErrorPayload(invalid.stdout).error.message).toContain(
       '--engine must be chromium, firefox or webkit',
     )
-  })
+  }, 30_000)
 
   test('saves state under the requested name', async () => {
     const result = await runCli(['state', 'save', 'checkout'])

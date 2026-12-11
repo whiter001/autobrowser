@@ -106,7 +106,7 @@ export function createWaitFeature({
   evaluateInTabContext,
   sendDebuggerCommand,
 }: PageObserveDependencies) {
-  async function waitForLoadEvent(tabId: TabInput, timeout = 30000) {
+  async function waitForLoadEvent(tabId: TabInput, timeout = 100000) {
     const tab = await getTargetTab(tabId)
     // 页面可能早已加载完成，之后不会再触发 load 事件，先查 readyState 避免空等到超时
     const { value: readyState } = await evaluateInTabContext<string>(tab.id, 'document.readyState')
@@ -126,7 +126,7 @@ export function createWaitFeature({
     )
   }
 
-  async function waitForNetworkIdle(tabId: TabInput, timeout = 30000) {
+  async function waitForNetworkIdle(tabId: TabInput, timeout = 100000) {
     const tab = await getTargetTab(tabId)
     return await waitForDebuggerEvent(
       tab.id,
@@ -150,7 +150,7 @@ export function createWaitFeature({
     tabId: TabInput,
     selector: string,
     state = 'visible',
-    timeout = 30000,
+    timeout = 100000,
     frameSelector: FrameSelector,
   ) {
     const { tab, resolvedSelector } = await resolveElementSelectorForTab(tabId, selector)
@@ -283,7 +283,7 @@ ${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}
   async function waitForUrl(
     tabId: TabInput,
     urlPattern: string,
-    timeout = 30000,
+    timeout = 100000,
     frameSelector: FrameSelector,
   ) {
     return await pollUntil(
@@ -313,7 +313,7 @@ ${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}
   async function waitForText(
     tabId: TabInput,
     text: string,
-    timeout = 30000,
+    timeout = 100000,
     frameSelector: FrameSelector,
     gone = false,
   ) {
@@ -340,7 +340,7 @@ ${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}
   async function waitForExpression(
     tabId: TabInput,
     expression: string,
-    timeout = 30000,
+    timeout = 100000,
     frameSelector: FrameSelector,
   ) {
     return await pollUntil(
@@ -355,7 +355,7 @@ ${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}
               return false;
             }
           })())`,
-          // 单次 poll 的 evaluate 上限比 wait 自身超时更长：长 wait 不会被默认 25s 掐断，
+          // 单次 poll 的 evaluate 上限比 wait 自身超时更长：长 wait 不会被默认 60s 掐断，
           // 整体超时由 pollUntil 自己兜底并给出明确的 wait timeout 错误
           withFrameSelectorOptions(frameSelector, { timeoutMs: timeout + 5000 }),
         )

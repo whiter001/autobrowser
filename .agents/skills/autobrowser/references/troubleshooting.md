@@ -27,7 +27,7 @@
 - `screenshot` 的 JSON 回执除 `path` 外还带 `result.tabId` 与 `meta.tabHandle`/`meta.url`/`meta.title`：多标签或命令走了兜底选标签时，先用这两个字段确认截图确实来自目标页面，再拿图验收；字段缺失说明是老扩展或 WebDriver 通道，不要凭路径猜目标，必要时显式 `--tab <tN>` 重截。
 
 - 用 `eval` 直接改 `location.hash` 切路由可能被守卫重定向（例如被弹回 `#/workbench`）：改完立刻 `eval location.hash` 回读实际落地值，不一致就走左侧菜单点击或 `open <完整 URL>`，不要沿用改之前的目标继续操作。`open` 超时后同样先回读 hash 与 `status`，它可能稍后才真正执行，不要立刻重发。
-- `screenshot` 在弹窗淡入动画或页面重载期间容易得到半透明叠加、只有加载动画的图，甚至报 `CDP_DEADLINE_EXCEEDED`（例如 25000ms 内没等到 `Page.captureScreenshot` 回执）。截图前先 `wait <真实内容容器> --state stable`（重载后等业务容器出现，而不是只看 `document.readyState` 变成 complete）。首次超时同样先查 `command status`，再发一次轻量 `eval document.readyState` 探活（只证明执行上下文有响应，不代表渲染完成）：页面有响应就补截，仍失败再核对弹窗动画或重载；不要据此判定页面卡死，也不要改用其他截图方式。
+- `screenshot` 在弹窗淡入动画或页面重载期间容易得到半透明叠加、只有加载动画的图，甚至报 `CDP_DEADLINE_EXCEEDED`（例如 60000ms 内没等到 `Page.captureScreenshot` 回执）。截图前先 `wait <真实内容容器> --state stable`（重载后等业务容器出现，而不是只看 `document.readyState` 变成 complete）。首次超时同样先查 `command status`，再发一次轻量 `eval document.readyState` 探活（只证明执行上下文有响应，不代表渲染完成）：页面有响应就补截，仍失败再核对弹窗动画或重载；不要据此判定页面卡死，也不要改用其他截图方式。
 - `cdp Emulation.setDeviceMetricsOverride` 是原始 CDP 覆盖：`innerWidth` 变化不代表 vxe 等组件已重算布局，连续覆盖也可能受页面生命周期影响。需要按新视口验收时重新 `reload` 并等目标容器稳定后再测量；结束后用 `cdp Emulation.clearDeviceMetricsOverride {}` 还原，避免后续人工操作仍停留在模拟视口。
 - 多层弹窗同时打开时，截图可能只拍到上层或两层遮挡，不能据此判断目标弹窗样式。一次只保留一个待验收弹窗，先用可见标题/真实内容容器确认目标在最上层，再截图。
 - 修改页面源码后立即 eval 可能撞上 HMR 换装或执行上下文销毁。先用 `wait` 等目标页面元素恢复，再执行验证；不要在热更新窗口连续堆放命令，也不要把一次超时直接归因于工具不可用。

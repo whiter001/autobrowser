@@ -1,4 +1,4 @@
-export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
+export const DEFAULT_REQUEST_TIMEOUT_MS = 100_000
 export const MAX_REQUEST_TIMEOUT_MS = 30 * 60_000
 export const COMMAND_TRANSPORT_ALLOWANCE_MS = 5_000
 /** 单阶段命令可填的 timeoutMs 上限；多阶段命令还需按执行倍率折算。 */

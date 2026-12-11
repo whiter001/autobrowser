@@ -18,7 +18,7 @@ export const READ_PAGE_DEFAULT_MAX_SCREENS = READ_PAGE_MAX_SCREENS_LIMIT
 /** 单次扫描的页内预算（毫秒）。 */
 export const READ_PAGE_MIN_TIMEOUT_MS = 100
 export const READ_PAGE_MAX_TIMEOUT_MS = 120_000
-export const READ_PAGE_DEFAULT_TIMEOUT_MS = 25_000
+export const READ_PAGE_DEFAULT_TIMEOUT_MS = 60_000
 
 /**
  * 单次扫描捕获的字符上限。

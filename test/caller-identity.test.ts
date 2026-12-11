@@ -352,8 +352,8 @@ describe('resolveAutomaticWorkspaceId', () => {
     }
   })
 
-  test('budgets 15s for Windows identity resolution and 5s elsewhere', () => {
-    expect(defaultIdentityTimeoutMs('win32')).toBe(15000)
+  test('budgets 30s for Windows identity resolution and 5s elsewhere', () => {
+    expect(defaultIdentityTimeoutMs('win32')).toBe(30000)
     expect(defaultIdentityTimeoutMs('linux')).toBe(5000)
     expect(defaultIdentityTimeoutMs('darwin')).toBe(5000)
   })

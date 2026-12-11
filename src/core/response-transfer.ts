@@ -4,7 +4,7 @@ export const RESPONSE_CHUNK_CHARS = 64 * 1024
 export const RESPONSE_INLINE_BYTES = 256 * 1024
 export const RESPONSE_BUFFER_BYTES = 1024 * 1024
 const MAX_TRANSFERS = 128
-const SEND_TIMEOUT_MS = 30_000
+const SEND_TIMEOUT_MS = 100_000
 const encoder = new TextEncoder()
 
 export class ResponseTransferError extends Error {

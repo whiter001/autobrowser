@@ -258,7 +258,7 @@ export async function uploadFileBytes(options: FileUploadOptions): Promise<FileU
 
   const ready = options.registry.expect(
     options.transferId,
-    Math.max(0, (options.deadlineAt ?? Date.now() + 30_000) - Date.now()),
+    Math.max(0, (options.deadlineAt ?? Date.now() + 100_000) - Date.now()),
   )
   // 提前挂上观察者：登记失败时 ready 会被拒绝，没人观察就会变成 unhandled rejection
   const readyObserved = ready.catch(() => {})
@@ -377,7 +377,7 @@ export async function uploadFileStream(
 
   const ready = options.registry.expect(
     options.transferId,
-    Math.max(0, (options.deadlineAt ?? Date.now() + 30_000) - Date.now()),
+    Math.max(0, (options.deadlineAt ?? Date.now() + 100_000) - Date.now()),
   )
   const readyObserved = ready.catch(() => {})
   try {

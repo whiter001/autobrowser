@@ -615,7 +615,7 @@ ${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}
           items,
         };
       })()`,
-      // 滚动采集可能远超默认 25s（maxScrolls * pauseMs），显式放宽 evaluate 上限避免被掐断
+      // 滚动采集可能远超默认 60s（maxScrolls * pauseMs），显式放宽 evaluate 上限避免被掐断
       withFrameSelectorOptions(frameSelector, { timeoutMs: maxScrolls * pauseMs + 60_000 }),
     )
 

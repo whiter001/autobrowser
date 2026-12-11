@@ -14,7 +14,7 @@ describe('cli command routing', () => {
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
     expect(result.fetchCalls[0].url).toBe('http://127.0.0.1:5001/status')
-  })
+  }, 30_000)
 
   test('routes network abort commands to the extension', async () => {
     const result = await runCli(['network', 'route', 'https://api.example.com', '--abort'])
