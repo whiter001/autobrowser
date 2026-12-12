@@ -152,17 +152,42 @@ function Get-FileSha256 {
     return (Get-FileHash -Path $Path -Algorithm SHA256).Hash.ToLower()
 }
 
-# 取得目标二进制的全部硬链接路径。
-# bun.exe / bunx.exe / node_modules\.bin\bun.exe 常常是同一个文件的多个硬链接，
-# 进程只要从其中任意一个路径启动，就会锁住 ~/.bun/bin/bun.exe 这个文件对象；
+function Test-IsWindowsPlatform {
+    return [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([System.Runtime.InteropServices.OSPlatform]::Windows)
+}
+
+# 取得目标二进制的全部同类入口路径。
+# Windows 上 bun.exe / bunx.exe / node_modules\.bin\bun.exe 常常是同一个文件的多个硬链接；
+# POSIX 上 bunx 是指向 bun 的符号链接。进程只要从其中任意一个路径启动，就会锁住目标文件对象，
 # 此时按“可执行文件路径字符串是否等于目标路径”来匹配会漏掉它们。
 function Get-BunHardlinkPaths {
     param([string]$BunPath)
 
     $target = [System.IO.Path]::GetFullPath($BunPath)
-    $drive = $target.Substring(0, 2)
     $paths = @()
 
+    if (-not (Test-IsWindowsPlatform)) {
+        # POSIX：bunx 通常是指向 bun 的符号链接，经由 bunx 启动的进程同样锁住目标文件，
+        # 覆盖安装前必须把这些入口一并纳入匹配。
+        $dir = [System.IO.Path]::GetDirectoryName($target)
+        try {
+            foreach ($item in (Get-ChildItem -Path $dir -ErrorAction SilentlyContinue)) {
+                if ($item.LinkType -ne 'SymbolicLink') { continue }
+                try {
+                    if ([System.IO.Path]::GetFullPath((Get-Item $item.FullName -Force).Target) -eq $target) {
+                        $paths += $item.FullName
+                    }
+                }
+                catch { continue }
+            }
+        }
+        catch { }
+
+        if ($paths.Count -eq 0) { $paths = @($target) }
+        return $paths
+    }
+
+    $drive = $target.Substring(0, 2)
     try {
         foreach ($line in (& fsutil hardlink list $BunPath 2>$null)) {
             $text = "$line".Trim()
@@ -188,19 +213,57 @@ function Get-BunLockingProcesses {
 
     $linkPaths = Get-BunHardlinkPaths -BunPath $BunPath
     $result = @()
-    foreach ($proc in (Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
-        if (-not $proc.ExecutablePath) { continue }
-        try {
-            $exe = [System.IO.Path]::GetFullPath($proc.ExecutablePath)
+
+    if (Test-IsWindowsPlatform) {
+        foreach ($proc in (Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
+            if (-not $proc.ExecutablePath) { continue }
+            try {
+                $exe = [System.IO.Path]::GetFullPath($proc.ExecutablePath)
+            }
+            catch { continue }
+            foreach ($link in $linkPaths) {
+                if ($exe -eq $link) {
+                    $result += $proc
+                    break
+                }
+            }
         }
-        catch { continue }
-        foreach ($link in $linkPaths) {
-            if ($exe -eq $link) {
-                $result += $proc
-                break
+        return $result
+    }
+
+    # POSIX 没有 Get-CimInstance（Windows-only）。改用 ps 的 comm 字段匹配可执行文件全路径，
+    # 再用 lsof 兜底：进程把该二进制作为 txt 映射时会持有文件句柄，覆盖写入会直接 EBUSY。
+    $seen = @{}
+    try {
+        foreach ($line in (& ps -Ao pid=,comm= 2>$null)) {
+            if ($line -notmatch '^\s*(\d+)\s+(.+)$') { continue }
+            $procId = [int]$Matches[1]
+            $exe = $Matches[2].Trim()
+            if (-not $exe) { continue }
+            foreach ($link in $linkPaths) {
+                if ($exe -eq $link) {
+                    if (-not $seen.ContainsKey($procId)) {
+                        $seen[$procId] = $true
+                        $result += [pscustomobject]@{ ProcessId = $procId; ExecutablePath = $exe; CommandLine = $exe }
+                    }
+                    break
+                }
             }
         }
     }
+    catch { }
+
+    try {
+        foreach ($pidText in (& lsof -t -- $BunPath 2>$null)) {
+            $procId = 0
+            if (-not [int]::TryParse(("$pidText").Trim(), [ref]$procId)) { continue }
+            if ($seen.ContainsKey($procId)) { continue }
+            $seen[$procId] = $true
+            $result += [pscustomobject]@{ ProcessId = $procId; ExecutablePath = $BunPath; CommandLine = $BunPath }
+        }
+    }
+    catch { }
+
     return $result
 }
 
@@ -213,7 +276,8 @@ function Stop-BunLockingProcesses {
     if (-not $procs) { return 0 }
 
     foreach ($proc in $procs) {
-        Write-Info "停止占用进程 PID $($proc.ProcessId): $(($proc.CommandLine -split ' ')[0])"
+        $cmd = if ($proc.CommandLine) { ($proc.CommandLine -split ' ')[0] } else { $proc.ExecutablePath }
+        Write-Info "停止占用进程 PID $($proc.ProcessId): $cmd"
         try {
             Stop-Process -Id $proc.ProcessId -Force -ErrorAction Stop
         }
