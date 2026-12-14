@@ -156,8 +156,8 @@ export const HELP_ROOT: HelpNode = helpNode(
     ),
     helpNode(
       'extension',
-      '列出已安装扩展、查看扩展版本/构建信息、重新加载代码，或仅重建 relay 连接。重新加载/重连在收到确认后异步执行；请用 status 确认是否恢复。',
-      'autobrowser extension <list|info|reload|reconnect>',
+      '列出已安装扩展、查看扩展版本/构建信息、启用或禁用其他扩展、重新加载代码，或仅重建 relay 连接。重新加载/重连在收到确认后异步执行；请用 status 确认是否恢复。',
+      'autobrowser extension <list|info|reload|reconnect|enable|disable> [extension-id]',
       [
         '仅适用于 Chromium 扩展；无需标签页或 frame 目标。',
         '确认消息只报告 reloading/reconnecting 与 reconnectExpected，并不代表已经恢复。稍等片刻后运行 autobrowser status，再用 extension info 确认版本/构建。',
@@ -183,6 +183,16 @@ export const HELP_ROOT: HelpNode = helpNode(
           'reconnect',
           '仅重建 relay 连接，不重新加载代码；在收到确认后执行。用 status 确认结果。',
           'autobrowser extension reconnect',
+        ),
+        helpNode(
+          'enable',
+          '启用一个已安装的扩展。用 extension list 获取 extension-id；浏览器可能显示原生确认 UI。启用已是启用状态的扩展是幂等的。',
+          'autobrowser extension enable <extension-id>',
+        ),
+        helpNode(
+          'disable',
+          '禁用一个已安装的扩展。用 extension list 获取 extension-id；浏览器可能显示原生确认 UI。不能禁用 autobrowser 自身，需要时请在 chrome://extensions 或 edge://extensions 手动处理。',
+          'autobrowser extension disable <extension-id>',
         ),
       ],
     ),

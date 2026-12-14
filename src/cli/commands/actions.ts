@@ -55,7 +55,7 @@ export const COMMAND_ACTIONS = {
   script: { actions: ['add', 'list', 'remove'] },
   keyboard: { actions: ['type', 'inserttext', 'keydown', 'keyup'] },
   webmcp: { actions: ['list', 'call'] },
-  extension: { actions: ['list', 'info', 'reload', 'reconnect'] },
+  extension: { actions: ['list', 'info', 'reload', 'reconnect', 'enable', 'disable'] },
   skill: { actions: ['sync', 'status'] },
   tab: { actions: ['list', 'new', 'attach', 'detach', 'select', 'close', 'mark', 'unmark'] },
   workspace: {

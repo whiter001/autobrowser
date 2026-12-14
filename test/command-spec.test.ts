@@ -103,13 +103,30 @@ describe('command specs', () => {
     for (const action of ['list', 'info', 'reload', 'reconnect']) {
       expect(() => validateCommandArgs('extension', { action })).not.toThrow()
     }
+    for (const action of ['enable', 'disable']) {
+      expect(() =>
+        validateCommandArgs('extension', { action, extensionId: 'other-extension' }),
+      ).not.toThrow()
+      // enable/disable 必须带非空字符串 extensionId
+      for (const extensionId of [undefined, null, '', '   ', 123]) {
+        expect(() => validateCommandArgs('extension', { action, extensionId })).toThrow(
+          'invalid command arguments for extension:',
+        )
+      }
+    }
+    expect(() => validateCommandArgs('extension', { action: 'enable', extensionId: 123 })).toThrow(
+      'extensionId must be a string',
+    )
+    expect(() => validateCommandArgs('extension', { action: 'enable', extensionId: '  ' })).toThrow(
+      'extensionId must be a non-empty string',
+    )
     for (const action of [undefined, null, '', 123, 'restart', 'reload ']) {
       expect(() => validateCommandArgs('extension', { action })).toThrow(
         'invalid command arguments for extension:',
       )
     }
     expect(() => validateCommandArgs('extension', { action: 'restart' })).toThrow(
-      'action must be list, info, reload or reconnect',
+      'action must be list, info, reload, reconnect, enable or disable',
     )
   })
 

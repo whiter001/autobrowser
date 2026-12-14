@@ -9,6 +9,7 @@
 - `version` / `--version`
 - `connect`
 - `extension list` / `extension info` / `extension reload` / `extension reconnect`
+- `extension enable <extension-id>` / `extension disable <extension-id>` — 用 `extension list` 获取 id；浏览器可能显示原生确认 UI；不能禁用 autobrowser 自身
 - `open <url>` / `goto <url>` / `navigate <url>`（`navigate` 是 `goto` 的等价别名；均可加 `--wait-for url <pattern>|selector <css>`）
 - `back` / `forward` / `reload [--wait-for url <pattern>|selector <sel>]`
 - `tab list` / `tab new <url> [--wait-until <mode>] [--wait-for url <pattern>|selector <css>]` / `tab select <tN>` / `tab close [tN]`

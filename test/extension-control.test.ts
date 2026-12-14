@@ -41,6 +41,8 @@ describe('extension control', () => {
       reconnect: () => {
         throw new Error('unexpected reconnect')
       },
+      selfId: 'test-extension',
+      setEnabled: async () => {},
       schedule: () => {
         throw new Error('unexpected schedule')
       },
@@ -58,6 +60,8 @@ describe('extension control', () => {
       reconnect: () => {
         throw new Error('unexpected reconnect')
       },
+      selfId: 'test-extension',
+      setEnabled: async () => {},
       schedule: () => {
         throw new Error('unexpected schedule')
       },
@@ -78,6 +82,8 @@ describe('extension control', () => {
         reconnect: () => {
           events.push('reconnect')
         },
+        selfId: 'test-extension',
+        setEnabled: async () => {},
         schedule: (callback, delayMs) => scheduled.push({ callback, delayMs }),
       })
 
@@ -111,6 +117,8 @@ describe('extension control', () => {
             list,
             reload: callback,
             reconnect: callback,
+            selfId: 'test-extension',
+            setEnabled: async () => {},
             schedule: (scheduled) => {
               run = scheduled
             },
@@ -131,6 +139,73 @@ describe('extension control', () => {
     }
   }
 
+  for (const [action, enabled] of [
+    ['enable', true],
+    ['disable', false],
+  ] as const) {
+    test(`${action} forwards the id and enabled flag and returns the applied state`, async () => {
+      const calls: Array<{ extensionId: string; enabled: boolean }> = []
+      const control = createExtensionControl({
+        info,
+        list,
+        reload: () => {},
+        reconnect: () => {},
+        selfId: 'test-extension',
+        setEnabled: (extensionId, value) => {
+          calls.push({ extensionId, enabled: value })
+        },
+      })
+
+      expect(await control.setEnabled('other-extension', enabled)).toEqual({
+        id: 'other-extension',
+        enabled,
+      })
+      expect(calls).toEqual([{ extensionId: 'other-extension', enabled }])
+    })
+  }
+
+  test('rejects disabling autobrowser itself without calling the management API', async () => {
+    let called = false
+    const control = createExtensionControl({
+      info,
+      list,
+      reload: () => {},
+      reconnect: () => {},
+      selfId: 'test-extension',
+      setEnabled: () => {
+        called = true
+      },
+    })
+
+    await expect(control.setEnabled('test-extension', false)).rejects.toMatchObject({
+      code: 'EXTENSION_SELF_DISABLE',
+      message: 'cannot disable the autobrowser extension itself',
+      suggestedAction:
+        'Use chrome://extensions or edge://extensions to manage the autobrowser extension manually.',
+    })
+    expect(called).toBe(false)
+  })
+
+  test('enabling autobrowser itself behaves like an ordinary idempotent operation', async () => {
+    const calls: Array<{ extensionId: string; enabled: boolean }> = []
+    const control = createExtensionControl({
+      info,
+      list,
+      reload: () => {},
+      reconnect: () => {},
+      selfId: 'test-extension',
+      setEnabled: (extensionId, enabled) => {
+        calls.push({ extensionId, enabled })
+      },
+    })
+
+    expect(await control.setEnabled('test-extension', true)).toEqual({
+      id: 'test-extension',
+      enabled: true,
+    })
+    expect(calls).toEqual([{ extensionId: 'test-extension', enabled: true }])
+  })
+
   test('uses a deferred timer by default', async () => {
     const calls: string[] = []
     const control = createExtensionControl({
@@ -140,6 +215,8 @@ describe('extension control', () => {
         calls.push('reload')
       },
       reconnect: () => {},
+      selfId: 'test-extension',
+      setEnabled: async () => {},
     })
     expect(control.reload()).toEqual({ reloading: true, reconnectExpected: true })
     expect(calls).toEqual([])

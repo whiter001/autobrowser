@@ -42,18 +42,19 @@ async function runExtension(args: string[]) {
   const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (_url, init) => {
     const request = JSON.parse(String(init?.body))
     requests.push(request)
-    return Response.json({
-      ok: true,
-      result:
-        request.args.action === 'list'
-          ? installedExtensions
-          : request.args.action === 'info'
-            ? extensionInfo
+    const action = request.args.action
+    const result =
+      action === 'list'
+        ? installedExtensions
+        : action === 'info'
+          ? extensionInfo
+          : action === 'enable' || action === 'disable'
+            ? { id: request.args.extensionId, enabled: action === 'enable' }
             : {
-                [request.args.action === 'reload' ? 'reloading' : 'reconnecting']: true,
+                [action === 'reload' ? 'reloading' : 'reconnecting']: true,
                 reconnectExpected: true,
-              },
-    })
+              }
+    return Response.json({ ok: true, result })
   }) as typeof fetch)
   const stdoutSpy = spyOn(process.stdout, 'write').mockImplementation((chunk) => {
     stdout.push(String(chunk))
@@ -110,6 +111,23 @@ describe('cli extension command', () => {
     })
   }
 
+  for (const [action, enabled] of [
+    ['enable', true],
+    ['disable', false],
+  ] as const) {
+    test(`forwards ${action} with the extension id and writes the applied state`, async () => {
+      const result = await runExtension([action, 'other-extension'])
+      expect(result.code).toBe(0)
+      expect(result.requests).toEqual([
+        { command: 'extension', args: { action, extensionId: 'other-extension' } },
+      ])
+      expect(JSON.parse(result.stdout)).toEqual({
+        ok: true,
+        result: { id: 'other-extension', enabled },
+      })
+    })
+  }
+
   test('forwards list without ambient targets and writes the full extension array', async () => {
     const result = await runExtension(['list'])
     expect(result.code).toBe(0)
@@ -126,7 +144,15 @@ describe('cli extension command', () => {
     expect(printHelp(['extension'])).toContain('能力协商')
   })
 
-  for (const args of [[], ['restart'], ['list', 'extra'], ['reload', 'extra'], ['info', 'extra']]) {
+  for (const args of [
+    [],
+    ['restart'],
+    ['list', 'extra'],
+    ['reload', 'extra'],
+    ['info', 'extra'],
+    ['enable', 'other-extension', 'extra'],
+    ['disable', 'other-extension', 'extra'],
+  ]) {
     test(`rejects invalid arguments ${JSON.stringify(args)} without forwarding`, async () => {
       const result = await runExtension(args)
       expect(result.code).toBe(1)
@@ -137,10 +163,29 @@ describe('cli extension command', () => {
     })
   }
 
+  for (const action of ['enable', 'disable']) {
+    test(`rejects ${action} without an extension id`, async () => {
+      const result = await runExtension([action])
+      expect(result.code).toBe(1)
+      expect(result.requests).toEqual([])
+      expect(result.stdout + result.stderr).toContain(
+        `missing extension id for extension ${action}`,
+      )
+    })
+  }
+
   test('help explains code reload, relay reconnect and recovery confirmation', () => {
     expect(printHelp(['extension'])).toContain('在收到确认后异步执行')
     expect(printHelp(['extension', 'reload'])).toContain('重新加载扩展代码')
     expect(printHelp(['extension', 'reconnect'])).toContain('不重新加载代码')
     expect(printHelp(['extension', 'reload'])).toContain('status')
+  })
+
+  test('help explains enabling/disabling extensions and the self-disable guard', () => {
+    expect(printHelp(['extension'])).toContain('enable')
+    expect(printHelp(['extension'])).toContain('disable')
+    expect(printHelp(['extension', 'enable'])).toContain('extension list')
+    expect(printHelp(['extension', 'enable'])).toContain('原生确认 UI')
+    expect(printHelp(['extension', 'disable'])).toContain('不能禁用 autobrowser 自身')
   })
 })

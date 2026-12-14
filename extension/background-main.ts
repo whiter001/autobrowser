@@ -194,6 +194,8 @@ const extensionControl = createExtensionControl({
   list: () => chrome.management.getAll(),
   reload: () => chrome.runtime.reload(),
   reconnect: () => connection.reconnect(),
+  selfId: chrome.runtime.id,
+  setEnabled: (extensionId, enabled) => chrome.management.setEnabled(extensionId, enabled),
 })
 
 const commandRouter = createCommandRouter({

@@ -127,6 +127,7 @@ export function createMinimalRouter(overrides?: {
   const videoCalls: Array<{ action: string; args: unknown[] }> = []
   const webmcpCalls: Array<{ action: string; args: unknown[] }> = []
   const addScriptCalls: Array<{ source: string; options?: Record<string, unknown> }> = []
+  const extensionEnabledCalls: Array<{ extensionId: string; enabled: boolean }> = []
 
   const state = {
     targeting: {
@@ -160,6 +161,10 @@ export function createMinimalRouter(overrides?: {
       list: async () => [],
       reload: () => ({ reloading: true, reconnectExpected: true }),
       reconnect: () => ({ reconnecting: true, reconnectExpected: true }),
+      setEnabled: async (extensionId: string, enabled: boolean) => {
+        extensionEnabledCalls.push({ extensionId, enabled })
+        return { id: extensionId, enabled }
+      },
     },
     pageInput: {
       navigateTo:
@@ -532,6 +537,7 @@ export function createMinimalRouter(overrides?: {
     videoCalls,
     webmcpCalls,
     addScriptCalls,
+    extensionEnabledCalls,
   }
 }
 
@@ -1222,7 +1228,7 @@ describe('command router recovery control plane', () => {
       entered = resolve
     })
     let targetCalls = 0
-    const { router, state } = createMinimalRouter({
+    const { router, state, extensionEnabledCalls } = createMinimalRouter({
       getTargetTab: async () => {
         targetCalls += 1
         return { id: 1 }
@@ -1258,10 +1264,25 @@ describe('command router recovery control plane', () => {
         userAgent: 'test-browser',
         meta: EMPTY_META,
       })
+      for (const [action, enabled] of [
+        ['enable', true],
+        ['disable', false],
+      ] as const) {
+        expect(
+          await router.handleCommand({
+            command: 'extension',
+            args: { action, extensionId: 'other-extension' },
+          }),
+        ).toEqual({ id: 'other-extension', enabled, meta: EMPTY_META })
+      }
+      expect(extensionEnabledCalls).toEqual([
+        { extensionId: 'other-extension', enabled: true },
+        { extensionId: 'other-extension', enabled: false },
+      ])
       expect(targetCalls).toBe(callsBefore)
       await expect(
         router.handleCommand({ command: 'extension', args: { action: 'restart' } }),
-      ).rejects.toThrow('action must be list, info, reload or reconnect')
+      ).rejects.toThrow('action must be list, info, reload, reconnect, enable or disable')
     } finally {
       router.cancelCommand('extension-stuck')
       await stuck.catch(() => {})

@@ -588,10 +588,14 @@ function validateCommandArgsShape(command: string, args: unknown): void {
   switch (command) {
     case 'extension': {
       const action = readStringField(normalizedArgs, 'action', command)
+      if (action === 'enable' || action === 'disable') {
+        readStringField(normalizedArgs, 'extensionId', command)
+        return
+      }
       if (action !== 'list' && action !== 'info' && action !== 'reload' && action !== 'reconnect') {
         throw createCommandArgsValidationError(
           command,
-          'action must be list, info, reload or reconnect',
+          'action must be list, info, reload, reconnect, enable or disable',
           {
             field: 'action',
             value: action,

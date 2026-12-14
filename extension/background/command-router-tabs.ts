@@ -169,8 +169,14 @@ export function createTabsCommandHandler({
         if (action === 'info') return await extensionControl.info()
         if (action === 'reload') return extensionControl.reload()
         if (action === 'reconnect') return extensionControl.reconnect()
+        if (action === 'enable') {
+          return await extensionControl.setEnabled(readStringArg(args, 'extensionId'), true)
+        }
+        if (action === 'disable') {
+          return await extensionControl.setEnabled(readStringArg(args, 'extensionId'), false)
+        }
         throw new Error(
-          `unsupported extension action: ${action} (expected list|info|reload|reconnect)`,
+          `unsupported extension action: ${action} (expected list|info|reload|reconnect|enable|disable)`,
         )
       case 'status':
         return {

@@ -6,6 +6,18 @@ const handleExtension = createActionCommand({
   helpPath: ['extension'],
   allowed: COMMAND_ACTIONS.extension.actions,
   handle: async (rest, context, action) => {
+    // enable/disable 只接受单个非空位置参数 extensionId；其余 action 仍不带参数。
+    if (action === 'enable' || action === 'disable') {
+      const extensionId = rest[0]
+      if (!extensionId) {
+        return throwCommandError(`missing extension id for extension ${action}`)
+      }
+      if (rest.length > 1) {
+        return throwCommandError(`unexpected argument for extension ${action}: ${rest[1]}`)
+      }
+      await requestAndWrite(context, 'extension', { action, extensionId })
+      return 0
+    }
     if (rest.length)
       return throwCommandError(`unexpected argument for extension ${action}: ${rest[0]}`)
     await requestAndWrite(context, 'extension', { action })
