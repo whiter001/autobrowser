@@ -156,14 +156,19 @@ export const HELP_ROOT: HelpNode = helpNode(
     ),
     helpNode(
       'extension',
-      '查看扩展版本/构建信息、重新加载代码，或仅重建 relay 连接。重新加载/重连在收到确认后异步执行；请用 status 确认是否恢复。',
-      'autobrowser extension <info|reload|reconnect>',
+      '列出已安装扩展、查看扩展版本/构建信息、重新加载代码，或仅重建 relay 连接。重新加载/重连在收到确认后异步执行；请用 status 确认是否恢复。',
+      'autobrowser extension <list|info|reload|reconnect>',
       [
         '仅适用于 Chromium 扩展；无需标签页或 frame 目标。',
         '确认消息只报告 reloading/reconnecting 与 reconnectExpected，并不代表已经恢复。稍等片刻后运行 autobrowser status，再用 extension info 确认版本/构建。',
         '能力协商用于确认特性兼容性；版本/构建信息仅用于诊断。',
       ],
       [
+        helpNode(
+          'list',
+          '列出当前浏览器 profile 已安装的全部 Chrome/Edge 扩展（包括禁用项），result 为 chrome.management.ExtensionInfo 原始数组，不裁剪字段。',
+          'autobrowser extension list',
+        ),
         helpNode(
           'info',
           '显示 extensionId、version、buildTime、commit 和 userAgent。缺失或无效的构建元数据为 null；version 始终取自 manifest。`autobrowser version` 在版本一致时会用 info 比较 commit。',

@@ -165,10 +165,13 @@ export function createTabsCommandHandler({
         throw new Error(`unsupported workspace action: ${action}`)
       }
       case 'extension':
+        if (action === 'list') return await extensionControl.list()
         if (action === 'info') return await extensionControl.info()
         if (action === 'reload') return extensionControl.reload()
         if (action === 'reconnect') return extensionControl.reconnect()
-        throw new Error(`unsupported extension action: ${action} (expected info|reload|reconnect)`)
+        throw new Error(
+          `unsupported extension action: ${action} (expected list|info|reload|reconnect)`,
+        )
       case 'status':
         return {
           connected: true,

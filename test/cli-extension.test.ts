@@ -13,6 +13,25 @@ const extensionInfo = {
   userAgent: 'test-browser',
 }
 
+const installedExtensions = [
+  {
+    id: 'test-extension',
+    name: 'autobrowser bridge',
+    version: '0.1.3',
+    enabled: true,
+    mayDisable: true,
+    type: 'extension',
+  },
+  {
+    id: 'disabled-extension',
+    name: 'disabled sample',
+    version: '2.0.0',
+    enabled: false,
+    mayDisable: true,
+    type: 'extension',
+  },
+]
+
 async function runExtension(args: string[]) {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-cli-extension-'))
   const previousHome = process.env.AUTOBROWSER_HOME
@@ -26,12 +45,14 @@ async function runExtension(args: string[]) {
     return Response.json({
       ok: true,
       result:
-        request.args.action === 'info'
-          ? extensionInfo
-          : {
-              [request.args.action === 'reload' ? 'reloading' : 'reconnecting']: true,
-              reconnectExpected: true,
-            },
+        request.args.action === 'list'
+          ? installedExtensions
+          : request.args.action === 'info'
+            ? extensionInfo
+            : {
+                [request.args.action === 'reload' ? 'reloading' : 'reconnecting']: true,
+                reconnectExpected: true,
+              },
     })
   }) as typeof fetch)
   const stdoutSpy = spyOn(process.stdout, 'write').mockImplementation((chunk) => {
@@ -89,6 +110,13 @@ describe('cli extension command', () => {
     })
   }
 
+  test('forwards list without ambient targets and writes the full extension array', async () => {
+    const result = await runExtension(['list'])
+    expect(result.code).toBe(0)
+    expect(result.requests).toEqual([{ command: 'extension', args: { action: 'list' } }])
+    expect(JSON.parse(result.stdout)).toEqual({ ok: true, result: installedExtensions })
+  })
+
   test('forwards info without ambient targets and writes the version/build result', async () => {
     const result = await runExtension(['info'])
     expect(result.code).toBe(0)
@@ -98,7 +126,7 @@ describe('cli extension command', () => {
     expect(printHelp(['extension'])).toContain('能力协商')
   })
 
-  for (const args of [[], ['restart'], ['reload', 'extra'], ['info', 'extra']]) {
+  for (const args of [[], ['restart'], ['list', 'extra'], ['reload', 'extra'], ['info', 'extra']]) {
     test(`rejects invalid arguments ${JSON.stringify(args)} without forwarding`, async () => {
       const result = await runExtension(args)
       expect(result.code).toBe(1)

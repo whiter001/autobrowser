@@ -100,7 +100,7 @@ describe('command specs', () => {
   test('validates extension actions without ambient tab or frame targeting', () => {
     expect(commandSupportsTabTarget('extension')).toBe(false)
     expect(commandSupportsFrameTarget('extension')).toBe(false)
-    for (const action of ['info', 'reload', 'reconnect']) {
+    for (const action of ['list', 'info', 'reload', 'reconnect']) {
       expect(() => validateCommandArgs('extension', { action })).not.toThrow()
     }
     for (const action of [undefined, null, '', 123, 'restart', 'reload ']) {
@@ -109,7 +109,7 @@ describe('command specs', () => {
       )
     }
     expect(() => validateCommandArgs('extension', { action: 'restart' })).toThrow(
-      'action must be info, reload or reconnect',
+      'action must be list, info, reload or reconnect',
     )
   })
 

@@ -191,6 +191,7 @@ const extensionControl = createExtensionControl({
       diagnostics: (stored?.[CONNECTION_DIAGNOSTICS_STORAGE_KEY] as DiagnosticsState) || null,
     }
   },
+  list: () => chrome.management.getAll(),
   reload: () => chrome.runtime.reload(),
   reconnect: () => connection.reconnect(),
 })

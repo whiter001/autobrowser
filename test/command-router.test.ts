@@ -157,6 +157,7 @@ export function createMinimalRouter(overrides?: {
         commit: null,
         userAgent: 'test-browser',
       }),
+      list: async () => [],
       reload: () => ({ reloading: true, reconnectExpected: true }),
       reconnect: () => ({ reconnecting: true, reconnectExpected: true }),
     },
@@ -1260,7 +1261,7 @@ describe('command router recovery control plane', () => {
       expect(targetCalls).toBe(callsBefore)
       await expect(
         router.handleCommand({ command: 'extension', args: { action: 'restart' } }),
-      ).rejects.toThrow('action must be info, reload or reconnect')
+      ).rejects.toThrow('action must be list, info, reload or reconnect')
     } finally {
       router.cancelCommand('extension-stuck')
       await stuck.catch(() => {})

@@ -8,7 +8,7 @@
 - `status`
 - `version` / `--version`
 - `connect`
-- `extension info` / `extension reload` / `extension reconnect`
+- `extension list` / `extension info` / `extension reload` / `extension reconnect`
 - `open <url>` / `goto <url>` / `navigate <url>`（`navigate` 是 `goto` 的等价别名；均可加 `--wait-for url <pattern>|selector <css>`）
 - `back` / `forward` / `reload [--wait-for url <pattern>|selector <sel>]`
 - `tab list` / `tab new <url> [--wait-until <mode>] [--wait-for url <pattern>|selector <css>]` / `tab select <tN>` / `tab close [tN]`

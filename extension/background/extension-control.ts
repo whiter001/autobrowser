@@ -12,6 +12,7 @@ export interface ExtensionInfo {
 
 interface ExtensionControlDependencies {
   info: () => Promise<ExtensionInfo>
+  list: () => Promise<chrome.management.ExtensionInfo[]>
   reload: () => void | Promise<void>
   reconnect: () => void | Promise<void>
   schedule?: (callback: () => void, delayMs: number) => unknown
@@ -19,15 +20,17 @@ interface ExtensionControlDependencies {
 
 export interface ExtensionControlDomain {
   info: () => Promise<ExtensionInfo>
+  list: () => Promise<chrome.management.ExtensionInfo[]>
   reload: () => { reloading: true; reconnectExpected: true }
   reconnect: () => { reconnecting: true; reconnectExpected: true }
 }
 
 /**
- * 创建扩展自身的控制能力：版本信息、重载与重连。
+ * 创建扩展自身的控制能力：版本信息、已安装扩展清单、重载与重连。
  */
 export function createExtensionControl({
   info,
+  list,
   reload,
   reconnect,
   schedule = (callback, delayMs) => setTimeout(callback, delayMs),
@@ -46,6 +49,9 @@ export function createExtensionControl({
   return {
     async info() {
       return await info()
+    },
+    async list() {
+      return await list()
     },
     reload() {
       defer('reload', reload)
