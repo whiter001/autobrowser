@@ -363,6 +363,37 @@ function readInputStepArgs(value: unknown): Record<string, unknown> | null {
   return isRecord(value.args) ? value.args : {}
 }
 
+type BatchStepRecord = Record<string, unknown>
+
+/** 单次 handleBatch 内复用的步骤转换缓存；key 是逻辑索引路径，命中后同一逻辑步骤只写一次。 */
+type BatchOutputCache = Map<string, Promise<BatchStepRecord>>
+
+function readBatchResponseStepIndex(stepResult: BatchStepRecord): number | null {
+  const rawIndex = stepResult.index
+  return typeof rawIndex === 'number' && Number.isInteger(rawIndex) && rawIndex >= 1
+    ? rawIndex
+    : null
+}
+
+function appendBatchLogicalPath(parentPath: string, index: number): string {
+  return parentPath ? `${parentPath}.${index}` : String(index)
+}
+
+function buildBatchStepCacheKey(
+  logicalPath: string,
+  stepResult: BatchStepRecord,
+  inputStep: unknown,
+): string {
+  const command =
+    readInputStepCommand(inputStep) ??
+    (typeof stepResult.command === 'string' ? stepResult.command.trim() : '')
+  const id =
+    isRecord(inputStep) && typeof inputStep.id === 'string' && inputStep.id.trim()
+      ? inputStep.id.trim()
+      : ''
+  return id ? `${logicalPath}|${command}|${id}` : `${logicalPath}|${command}`
+}
+
 /**
  * 响应步骤按 1 起算的 index 对齐输入步骤；命令不一致时不猜测，保持响应原样。
  * 嵌套 batch 的输入步骤仍是原始 JSON（可能是字符串或对象），这里按需读取。
@@ -372,11 +403,8 @@ function resolveInputStepForResult(
   inputSteps: readonly unknown[],
   position: number,
 ): unknown {
-  const rawIndex = result.index
-  const index =
-    typeof rawIndex === 'number' && Number.isInteger(rawIndex) && rawIndex >= 1
-      ? rawIndex - 1
-      : position
+  const responseIndex = readBatchResponseStepIndex(result)
+  const index = responseIndex === null ? position : responseIndex - 1
   const inputStep = inputSteps[index]
   const resultCommand = typeof result.command === 'string' ? result.command.trim() : null
   if (!resultCommand || readInputStepCommand(inputStep) !== resultCommand) {
@@ -385,27 +413,40 @@ function resolveInputStepForResult(
   return inputStep
 }
 
-type BatchStepRecord = Record<string, unknown>
-
 /** 统一转换容器内的 steps 与 failedStep；成功结果与失败详情共用同一递归遍历。 */
 async function persistBatchContainer(
   container: BatchStepRecord,
   inputSteps: readonly unknown[],
   context: CommandContext,
+  cache: BatchOutputCache,
+  parentPath: string,
 ): Promise<BatchStepRecord> {
   const next: BatchStepRecord = { ...container }
 
   if (Array.isArray(container.steps)) {
-    next.steps = await persistBatchScreenshotOutputs(container.steps, inputSteps, context)
+    next.steps = await persistBatchScreenshotOutputs(
+      container.steps,
+      inputSteps,
+      context,
+      cache,
+      parentPath,
+    )
   }
 
   // 扩展的失败详情同时回显 failedStep 副本；不转换它会让同一份 base64 从另一字段泄漏。
   if (isRecord(container.failedStep)) {
     const failedStep = container.failedStep
+    // failedStep 不在 steps 数组里，缺失响应 index 时按失败步骤在 steps 中的位置回退，
+    // 这样它与 steps 里的同一逻辑步骤共享语义路径和缓存 key，不会重复写盘。
+    const failedPosition =
+      Array.isArray(container.steps) && container.steps.length > 0 ? container.steps.length - 1 : 0
+    const failedIndex = readBatchResponseStepIndex(failedStep) ?? failedPosition + 1
     next.failedStep = await persistBatchStepScreenshotOutput(
       failedStep,
-      resolveInputStepForResult(failedStep, inputSteps, -1),
+      resolveInputStepForResult(failedStep, inputSteps, failedPosition),
       context,
+      cache,
+      appendBatchLogicalPath(parentPath, failedIndex),
     )
   }
 
@@ -416,6 +457,38 @@ async function persistBatchStepScreenshotOutput(
   stepResult: BatchStepRecord,
   inputStep: unknown,
   context: CommandContext,
+  cache: BatchOutputCache,
+  logicalPath: string,
+): Promise<BatchStepRecord> {
+  const cacheKey = buildBatchStepCacheKey(logicalPath, stepResult, inputStep)
+  const cached = cache.get(cacheKey)
+  if (cached) {
+    return cached
+  }
+
+  // 先存入 pending Promise，保证未来并发转换同一逻辑步骤时也只写一次。
+  const pending = transformBatchStepScreenshotOutput(
+    stepResult,
+    inputStep,
+    context,
+    cache,
+    logicalPath,
+  )
+  cache.set(cacheKey, pending)
+  try {
+    return await pending
+  } catch (error) {
+    cache.delete(cacheKey)
+    throw error
+  }
+}
+
+async function transformBatchStepScreenshotOutput(
+  stepResult: BatchStepRecord,
+  inputStep: unknown,
+  context: CommandContext,
+  cache: BatchOutputCache,
+  logicalPath: string,
 ): Promise<BatchStepRecord> {
   const command = readInputStepCommand(inputStep)
   const stepArgs = readInputStepArgs(inputStep)
@@ -457,7 +530,13 @@ async function persistBatchStepScreenshotOutput(
 
   if (command === 'batch' && Array.isArray(stepArgs.steps)) {
     if (response.ok === true && isRecord(response.result)) {
-      const result = await persistBatchContainer(response.result, stepArgs.steps, context)
+      const result = await persistBatchContainer(
+        response.result,
+        stepArgs.steps,
+        context,
+        cache,
+        logicalPath,
+      )
       return { ...stepResult, response: { ...response, result } }
     }
 
@@ -466,7 +545,13 @@ async function persistBatchStepScreenshotOutput(
       if (isRecord(details)) {
         const error = {
           ...response.error,
-          details: await persistBatchContainer(details, stepArgs.steps, context),
+          details: await persistBatchContainer(
+            details,
+            stepArgs.steps,
+            context,
+            cache,
+            logicalPath,
+          ),
         }
         return { ...stepResult, response: { ...response, error } }
       }
@@ -484,6 +569,8 @@ async function persistBatchScreenshotOutputs(
   responseSteps: unknown,
   inputSteps: readonly unknown[],
   context: CommandContext,
+  cache: BatchOutputCache,
+  parentPath: string,
 ): Promise<unknown> {
   if (!Array.isArray(responseSteps)) {
     return responseSteps
@@ -495,11 +582,14 @@ async function persistBatchScreenshotOutputs(
       transformed.push(rawStep)
       continue
     }
+    const logicalIndex = readBatchResponseStepIndex(rawStep) ?? position + 1
     transformed.push(
       await persistBatchStepScreenshotOutput(
         rawStep,
         resolveInputStepForResult(rawStep, inputSteps, position),
         context,
+        cache,
+        appendBatchLogicalPath(parentPath, logicalIndex),
       ),
     )
   }
@@ -519,6 +609,7 @@ async function persistBatchFailurePayload(
   payload: BatchFailureResponse,
   inputSteps: readonly unknown[],
   context: CommandContext,
+  cache: BatchOutputCache,
 ): Promise<BatchFailureResponse> {
   const details = isRecord(payload.error?.details) ? payload.error.details : null
   if (!details) {
@@ -529,7 +620,7 @@ async function persistBatchFailurePayload(
     ...payload,
     error: {
       ...payload.error,
-      details: await persistBatchContainer(details, inputSteps, context),
+      details: await persistBatchContainer(details, inputSteps, context, cache, ''),
     },
   }
 }
@@ -580,9 +671,16 @@ async function handleBatch(rest: string[], context: CommandContext): Promise<num
     }),
   )
 
+  const outputCache: BatchOutputCache = new Map()
+
   if (payload.ok === false) {
     const isInvalidArgs = payload.error?.code === 'INVALID_COMMAND_ARGS'
-    const failurePayload = await persistBatchFailurePayload(payload, input.steps, context)
+    const failurePayload = await persistBatchFailurePayload(
+      payload,
+      input.steps,
+      context,
+      outputCache,
+    )
     if (isInvalidArgs) {
       context.writeResult({ ...failurePayload })
       return 1
@@ -594,7 +692,13 @@ async function handleBatch(rest: string[], context: CommandContext): Promise<num
 
   const responseResult = isRecord(payload.result) ? payload.result : null
   if (responseResult && Array.isArray(responseResult.steps)) {
-    const result = await persistBatchContainer(responseResult, input.steps, context)
+    const result = await persistBatchContainer(
+      responseResult,
+      input.steps,
+      context,
+      outputCache,
+      '',
+    )
     context.writeResult({ ...payload, result })
     return 0
   }

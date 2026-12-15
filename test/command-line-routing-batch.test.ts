@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
+import * as fsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -119,6 +120,26 @@ function screenshotResult(
 
 async function expectFileBytes(filePath: string, bytes: Buffer) {
   expect(Buffer.compare(await readFile(filePath), bytes)).toBe(0)
+}
+
+/** 统计目标路径上的真实 writeFile 调用次数；替身透传原实现，保留真实落盘字节断言。 */
+async function countWritesToPath<T>(
+  targetPath: string,
+  action: () => Promise<T>,
+): Promise<{ result: T; writeCount: number }> {
+  const originalWriteFile = fsPromises.writeFile
+  let writeCount = 0
+  const spy = spyOn(fsPromises, 'writeFile').mockImplementation((async (...args: unknown[]) => {
+    if (String(args[0]) === targetPath) {
+      writeCount += 1
+    }
+    await (originalWriteFile as (...writeArgs: unknown[]) => Promise<void>)(...args)
+  }) as unknown as typeof fsPromises.writeFile)
+  try {
+    return { result: await action(), writeCount }
+  } finally {
+    spy.mockRestore()
+  }
 }
 
 function expectScreenshotPathResult(result: unknown, outputPath: string) {
@@ -466,35 +487,86 @@ describe('cli command routing', () => {
       },
     )
 
-    const result = await runBatch(
-      homeDir,
-      batchFile,
-      batchFetch({
-        ok: false,
-        error: {
-          message: 'batch step 1 failed: batch',
-          code: 'BATCH_STEP_FAILED',
-          details: {
-            steps: [nestedBatchStep],
-            failedStep: nestedBatchStep,
+    const { result, writeCount } = await countWritesToPath(outputPath, () =>
+      runBatch(
+        homeDir,
+        batchFile,
+        batchFetch({
+          ok: false,
+          error: {
+            message: 'batch step 1 failed: batch',
+            code: 'BATCH_STEP_FAILED',
+            details: {
+              steps: [nestedBatchStep],
+              failedStep: nestedBatchStep,
+            },
           },
-        },
-      }),
+        }),
+      ),
     )
 
     expect(result.exitCode).toBe(1)
+    expect(writeCount).toBe(1)
     await expectFileBytes(outputPath, screenshotBytes)
 
     const payload = JSON.parse(result.stdout)
     const nestedSteps = payload.result.steps[0].response.error.details.steps
     expectScreenshotPathResult(nestedSteps[0].response.result, outputPath)
-    expect(
-      payload.error.details.steps[0].response.error.details.steps[0].response.result.path,
-    ).toBe(outputPath)
+    expectScreenshotPathResult(
+      payload.error.details.steps[0].response.error.details.steps[0].response.result,
+      outputPath,
+    )
     const failedNestedDetails = payload.error.details.failedStep.response.error.details
     expectScreenshotPathResult(failedNestedDetails.steps[0].response.result, outputPath)
     expect(result.stdout).not.toContain(screenshotBase64)
     expect(result.stdout).not.toContain('data:image/png;base64')
+  })
+
+  test('batch writes once per logical step even when two steps share a screenshot path', async () => {
+    const { homeDir, batchFile } = await createBatchFixture('autobrowser-batch-same-path-')
+    const outputPath = path.join(homeDir, 'shared', 'x.png')
+    const firstBytes = Buffer.from('first-screenshot-bytes')
+    const secondBytes = Buffer.from('second-screenshot-bytes')
+    await writeBatchSteps(batchFile, [
+      {
+        command: 'screenshot',
+        args: { path: outputPath, format: 'png' },
+      },
+      {
+        command: 'screenshot',
+        args: { path: outputPath, format: 'png' },
+      },
+    ])
+
+    const { result, writeCount } = await countWritesToPath(outputPath, () =>
+      runBatch(
+        homeDir,
+        batchFile,
+        batchFetch({
+          ok: true,
+          result: {
+            steps: [
+              screenshotStep(1, { format: 'png' }, screenshotResult(firstBytes.toString('base64'))),
+              screenshotStep(
+                2,
+                { format: 'png' },
+                screenshotResult(secondBytes.toString('base64')),
+              ),
+            ],
+          },
+        }),
+      ),
+    )
+
+    expect(result.exitCode).toBe(0)
+    expect(writeCount).toBe(2)
+    await expectFileBytes(outputPath, secondBytes)
+
+    const payload = JSON.parse(result.stdout)
+    expectScreenshotPathResult(payload.result.steps[0].response.result, outputPath)
+    expectScreenshotPathResult(payload.result.steps[1].response.result, outputPath)
+    expect(result.stdout).not.toContain(firstBytes.toString('base64'))
+    expect(result.stdout).not.toContain(secondBytes.toString('base64'))
   })
 
   for (const badPath of ['', '   ', 123, null]) {
