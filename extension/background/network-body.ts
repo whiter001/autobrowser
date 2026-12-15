@@ -66,6 +66,8 @@ interface BodyFetchTask {
   done: Promise<void>
   finish: (error?: string) => void
   settled: boolean
+  /** 该任务是否仍占用本地并发表；超时和底层落地都只释放一次。 */
+  slotHeld: boolean
 }
 
 interface BodyCaptureStatus {
@@ -115,9 +117,14 @@ export function createBodyFetcher({
   function bodyUnavailable(
     record: NetworkRequestRecord,
     capture: HarCapture | null,
+    taskGeneration = generation,
   ): string | null {
     if (evictedRequests.has(record)) return 'request was evicted before body retrieval'
     if (record.redirectArchived) return 'redirect hop body is no longer available from CDP'
+    // 新 capture 开始后，旧 capture 的排队工作不能再启动；stop 等待 pending 期间
+    // generation 未变，当前 capture 的队列必须继续 drain。detail 传入 capture=null 不受限。
+    if (capture && taskGeneration !== generation)
+      return 'HAR capture was stopped before body retrieval'
     if (!shouldFetchBody(record, capture))
       return 'request is outside the HAR capture request window'
     if (typeof record.tabId !== 'number' || !record.requestId) return 'no live CDP request identity'
@@ -142,6 +149,18 @@ export function createBodyFetcher({
     for (const task of dropped) task.finish(circuitError())
   }
 
+  /** 释放任务占用的本地并发槽；定时器和底层 finally 都会调用，但只生效一次。 */
+  function releaseBodySlot(task: BodyFetchTask): void {
+    if (!task.slotHeld) return
+    task.slotHeld = false
+    activeBodyFetches -= 1
+  }
+
+  /** 任务仍是该 record 的当前尝试，且没有因逻辑超时等原因提前结束。 */
+  function isCurrentBodyTask(task: BodyFetchTask): boolean {
+    return !task.settled && bodyTasks.get(task.record) === task
+  }
+
   function pumpBodyQueue(): void {
     if (circuitReason) {
       tripCircuit(circuitReason)
@@ -149,7 +168,7 @@ export function createBodyFetcher({
     }
     for (let index = bodyQueue.length - 1; index >= 0; index -= 1) {
       const task = bodyQueue[index]!
-      const reason = bodyUnavailable(task.record, task.capture)
+      const reason = bodyUnavailable(task.record, task.capture, task.generation)
       if (task.settled || reason) {
         bodyQueue.splice(index, 1)
         task.finish(reason || undefined)
@@ -158,6 +177,7 @@ export function createBodyFetcher({
     while (activeBodyFetches < BODY_FETCH_CONCURRENCY && bodyQueue.length > 0) {
       const task = bodyQueue.shift()!
       activeBodyFetches += 1
+      task.slotHeld = true
       void runBodyFetch(task)
     }
   }
@@ -171,7 +191,7 @@ export function createBodyFetcher({
         { requestId: record.requestId },
       )
       // CDP 不支持流式截断；maxBodyBytes 只限制收到完整响应后的存储量。
-      if (!task.settled && !evictedRequests.has(record) && !record.redirectArchived) {
+      if (isCurrentBodyTask(task) && !evictedRequests.has(record) && !record.redirectArchived) {
         const summary = summarizeStoredBody(
           String(result?.body || ''),
           Boolean(result?.base64Encoded),
@@ -189,11 +209,13 @@ export function createBodyFetcher({
       task.finish()
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      // 旧 capture 的迟到错误不能熔断已经开始的新 capture。
-      if (task.generation === generation && isBodyQuotaError(message)) tripCircuit(message)
+      // 旧 capture 或已超时尝试的迟到错误不能熔断、覆盖当前抓取。
+      if (isCurrentBodyTask(task) && task.generation === generation && isBodyQuotaError(message)) {
+        tripCircuit(message)
+      }
       task.finish(message)
     } finally {
-      activeBodyFetches -= 1
+      releaseBodySlot(task)
       pumpBodyQueue()
     }
   }
@@ -231,10 +253,13 @@ export function createBodyFetcher({
       generation,
       done,
       settled: false,
+      slotHeld: false,
       finish: (error) => {
         if (task.settled) return
         task.settled = true
         clearTimeout(timer)
+        // 任何已结束的任务都不能继续挡住后续显式 detail 补采；成功结果仍由 responseBody 去重。
+        if (bodyTasks.get(record) === task) bodyTasks.delete(record)
         if (error && !evictedRequests.has(record)) record.responseBodyError = error
         session?.pending.delete(done)
         state.network.pendingBodyFetches.delete(done)
@@ -243,7 +268,10 @@ export function createBodyFetcher({
     }
     // 等待队列也计入预算，stop 不会被排队工作无限拖延。
     const timer = setTimeout(() => {
+      // 超时的尝试作废：finish 会清理 record 缓存，后续 detail 能重新发起真正的 CDP 抓取。
       task.finish('Network.getResponseBody timed out after 30000ms (including queue wait)')
+      // 底层 CDP 可能仍挂起，但本地槽必须归还，排队工作才能继续；底层 finally 只会释放一次。
+      releaseBodySlot(task)
       pumpBodyQueue()
     }, BODY_FETCH_TIMEOUT_MS)
     bodyTasks.set(record, task)

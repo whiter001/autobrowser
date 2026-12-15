@@ -430,7 +430,7 @@ describe('network body scheduler', () => {
     expect(state.network.requestMap.get('1:chain')?.responseBody).toBe('next hop')
   })
 
-  test('queue is capped at 1000; logical timeout bounds stop without freeing stuck CDP slots', async () => {
+  test('queue is capped at 1000; logical timeouts free slots and invalidate the body cache', async () => {
     const timers: Array<() => void> = []
     const original = globalThis.setTimeout
     const timerSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((
@@ -450,27 +450,285 @@ describe('network body scheduler', () => {
       expect(calls).toHaveLength(4)
       expect(state.network.pendingBodyFetches.size).toBe(1004)
       expect(state.network.requestMap.get('1:r1004')?.responseBodyError).toContain('queue is full')
+      expect(await network.getHarStatus()).toMatchObject({
+        bodyCapture: { active: 4, queued: 1000 },
+      })
       const stopped = network.stopHar()
-      for (const timeout of timers.slice()) timeout()
+      // 先让排队任务超时，再让活动任务超时，避免归还槽位后又把已排队的旧任务启动起来。
+      for (const timeout of timers.slice().reverse()) timeout()
       expect((await stopped).requestCount).toBe(1005)
       expect(state.network.pendingBodyFetches.size).toBe(0)
       expect(calls).toHaveLength(4)
+      // 超时归还本地槽位后，活动/排队计数归零；停掉的 capture 不会重新启动排队工作。
+      expect(await network.getHarStatus()).toMatchObject({
+        bodyCapture: { active: 0, queued: 0 },
+      })
       expect(state.network.requestMap.get('1:r0')?.responseBodyError).toContain('timed out')
       await network.startHar(1, { maxRequests: null })
       await request('new')
-      expect(calls).toHaveLength(4)
-      const detail = network.getRequestDetail('r0')
-      await detail
-      expect(calls).toHaveLength(4)
-      calls[0]!.resolve({ body: 'late discarded' })
-      await flush()
+      // 旧超时任务不再占槽，新 capture 的 body 立刻拿到 CDP。
       expect(calls).toHaveLength(5)
       expect(calls[4]?.requestId).toBe('new')
+      const detail = network.getRequestDetail('r0')
+      // 超时任务已从 record 缓存失效，detail 会真正重发 Network.getResponseBody。
+      expect(calls).toHaveLength(6)
+      expect(calls[5]?.requestId).toBe('r0')
+      calls[0]!.resolve({ body: 'late discarded' })
+      await flush()
       expect(state.network.requestMap.get('1:r0')?.responseBody).toBeUndefined()
+      expect(calls).toHaveLength(6)
+      calls[5]!.resolve({ body: 'retried body' })
+      expect((await detail).request).toMatchObject({ responseBody: 'retried body' })
       for (const call of calls.slice(1)) call.resolve({ body: 'done' })
       await network.stopHar()
     } finally {
       timerSpy.mockRestore()
     }
+  })
+
+  test('a timed-out fetch frees its slot and late success cannot overwrite the retry', async () => {
+    const timers: Array<() => void> = []
+    const original = globalThis.setTimeout
+    const timerSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((
+      callback: () => void,
+      delay?: number,
+    ) => {
+      if (delay === 30_000) {
+        timers.push(callback)
+        return original(() => {}, 60_000)
+      }
+      return original(callback, delay)
+    }) as typeof setTimeout)
+    try {
+      const { state, network, calls, request, flush } = harness()
+      await network.startHar(1, { maxRequests: null })
+      for (let i = 0; i < 5; i += 1) await request(`r${i}`)
+      expect(await network.getHarStatus()).toMatchObject({
+        bodyCapture: { degraded: false, active: 4, queued: 1 },
+      })
+
+      timers[0]!()
+      expect(state.network.requestMap.get('1:r0')?.responseBodyError).toContain('timed out')
+      // 超时只在本地归还槽位：底层 CDP 仍挂起，排队的 r4 立即开始。
+      expect(calls.map((call) => call.requestId)).toEqual(['r0', 'r1', 'r2', 'r3', 'r4'])
+      expect(await network.getHarStatus()).toMatchObject({
+        bodyCapture: { active: 4, queued: 0 },
+      })
+
+      const detail = network.getRequestDetail('r0')
+      // 四个槽位已满，重试排入队列而不是突破并发上限。
+      expect(await network.getHarStatus()).toMatchObject({
+        bodyCapture: { active: 4, queued: 1 },
+      })
+      expect(calls).toHaveLength(5)
+
+      calls[1]!.resolve({ body: 'one' })
+      await flush()
+      expect(calls).toHaveLength(6)
+      expect(calls[5]?.requestId).toBe('r0')
+      expect(await network.getHarStatus()).toMatchObject({
+        bodyCapture: { active: 4, queued: 0 },
+      })
+
+      // 第一次请求的迟到成功不得覆盖第二次结果。
+      calls[0]!.resolve({ body: 'late first' })
+      await flush()
+      expect(state.network.requestMap.get('1:r0')?.responseBody).toBeUndefined()
+      expect(state.network.requestMap.get('1:r0')?.responseBodyError).toContain('timed out')
+
+      calls[5]!.resolve({ body: 'retry body' })
+      expect((await detail).request).toMatchObject({
+        responseBody: 'retry body',
+        responseBodyError: undefined,
+      })
+      // 底层第一次请求落地时不再重复减并发计数。
+      expect(await network.getHarStatus()).toMatchObject({
+        bodyCapture: { active: 3, queued: 0 },
+      })
+      for (const call of calls.slice(2)) call.resolve({ body: 'rest' })
+      await flush()
+      await network.stopHar()
+    } finally {
+      timerSpy.mockRestore()
+    }
+  })
+
+  test('a late quota error from a timed-out attempt neither trips the circuit nor overwrites the retry', async () => {
+    const timers: Array<() => void> = []
+    const original = globalThis.setTimeout
+    const timerSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((
+      callback: () => void,
+      delay?: number,
+    ) => {
+      if (delay === 30_000) {
+        timers.push(callback)
+        return original(() => {}, 60_000)
+      }
+      return original(callback, delay)
+    }) as typeof setTimeout)
+    try {
+      const { state, network, calls, request, flush } = harness()
+      await network.startHar(1, { maxRequests: null })
+      for (let i = 0; i < 5; i += 1) await request(`r${i}`)
+      timers[0]!()
+      const detail = network.getRequestDetail('r0')
+      calls[1]!.resolve({ body: 'one' })
+      await flush()
+      expect(calls).toHaveLength(6)
+      expect(calls[5]?.requestId).toBe('r0')
+
+      calls[0]!.reject(new Error('Resource::kQuotaBytes quota exceeded'))
+      await flush()
+      expect(await network.getHarStatus()).toMatchObject({
+        bodyCapture: { degraded: false, reason: null, active: 4, queued: 0 },
+      })
+      expect(state.network.requestMap.get('1:r0')?.responseBodyError).toContain('timed out')
+
+      calls[5]!.resolve({ body: 'retry body' })
+      expect((await detail).request).toMatchObject({
+        responseBody: 'retry body',
+        responseBodyError: undefined,
+      })
+      for (const call of calls.slice(2)) call.resolve({ body: 'rest' })
+      await flush()
+      await network.stopHar()
+    } finally {
+      timerSpy.mockRestore()
+    }
+  })
+
+  test('stop drains queued response bodies beyond the four active slots', async () => {
+    const { state, network, calls, request, flush } = harness()
+    await network.startHar(1, { maxRequests: null })
+    for (let i = 0; i < 6; i += 1) await request(`r${i}`)
+    expect(calls).toHaveLength(4)
+    expect(state.network.pendingBodyFetches.size).toBe(6)
+    const stopped = network.stopHar()
+    // stopHar 先把 recording 置为 false；当前 capture 的排队任务仍须继续 drain，stop 等全部 body。
+    calls[0]!.resolve({ body: 'zero' })
+    await flush()
+    expect(calls).toHaveLength(5)
+    expect(calls[4]?.requestId).toBe('r4')
+    calls[1]!.resolve({ body: 'one' })
+    await flush()
+    expect(calls).toHaveLength(6)
+    expect(calls[5]?.requestId).toBe('r5')
+    calls[2]!.resolve({ body: 'two' })
+    calls[3]!.resolve({ body: 'three' })
+    calls[4]!.resolve({ body: 'four' })
+    calls[5]!.resolve({ body: 'five' })
+    const result = (await stopped) as {
+      requestCount: number
+      har: { log: { entries: Array<{ response: { content: { text?: string } } }> } }
+    }
+    expect(result.requestCount).toBe(6)
+    expect(result.har.log.entries.map((entry) => entry.response.content.text).sort()).toEqual([
+      'five',
+      'four',
+      'one',
+      'three',
+      'two',
+      'zero',
+    ])
+    expect(state.network.pendingBodyFetches.size).toBe(0)
+  })
+
+  test('an ordinary body failure can be retried by explicit detail while success still dedupes', async () => {
+    const { state, network, calls, request } = harness()
+    await request('retry-failure')
+    const first = network.getRequestDetail('retry-failure')
+    expect(calls).toHaveLength(1)
+    calls[0]!.reject(new Error('temporary CDP failure'))
+    expect((await first).request).toMatchObject({
+      responseBodyError: 'temporary CDP failure',
+    })
+
+    const second = network.getRequestDetail('retry-failure')
+    expect(calls).toHaveLength(2)
+    expect(calls[1]?.requestId).toBe('retry-failure')
+    calls[1]!.resolve({ body: 'recovered' })
+    expect((await second).request).toMatchObject({
+      responseBody: 'recovered',
+      responseBodyError: undefined,
+    })
+    expect(state.network.pendingBodyFetches.size).toBe(0)
+
+    await network.getRequestDetail('retry-failure')
+    expect(calls).toHaveLength(2)
+  })
+
+  test('a queued body rejected by the capture window can be backfilled by detail', async () => {
+    const { state, network, calls, request, flush } = harness()
+    await network.startHar(1, { maxRequests: 4 })
+    for (let i = 0; i < 9; i += 1) await request(`r${i}`)
+    expect(calls).toHaveLength(4)
+    calls[0]!.resolve({ body: 'zero' })
+    await flush()
+    expect(calls).toHaveLength(5)
+    expect(calls[4]?.requestId).toBe('r5')
+    expect(state.network.requestMap.get('1:r4')?.responseBodyError).toContain(
+      'outside the HAR capture request window',
+    )
+    for (let round = 0; round < 10 && state.network.pendingBodyFetches.size > 0; round += 1) {
+      for (const call of calls.slice()) call.resolve({ body: 'body' })
+      await flush()
+    }
+    expect(state.network.pendingBodyFetches.size).toBe(0)
+    await network.stopHar()
+    const detail = network.getRequestDetail('1:r4')
+    expect(calls).toHaveLength(9)
+    expect(calls[8]?.requestId).toBe('r4')
+    calls[8]!.resolve({ body: 'refetched' })
+    expect((await detail).request).toMatchObject({
+      responseBody: 'refetched',
+      responseBodyError: undefined,
+    })
+  })
+
+  test('queued bodies dropped by the quota circuit can be backfilled by detail', async () => {
+    const { state, network, calls, request, flush } = harness()
+    await network.startHar(1)
+    for (let i = 0; i < 6; i += 1) await request(`r${i}`)
+    expect(calls).toHaveLength(4)
+    calls[0]!.reject(new Error('Resource::kQuotaBytes quota exceeded'))
+    await flush()
+    expect(await network.getHarStatus()).toMatchObject({
+      bodyCapture: { degraded: true, droppedQueued: 2, active: 3, queued: 0 },
+    })
+    expect(state.network.requestMap.get('1:r4')?.responseBodyError).toContain(
+      'body capture unavailable after',
+    )
+    for (const call of calls.slice(1)) call.resolve({ body: 'active' })
+    await flush()
+    await network.stopHar()
+
+    await network.startHar(1)
+    const detail = network.getRequestDetail('1:r4')
+    expect(calls).toHaveLength(5)
+    expect(calls[4]?.requestId).toBe('r4')
+    calls[4]!.resolve({ body: 'backfilled' })
+    expect((await detail).request).toMatchObject({
+      responseBody: 'backfilled',
+      responseBodyError: undefined,
+    })
+    await network.stopHar()
+  })
+
+  test('queued work from an old capture is rejected after a new capture starts', async () => {
+    const { state, network, calls, request, flush } = harness()
+    await network.startHar(1, { maxRequests: null })
+    for (let i = 0; i < 5; i += 1) await request(`r${i}`)
+    expect(calls).toHaveLength(4)
+    const oldStop = network.stopHar()
+    await network.startHar(2, { maxRequests: null })
+    for (const call of calls.slice()) call.resolve({ body: 'old active' })
+    await flush()
+    expect(calls).toHaveLength(4)
+    expect(state.network.requestMap.get('1:r4')?.responseBodyError).toBe(
+      'HAR capture was stopped before body retrieval',
+    )
+    expect(state.network.requestMap.get('1:r4')?.responseBody).toBeUndefined()
+    expect(await oldStop).toMatchObject({ captureTabId: 1, requestCount: 5 })
+    await network.stopHar()
   })
 })

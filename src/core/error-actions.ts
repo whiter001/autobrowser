@@ -33,6 +33,11 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     action:
       'Inspect the failed step in the response; the batch stopped there unless continueOnError was set.',
   },
+  BATCH_SCREENSHOT_WRITE_FAILED: {
+    retryable: false,
+    action:
+      'Check the screenshot output path, parent directory and write permissions. The browser already captured the screenshot; fix the path before running the batch again.',
+  },
   BROWSER_CAPABILITY_UNSUPPORTED: {
     retryable: false,
     action:
@@ -111,7 +116,7 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
   COMMAND_EXECUTION_UNKNOWN: {
     retryable: false,
     action:
-      "Reconnect, then read error.details.commandId and run 'command status <id>' to resolve the unknown outcome before inspecting the page; never replay side-effecting commands blindly.",
+      "The relay automatically waits for reconnection and queries error.details.commandId for a retained completed_late result. If the error persists, run 'command status <id>' and inspect the page; never replay side-effecting commands blindly.",
   },
   COMMAND_TIMEOUT: {
     retryable: true,

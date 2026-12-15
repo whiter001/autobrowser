@@ -51,6 +51,8 @@ const CHANGED_SNAPSHOT_FIELDS = [
   'totalElements',
   'returnedElements',
   'suggestedAction',
+  'shadowRootsVisited',
+  'unvisitedShadowRoots',
 ] as const
 const CONCISE_SNAPSHOT_FIELDS = [
   'pageEpoch',
@@ -65,6 +67,8 @@ const CONCISE_SNAPSHOT_FIELDS = [
   'totalElements',
   'returnedElements',
   'suggestedAction',
+  'shadowRootsVisited',
+  'unvisitedShadowRoots',
 ] as const
 
 export interface SnapshotTabOptions {
@@ -270,7 +274,9 @@ ${PAGE_CONTEXT_SNAPSHOT_HELPERS_SOURCE}
         const documentId = observation.id;
         const sameDocument = documentId === ${JSON.stringify(cached?.documentId || null)};
         const previousSet = new Set(sameDocument ? previousSignatures : []);
-        const deepElements = deepCollectElements(scope);
+        const shadowTraversal = deepCollectElementsWithStats(scope);
+        const deepElements = shadowTraversal.elements;
+        const shadowStats = shadowTraversal.stats;
         await yieldToBrowser();
         // 传入遍历根：scope 为 document 时名称索引覆盖整棵树，未命中即确定负结果。
         const nameIndex = createPageNameIndex(deepElements, scope);
@@ -369,6 +375,9 @@ ${PAGE_CONTEXT_SNAPSHOT_HELPERS_SOURCE}
           title: bounded(document.title), url: bounded(location.href),
           readyState: bounded(document.readyState),
           text: bounded(scope === document ? document.body?.innerText || '' : isPassword(scope) ? '' : scope.innerText || '', 5000),
+          // 诊断字段只在确实遇到 shadow root 时出现，避免每次快照都改变输出形状。
+          ...(shadowStats.shadowRootsVisited > 0 ? { shadowRootsVisited: shadowStats.shadowRootsVisited } : {}),
+          ...(shadowStats.unvisitedShadowRoots > 0 ? { unvisitedShadowRoots: shadowStats.unvisitedShadowRoots } : {}),
           elements: [], frames: [], headings: [], buttons: [],
         };
         let remaining = 120000 - size(result);

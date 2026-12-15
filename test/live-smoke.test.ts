@@ -215,7 +215,18 @@ function connectCdp(wsUrl: string, timeoutMs = 10_000): Promise<CdpClient> {
 }
 
 function findChromeForTesting(): string[] {
-  const cacheDir = path.join(os.homedir(), 'Library', 'Caches', 'ms-playwright')
+  const cacheDir =
+    process.platform === 'darwin'
+      ? path.join(os.homedir(), 'Library', 'Caches', 'ms-playwright')
+      : process.platform === 'win32'
+        ? path.join(
+            process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
+            'ms-playwright',
+          )
+        : path.join(
+            process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'),
+            'ms-playwright',
+          )
   if (!existsSync(cacheDir)) {
     return []
   }
@@ -260,8 +271,10 @@ function findChromeForTesting(): string[] {
         }
       }
     } else if (process.platform === 'linux') {
+      candidates.push(path.join(base, 'chrome-linux64', 'chrome'))
       candidates.push(path.join(base, 'chrome-linux', 'chrome'))
     } else if (process.platform === 'win32') {
+      candidates.push(path.join(base, 'chrome-win64', 'chrome.exe'))
       candidates.push(path.join(base, 'chrome-win', 'chrome.exe'))
     }
     for (const candidate of candidates) {
@@ -850,6 +863,146 @@ suite('live browser smoke test', () => {
     await expect(checkedCommand('eval', { script })).resolves.toBe(true)
     await expect(checkedCommand('eval', { script: 'typeof liveScoped' })).resolves.toBe('undefined')
     await expect(checkedCommand('eval', { script: 'typeof liveHelper' })).resolves.toBe('undefined')
+  }, 30_000)
+
+  test('workspace open creates a new tab and reuses only its own target', async () => {
+    await loadSmokePage()
+    const workspace = 'live-open-safe'
+    let createdId: number | null = null
+    const homeHandle = await smokeTabHandle()
+    const homeId = Number(homeHandle.slice(1))
+    try {
+      const first = await checkedCommand<{ tabId: number }>('open', {
+        workspace,
+        url: pageUrl,
+        waitUntil: 'none',
+      })
+      createdId = first.tabId
+      expect(typeof createdId).toBe('number')
+      expect(createdId).not.toBe(homeId)
+
+      const second = await checkedCommand<{ tabId: number }>('open', {
+        workspace,
+        url: `${pageUrl}?second-open`,
+        waitUntil: 'none',
+      })
+      expect(second.tabId).toBe(createdId)
+    } finally {
+      if (createdId !== null) {
+        await command('tab.close', { workspace, handle: `t${createdId}` })
+      }
+      await command('workspace', { action: 'release', workspaceId: workspace })
+      await loadSmokePage()
+    }
+  }, 30_000)
+
+  test('batch CLI writes a real screenshot to args.path', async () => {
+    await loadSmokePage()
+    const outputPath = path.join(homeDir, 'batch-live.png')
+    const inputPath = path.join(homeDir, 'batch-screenshot.json')
+    await writeFile(
+      inputPath,
+      JSON.stringify([{ command: 'screenshot', args: { path: outputPath } }]),
+    )
+    const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>(
+      (resolve, reject) => {
+        const child = spawn(
+          process.execPath,
+          [
+            path.resolve(import.meta.dir, '..', 'src/cli.ts'),
+            '--server',
+            baseUrl,
+            'batch',
+            '--file',
+            inputPath,
+          ],
+          {
+            cwd: path.resolve(import.meta.dir, '..'),
+            env: {
+              ...process.env,
+              AUTOBROWSER_HOME: homeDir,
+              AUTOBROWSER_WORKSPACE: 'off',
+              AUTOBROWSER_DISABLE_BROWSER: '1',
+            },
+            stdio: ['ignore', 'pipe', 'pipe'],
+          },
+        )
+        let stdout = ''
+        let stderr = ''
+        child.stdout.on('data', (chunk) => (stdout += String(chunk)))
+        child.stderr.on('data', (chunk) => (stderr += String(chunk)))
+        const timer = setTimeout(() => {
+          child.kill()
+          reject(new Error('batch screenshot CLI timed out'))
+        }, 20000)
+        child.once('error', reject)
+        child.once('exit', (code) => {
+          clearTimeout(timer)
+          resolve({ code, stdout, stderr })
+        })
+      },
+    )
+    expect(result.stderr).toBe('')
+    expect(result.code).toBe(0)
+    const receipt = JSON.parse(result.stdout)
+    const screenshot = receipt.result.steps[0].response.result
+    expect(screenshot.path).toBe(outputPath)
+    expect(screenshot).not.toHaveProperty('data')
+    expect(screenshot).not.toHaveProperty('dataUrl')
+    expect(result.stdout).not.toContain('data:image/png;base64')
+    expect(
+      Buffer.from(await readFile(outputPath))
+        .subarray(0, 8)
+        .toString('hex'),
+    ).toBe('89504e470d0a1a0a')
+  }, 30_000)
+
+  test('find, snapshot and text waits reach nested open shadow roots', async () => {
+    await loadSmokePage()
+    await checkedCommand('eval', {
+      script: `(() => {
+        const outer = document.createElement('div');
+        outer.id = 'live-outer-shadow';
+        document.body.appendChild(outer);
+        const outerRoot = outer.attachShadow({ mode: 'open' });
+        outerRoot.innerHTML = '<style>.action::before { content: "Style only" }</style><div id="live-inner-shadow"></div>';
+        const inner = outerRoot.getElementById('live-inner-shadow');
+        const innerRoot = inner.attachShadow({ mode: 'open' });
+        innerRoot.innerHTML = '<button role="radio" aria-label="Deep action">Deep action</button>';
+        return true;
+      })()`,
+    })
+
+    const snapshot = await checkedCommand<{
+      elements: Array<{ name?: string }>
+      shadowRootsVisited?: number
+    }>('snapshot')
+    expect(snapshot.elements.some((element) => element.name === 'Deep action')).toBe(true)
+    expect(snapshot.shadowRootsVisited).toBeGreaterThanOrEqual(2)
+
+    const found = await checkedCommand<{
+      match: { role?: string; name?: string }
+      shadowRootsVisited?: number
+    }>('find', { strategy: 'role', role: 'radio', name: 'Deep action', exact: true })
+    expect(found.match).toMatchObject({ role: 'radio', name: 'Deep action' })
+    expect(found.shadowRootsVisited).toBeGreaterThanOrEqual(2)
+    await expect(
+      checkedCommand('wait', { type: 'text', text: 'Deep action', timeout: 1000 }),
+    ).resolves.toMatchObject({ waited: true, condition: 'text' })
+    const styleWait = await command('wait', {
+      type: 'text',
+      text: 'Style only',
+      timeout: 50,
+    })
+    expect(styleWait.ok).toBe(false)
+    expect(styleWait.error).toMatchObject({ code: 'WAIT_NOT_CONFIRMED' })
+
+    await expect(
+      checkedCommand('eval', {
+        script:
+          'const result = await new Promise(resolve => setTimeout(() => resolve("async-ok"), 100)); result',
+      }),
+    ).resolves.toBe('async-ok')
   }, 30_000)
 
   test('run exposes a real Playwright Page and releases exclusive tab access', async () => {

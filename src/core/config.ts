@@ -280,10 +280,16 @@ export async function resolveConnectLaunchConfig(
   let shouldWrite = applyCliConfigUpdates(nextConfig, { extensionId })
 
   const explicitBrowserCommand = normalizeString(options.browserCommand)
+  const explicitBrowserArgs = normalizeStringArray(options.browserArgs)
   const browserConfig = explicitBrowserCommand
     ? {
         command: explicitBrowserCommand,
-        args: normalizeStringArray(options.browserArgs),
+        // 只显式换浏览器命令时沿用已存启动参数：命名会话的 --user-data-dir/--load-extension
+        // 不能因为补一个 --browser-command 就丢失；调用方显式给出的非空 args 则完全覆盖旧值。
+        args:
+          explicitBrowserArgs.length > 0
+            ? explicitBrowserArgs
+            : normalizeStringArray(config.browserArgs),
       }
     : normalizeBrowserLaunchConfig(config.browserCommand, config.browserArgs) ||
       normalizeBrowserLaunchConfigFromEnv(

@@ -28,6 +28,7 @@ interface AutoAttachTab {
   id?: number | null
   active?: boolean
   url?: string
+  pendingUrl?: string
 }
 
 interface WorkspaceManagerDependencies {
@@ -54,11 +55,18 @@ const UNDEBUGGABLE_URL_PROTOCOLS = new Set([
   'devtools:',
   'chrome-extension:',
   'edge-extension:',
+  'chrome-untrusted:',
+  'chrome-search:',
+  'view-source:',
 ])
 
 function isAutoAttachableUrl(url: string | undefined): boolean {
   const protocol = /^\s*([a-z][a-z0-9+.-]*):/i.exec(url || '')?.[1]
   return !protocol || !UNDEBUGGABLE_URL_PROTOCOLS.has(`${protocol.toLowerCase()}:`)
+}
+
+function isAutoAttachableTab(tab: Pick<AutoAttachTab, 'url' | 'pendingUrl'>): boolean {
+  return isAutoAttachableUrl(tab.url) && isAutoAttachableUrl(tab.pendingUrl)
 }
 
 function autoAttachmentKey(workspaceId: string, tabId: number): string {
@@ -296,6 +304,23 @@ export function createWorkspaceManager({
     await pruneExpired()
     const existing = state.workspaces.attachments.get(tab.id)
     if (existing && existing.workspaceId !== workspace.id) throw busyError(existing, tab.id)
+    // 浏览器内部页在 tab list 中不可 attachable；显式 attach 也必须在写归属前拒绝，
+    // 否则会返回 attached:true，但后续 snapshot/click 根本无法访问该页面。
+    if (!isAutoAttachableTab(tab)) {
+      const handle = `t${tab.id}`
+      const blockedUrl = tab.pendingUrl || tab.url || 'unknown URL'
+      throw workspaceError(
+        'BROWSER_CAPABILITY_UNSUPPORTED',
+        `${handle} is or is navigating to a browser-internal page (${blockedUrl}) and cannot be debugged or attached`,
+        "Pick a normal web page from 'tab list' (attachable: true) and run 'tab attach <tN>', or create one with 'tab new <https-url>'. Browser-internal pages such as chrome://, edge://, devtools:// and extension pages are not debuggable; about:blank is supported.",
+        {
+          tabHandle: handle,
+          url: tab.url || '',
+          ...(tab.pendingUrl ? { pendingUrl: tab.pendingUrl } : {}),
+          reason: 'undebuggable_url',
+        },
+      )
+    }
 
     const timestamp = new Date(now()).toISOString()
     const attachment: WorkspaceAttachment = {
@@ -563,7 +588,7 @@ export function createWorkspaceManager({
       .filter(
         (tab): tab is AutoAttachTab & { id: number } =>
           typeof tab.id === 'number' &&
-          isAutoAttachableUrl(tab.url) &&
+          isAutoAttachableTab(tab) &&
           !state.workspaces.attachments.has(tab.id),
       )
       .sort((a, b) => Number(Boolean(b.active)) - Number(Boolean(a.active)) || a.id - b.id)
@@ -574,7 +599,13 @@ export function createWorkspaceManager({
         autoAttachments.add(autoAttachmentKey(normalizeWorkspaceId(workspaceId), candidate.id))
         return candidate.id
       } catch (error) {
-        if ((error as { code?: unknown }).code === 'TAB_BUSY') continue
+        // 候选在 list 与 attach 之间跳转到内部页时换下一个，而不是让整次自动认领失败；
+        // 其他错误照旧上抛，兼容调用方显式指定的未绑定 tab。
+        if (
+          (error as { code?: unknown }).code === 'TAB_BUSY' ||
+          (error as { code?: unknown }).code === 'BROWSER_CAPABILITY_UNSUPPORTED'
+        )
+          continue
         throw error
       }
     }
@@ -702,7 +733,7 @@ export function createWorkspaceManager({
         attachment: attachment?.mode ?? null,
         origin: attachment?.origin ?? null,
         keep: attachment?.keep ?? null,
-        attachable: !attachment,
+        attachable: !attachment && isAutoAttachableTab(tab),
         ...(detailed && attachment
           ? { lastActiveAt: attachment.lastActiveAt, leaseExpiresAt: attachment.leaseExpiresAt }
           : {}),

@@ -1,6 +1,8 @@
+import { writeFile } from 'node:fs/promises'
 import { MAX_BATCH_DEPTH } from '../../core/command-budget.js'
 import { commandSupportsFrameTarget, commandSupportsTabTarget } from '../../core/command-spec.js'
 import { isRecord } from '../client.js'
+import type { ScreenshotArgs } from '../parse.js'
 import { helpRequested, parseOrThrow } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'
 
@@ -54,6 +56,14 @@ function normalizeBatchStepForDispatch(
   depth = 0,
 ): BatchStep {
   const args: Record<string, unknown> = { ...step.args }
+
+  // path 是 CLI-only 的落盘参数，扩展侧参数校验不认识它；转发前剥离，成功后由 CLI 按原 path 写文件。
+  if (step.command === 'screenshot' && args.path !== undefined) {
+    if (typeof args.path !== 'string' || args.path.trim() === '') {
+      throw new Error('screenshot args.path must be a non-empty string')
+    }
+    delete args.path
+  }
 
   // 步骤显式给了 handle 时，全局 --tab 不能覆盖它；否则 handle 与 tabId 会同时发出去。
   if (
@@ -309,10 +319,241 @@ function buildBatchRequestArgs(input: BatchInput): Record<string, unknown> {
   return args
 }
 
-function buildBatchFailurePayload(payload: {
+/** 把 batch 步骤里的 screenshot 参数补成落盘 helper 需要的完整形状；只有 path 参与路径解析。 */
+function buildBatchScreenshotArgs(
+  stepArgs: Record<string, unknown>,
+  outputPath: string,
+): ScreenshotArgs {
+  return {
+    path: outputPath,
+    full: stepArgs.full === true,
+    annotate: stepArgs.annotate === true,
+    element: typeof stepArgs.element === 'string' ? stepArgs.element : null,
+    screenshotDir: typeof stepArgs.screenshotDir === 'string' ? stepArgs.screenshotDir : null,
+    format: stepArgs.format === 'jpeg' ? 'jpeg' : 'png',
+    quality: typeof stepArgs.quality === 'number' ? stepArgs.quality : null,
+  }
+}
+
+function createBatchScreenshotWriteError(outputPath: string, error: unknown): Error {
+  const message = error instanceof Error ? error.message : String(error)
+  const writeError = new Error(
+    `failed to write batch screenshot to ${outputPath}: ${message}`,
+  ) as Error & { code: string }
+  writeError.code = 'BATCH_SCREENSHOT_WRITE_FAILED'
+  return writeError
+}
+
+function readInputStepCommand(value: unknown): string | null {
+  if (typeof value === 'string') {
+    const command = value.trim()
+    return command || null
+  }
+
+  if (!isRecord(value) || typeof value.command !== 'string') {
+    return null
+  }
+
+  const command = value.command.trim()
+  return command || null
+}
+
+function readInputStepArgs(value: unknown): Record<string, unknown> | null {
+  if (!isRecord(value)) return null
+  return isRecord(value.args) ? value.args : {}
+}
+
+/**
+ * 响应步骤按 1 起算的 index 对齐输入步骤；命令不一致时不猜测，保持响应原样。
+ * 嵌套 batch 的输入步骤仍是原始 JSON（可能是字符串或对象），这里按需读取。
+ */
+function resolveInputStepForResult(
+  result: Record<string, unknown>,
+  inputSteps: readonly unknown[],
+  position: number,
+): unknown {
+  const rawIndex = result.index
+  const index =
+    typeof rawIndex === 'number' && Number.isInteger(rawIndex) && rawIndex >= 1
+      ? rawIndex - 1
+      : position
+  const inputStep = inputSteps[index]
+  const resultCommand = typeof result.command === 'string' ? result.command.trim() : null
+  if (!resultCommand || readInputStepCommand(inputStep) !== resultCommand) {
+    return undefined
+  }
+  return inputStep
+}
+
+async function persistBatchFailureDetails(
+  details: Record<string, unknown>,
+  inputSteps: readonly unknown[],
+  context: CommandContext,
+): Promise<Record<string, unknown>> {
+  let changed = false
+  const nextDetails: Record<string, unknown> = { ...details }
+
+  if (Array.isArray(details.steps)) {
+    nextDetails.steps = await persistBatchScreenshotOutputs(details.steps, inputSteps, context)
+    changed = true
+  }
+
+  // 扩展的失败详情同时回显 failedStep 副本；不转换它会让同一份 base64 从另一字段泄漏。
+  if (isRecord(details.failedStep)) {
+    const failedStep = details.failedStep
+    nextDetails.failedStep = await persistBatchStepScreenshotOutput(
+      failedStep,
+      resolveInputStepForResult(failedStep, inputSteps, -1),
+      context,
+    )
+    changed = true
+  }
+
+  return changed ? nextDetails : details
+}
+
+async function persistBatchStepScreenshotOutput(
+  stepResult: Record<string, unknown>,
+  inputStep: unknown,
+  context: CommandContext,
+): Promise<Record<string, unknown>> {
+  const command = readInputStepCommand(inputStep)
+  const stepArgs = readInputStepArgs(inputStep)
+  const response = stepResult.response
+  if (!command || !stepArgs || !isRecord(response)) {
+    return stepResult
+  }
+
+  if (command === 'screenshot') {
+    const outputPathArg = typeof stepArgs.path === 'string' ? stepArgs.path : ''
+    if (!outputPathArg || response.ok !== true) {
+      // 没有 path 的 screenshot 保持原行为（内联 base64），不额外替用户决定落盘位置。
+      return stepResult
+    }
+
+    const result = isRecord(response.result) ? response.result : {}
+    const { data: _data, dataUrl: _dataUrl, ...screenshotResult } = result
+    const { data } = context.extractScreenshotData(result)
+    const outputPath = await context.resolveScreenshotOutputPath(
+      buildBatchScreenshotArgs(stepArgs, outputPathArg),
+    )
+    try {
+      await writeFile(outputPath, data)
+    } catch (error) {
+      throw createBatchScreenshotWriteError(outputPath, error)
+    }
+
+    return {
+      ...stepResult,
+      response: {
+        ...response,
+        result: {
+          ...screenshotResult,
+          path: outputPath,
+        },
+      },
+    }
+  }
+
+  if (command === 'batch' && Array.isArray(stepArgs.steps)) {
+    if (response.ok === true && isRecord(response.result)) {
+      const nestedSteps = await persistBatchScreenshotOutputs(
+        response.result.steps,
+        stepArgs.steps,
+        context,
+      )
+      return {
+        ...stepResult,
+        response: {
+          ...response,
+          result: {
+            ...response.result,
+            steps: nestedSteps,
+          },
+        },
+      }
+    }
+
+    if (response.ok === false && isRecord(response.error)) {
+      const details = response.error.details
+      if (isRecord(details)) {
+        const nextDetails = await persistBatchFailureDetails(details, stepArgs.steps, context)
+        return {
+          ...stepResult,
+          response: {
+            ...response,
+            error: {
+              ...response.error,
+              details: nextDetails,
+            },
+          },
+        }
+      }
+    }
+  }
+
+  return stepResult
+}
+
+/**
+ * 响应步骤里带 path 的 screenshot 由 CLI 落盘：删除内联 data/dataUrl 并写回实际 path。
+ * 成功与失败响应共用同一套递归转换，避免同一份 base64 从 result/error.details 泄漏。
+ */
+async function persistBatchScreenshotOutputs(
+  responseSteps: unknown,
+  inputSteps: readonly unknown[],
+  context: CommandContext,
+): Promise<unknown> {
+  if (!Array.isArray(responseSteps)) {
+    return responseSteps
+  }
+
+  const transformed: unknown[] = []
+  for (const [position, rawStep] of responseSteps.entries()) {
+    if (!isRecord(rawStep)) {
+      transformed.push(rawStep)
+      continue
+    }
+    const inputStep = resolveInputStepForResult(rawStep, inputSteps, position)
+    transformed.push(await persistBatchStepScreenshotOutput(rawStep, inputStep, context))
+  }
+  return transformed
+}
+
+interface BatchFailureResponse {
   ok?: boolean
-  error?: { message?: string; code?: string; details?: unknown }
-}) {
+  error?: {
+    message?: string
+    code?: string
+    details?: unknown
+  }
+}
+
+async function persistBatchFailurePayload(
+  payload: BatchFailureResponse,
+  inputSteps: readonly unknown[],
+  context: CommandContext,
+): Promise<BatchFailureResponse> {
+  const details = isRecord(payload.error?.details) ? payload.error.details : null
+  if (!details) {
+    return payload
+  }
+
+  const nextDetails = await persistBatchFailureDetails(details, inputSteps, context)
+  if (nextDetails === details) {
+    return payload
+  }
+
+  return {
+    ...payload,
+    error: {
+      ...payload.error,
+      details: nextDetails,
+    },
+  }
+}
+
+function buildBatchFailurePayload(payload: BatchFailureResponse) {
   const details = isRecord(payload.error?.details) ? payload.error.details : null
   const steps = Array.isArray(details?.steps) ? details.steps.filter(isRecord) : []
 
@@ -346,7 +587,9 @@ async function handleBatch(rest: string[], context: CommandContext): Promise<num
   const rawInput = await context.resolveEvalScript(rest)
   const input = parseOrThrow(() => parseBatchInput(rawInput))
 
-  const dispatchSteps = input.steps.map((step) => normalizeBatchStepForDispatch(step, context))
+  const dispatchSteps = parseOrThrow(() =>
+    input.steps.map((step) => normalizeBatchStepForDispatch(step, context)),
+  )
   const payload = await context.requestCommand(
     context.flags.server,
     'batch',
@@ -358,12 +601,27 @@ async function handleBatch(rest: string[], context: CommandContext): Promise<num
 
   if (payload.ok === false) {
     if (payload.error?.code === 'INVALID_COMMAND_ARGS') {
-      context.writeResult(payload)
+      const invalidPayload = await persistBatchFailurePayload(payload, input.steps, context)
+      context.writeResult({ ...invalidPayload })
       return 1
     }
 
-    context.writeResult(buildBatchFailurePayload(payload))
+    const failurePayload = await persistBatchFailurePayload(payload, input.steps, context)
+    context.writeResult(buildBatchFailurePayload(failurePayload))
     return 1
+  }
+
+  const responseResult = isRecord(payload.result) ? payload.result : null
+  if (responseResult && Array.isArray(responseResult.steps)) {
+    const steps = await persistBatchScreenshotOutputs(responseResult.steps, input.steps, context)
+    context.writeResult({
+      ...payload,
+      result: {
+        ...responseResult,
+        steps,
+      },
+    })
+    return 0
   }
 
   context.writeResult(payload)

@@ -1,11 +1,32 @@
 interface DeepDomNodeLike {
   id?: string | null
+  innerText?: string
+  textContent?: string
+  tagName?: string
+  hidden?: boolean
+  style?: { display?: string; visibility?: string; opacity?: string | number } | null
+  getAttribute?: (name: string) => string | null
+  checkVisibility?: (options?: { checkVisibilityCSS?: boolean; checkOpacity?: boolean }) => boolean
+  ownerDocument?: {
+    defaultView?: {
+      getComputedStyle?: (
+        node: DeepDomNodeLike,
+      ) => { display?: string; visibility?: string; opacity?: string | number } | null
+    } | null
+  } | null
   shadowRoot?: DeepDomRootLike | null
   matches?: (selector: string) => boolean
 }
 
+interface DeepDomTextNodeLike {
+  nodeType?: number
+  textContent?: string | null
+}
+
 interface DeepDomRootLike {
   activeElement?: DeepDomNodeLike | null
+  body?: { innerText?: string } | null
+  childNodes?: ArrayLike<DeepDomTextNodeLike> | Iterable<DeepDomTextNodeLike>
   shadowRoot?: DeepDomRootLike | null
   querySelectorAll: (selector: string) => ArrayLike<DeepDomNodeLike> | Iterable<DeepDomNodeLike>
 }
@@ -36,16 +57,22 @@ function normalizeMaxNodes(maxNodes: number | null | undefined): number {
   return Math.max(0, Math.floor(maxNodes))
 }
 
+interface DeepDomCollectionStats {
+  /** 实际进入的 open shadow root 数量。 */
+  shadowRootsVisited: number
+  /** 因深度上限没有进入的 open shadow root 数量（closed root 不会被暴露，无法计数）。 */
+  unvisitedShadowRoots: number
+}
+
 /**
- * 递归遍历 DOM 和所有嵌套的 Shadow DOM，收集所有符合条件的元素。
- * @param root 遍历的根节点
- * @param maxDepth 最大递归深度，默认 25
- * @param maxNodes 最大收集节点数，默认 50,000
+ * deepCollectElements 与 deepCollectElementsWithStats 共用的收集实现。
+ * stats 为 null 时不影响现有调用；深度和节点上限始终生效。
  */
-export function deepCollectElements(
+function collectDeepElements(
   root: DeepDomRootLike | null | undefined,
-  maxDepth: number = 25,
-  maxNodes: number = 50_000,
+  maxDepth: number,
+  maxNodes: number,
+  stats: DeepDomCollectionStats | null,
 ): DeepDomNodeLike[] {
   const results: DeepDomNodeLike[] = []
   const seen = new Set<DeepDomNodeLike>()
@@ -72,16 +99,181 @@ export function deepCollectElements(
       results.push(node)
 
       const shadowRoot = node.shadowRoot
-      if (shadowRoot && depth < depthLimit) {
-        visitRoot(shadowRoot, depth + 1)
+      if (shadowRoot) {
+        if (depth < depthLimit) {
+          if (stats) stats.shadowRootsVisited += 1
+          visitRoot(shadowRoot, depth + 1)
+        } else if (stats) {
+          stats.unvisitedShadowRoots += 1
+        }
       }
     }
   }
 
   visitRoot(root, 0)
   // querySelectorAll 不包含根自身；scope 是宿主时必须显式进入它自己的 shadow root。
-  if (root?.shadowRoot && depthLimit > 0) visitRoot(root.shadowRoot, 1)
+  if (root?.shadowRoot) {
+    if (depthLimit > 0) {
+      if (stats) stats.shadowRootsVisited += 1
+      visitRoot(root.shadowRoot, 1)
+    } else if (stats) {
+      stats.unvisitedShadowRoots += 1
+    }
+  }
   return results
+}
+
+/**
+ * 递归遍历 DOM 和所有嵌套的 Shadow DOM，收集所有符合条件的元素。
+ * @param root 遍历的根节点
+ * @param maxDepth 最大递归深度，默认 25
+ * @param maxNodes 最大收集节点数，默认 50,000
+ */
+export function deepCollectElements(
+  root: DeepDomRootLike | null | undefined,
+  maxDepth: number = 25,
+  maxNodes: number = 50_000,
+): DeepDomNodeLike[] {
+  return collectDeepElements(root, maxDepth, maxNodes, null)
+}
+
+/**
+ * 与 deepCollectElements 相同的遍历，同时报告 open shadow root 的遍历情况，
+ * 用于结果/错误诊断 closed root 无法穿透的边界。
+ */
+export function deepCollectElementsWithStats(
+  root: DeepDomRootLike | null | undefined,
+  maxDepth: number = 25,
+  maxNodes: number = 50_000,
+): { elements: DeepDomNodeLike[]; stats: DeepDomCollectionStats } {
+  const stats: DeepDomCollectionStats = { shadowRootsVisited: 0, unvisitedShadowRoots: 0 }
+  return { elements: collectDeepElements(root, maxDepth, maxNodes, stats), stats }
+}
+
+/**
+ * 深度遍历 DOM 与 open shadow root，判断是否存在可见文本包含指定内容。
+ * 与 wait text 旧的 document.body.innerText 语义兼容（大小写不敏感），但会进入 shadow root；
+ * 跳过 script/style/noscript/template 与不可见元素，且沿用 maxDepth/maxNodes 上限，
+ * 穿透 shadow DOM 时不会无界扫描。
+ */
+export function deepTextIncludes(
+  root: DeepDomRootLike | null | undefined,
+  text: unknown,
+  maxDepth: number = 25,
+  maxNodes: number = 50_000,
+): boolean {
+  const needle = String(text ?? '').toLowerCase()
+  if (!needle) {
+    return true
+  }
+
+  // 保留旧 wait text 对 light DOM 的 innerText 语义；shadow root 内容再按深度继续扫描。
+  if (
+    typeof root?.body?.innerText === 'string' &&
+    root.body.innerText.toLowerCase().includes(needle)
+  ) {
+    return true
+  }
+
+  const depthLimit = normalizeMaxDepth(maxDepth)
+  const nodeLimit = normalizeMaxNodes(maxNodes)
+  const skippedTags = new Set(['script', 'style', 'noscript', 'template'])
+  const seen = new Set<DeepDomNodeLike>()
+  let visited = 0
+  let found = false
+
+  const includesNeedle = (value: unknown): boolean =>
+    typeof value === 'string' && value.toLowerCase().includes(needle)
+
+  const styleHidesNode = (
+    style: { display?: string; visibility?: string; opacity?: string | number } | null | undefined,
+  ): boolean => {
+    if (!style) return false
+    return (
+      style.display === 'none' ||
+      style.visibility === 'hidden' ||
+      style.opacity === 0 ||
+      style.opacity === '0'
+    )
+  }
+
+  const isVisibleTextElement = (node: DeepDomNodeLike): boolean => {
+    const tagName = String(node.tagName || '').toLowerCase()
+    if (skippedTags.has(tagName)) return false
+
+    if (typeof node.checkVisibility === 'function') {
+      try {
+        return Boolean(node.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }))
+      } catch {
+        // 非标准/残缺 mock：回落到显式样式与属性判断。
+      }
+    }
+
+    if (node.hidden === true) return false
+    if (typeof node.getAttribute === 'function') {
+      const hiddenAttribute = node.getAttribute('hidden')
+      if (hiddenAttribute !== null && hiddenAttribute !== undefined) return false
+    }
+    if (styleHidesNode(node.style)) return false
+
+    const view = node.ownerDocument?.defaultView
+    if (view && typeof view.getComputedStyle === 'function') {
+      try {
+        if (styleHidesNode(view.getComputedStyle(node))) return false
+      } catch {
+        // mock 的 getComputedStyle 可能不完整，保持可见。
+      }
+    }
+    return true
+  }
+
+  // 真实元素有 innerText 时只用它（已排除隐藏后代），避免回退 textContent 命中隐藏文本；
+  // 仅缺少 innerText 的极简 mock 才退回 textContent。
+  const readElementText = (node: DeepDomNodeLike): string =>
+    typeof node.innerText === 'string' ? node.innerText : node.textContent || ''
+
+  const checkDirectTextNodes = (currentRoot: DeepDomRootLike | null | undefined): boolean => {
+    for (const child of toArray(currentRoot?.childNodes)) {
+      if (!child || child.nodeType !== 3) continue
+      if (visited >= nodeLimit) return false
+      visited += 1
+      if (includesNeedle(child.textContent)) return true
+    }
+    return false
+  }
+
+  const visitRoot = (currentRoot: DeepDomRootLike | null | undefined, depth: number): void => {
+    if (found || !currentRoot || typeof currentRoot.querySelectorAll !== 'function') return
+    if (checkDirectTextNodes(currentRoot)) {
+      found = true
+      return
+    }
+    if (visited >= nodeLimit) return
+
+    for (const node of toArray(currentRoot.querySelectorAll('*'))) {
+      if (found) return
+      if (visited >= nodeLimit) return
+      if (!node || seen.has(node)) continue
+      seen.add(node)
+      visited += 1
+
+      if (isVisibleTextElement(node)) {
+        if (includesNeedle(readElementText(node))) {
+          found = true
+          return
+        }
+        const shadowRoot = node.shadowRoot
+        if (shadowRoot && depth < depthLimit) {
+          visitRoot(shadowRoot, depth + 1)
+        }
+      }
+      // 不可见 host 的 shadow root 同样不可见，不继续进入。
+    }
+  }
+
+  visitRoot(root, 0)
+  if (!found && root?.shadowRoot && depthLimit > 0) visitRoot(root.shadowRoot, 1)
+  return found
 }
 
 /**
@@ -228,7 +420,10 @@ export function buildDeepDomTraversalHelpersSource(): string {
     toArray.toString(),
     normalizeMaxDepth.toString(),
     normalizeMaxNodes.toString(),
+    collectDeepElements.toString(),
     deepCollectElements.toString(),
+    deepCollectElementsWithStats.toString(),
+    deepTextIncludes.toString(),
     deepQuerySelectorAll.toString(),
     deepQuerySelector.toString(),
     deepGetElementById.toString(),

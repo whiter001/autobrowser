@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import {
   deepCollectElements,
+  deepCollectElementsWithStats,
   deepGetElementById,
   deepQuerySelector,
   deepQuerySelectorAll,
+  deepTextIncludes,
   isDeepActiveElement,
 } from '../extension/background/deep-dom.js'
 
@@ -12,6 +14,21 @@ type MockNode = {
   id?: string
   children?: MockNode[]
   shadowRoot?: MockRoot | null
+  innerText?: string
+  textContent?: string
+  hidden?: boolean
+  style?: { display?: string; visibility?: string; opacity?: string | number } | null
+  getAttribute?: (name: string) => string | null
+  checkVisibility?: (options?: { checkVisibilityCSS?: boolean; checkOpacity?: boolean }) => boolean
+  ownerDocument?: {
+    defaultView?: {
+      getComputedStyle?: () => {
+        display?: string
+        visibility?: string
+        opacity?: string | number
+      } | null
+    } | null
+  } | null
   matches?: (selector: string) => boolean
 }
 
@@ -21,6 +38,7 @@ class MockRoot {
   constructor(
     private readonly nodes: MockNode[],
     activeElement: MockNode | null = null,
+    readonly childNodes: Array<{ nodeType?: number; textContent?: string | null }> = [],
   ) {
     this.activeElement = activeElement
     // mock 节点没有原生 matches，遍历整棵 light DOM 树补上，对齐 DeepDomNodeLike 接口
@@ -235,5 +253,168 @@ describe('deep dom traversal helpers', () => {
     const child = { matches: () => false }
     const root = { querySelectorAll: (_selector: string) => [child] }
     expect(deepQuerySelectorAll(root, ':scope > button')).toEqual([child])
+  })
+
+  test('text matching reaches nested open shadow roots and respects the depth cap', () => {
+    const textNode: MockNode = { tagName: 'SPAN', id: 'nested-text' }
+    ;(textNode as MockNode & { innerText?: string }).innerText = 'Deep Save'
+    const nestedHost: MockNode = {
+      tagName: 'DIV',
+      id: 'nested-host',
+      shadowRoot: new MockRoot([textNode]),
+    }
+    const host: MockNode = {
+      tagName: 'DIV',
+      id: 'host',
+      shadowRoot: new MockRoot([nestedHost]),
+    }
+    const root = new MockRoot([host])
+
+    expect(deepTextIncludes(root, 'deep save')).toBe(true)
+    expect(deepTextIncludes(root, 'missing')).toBe(false)
+    // maxDepth=1 只能进入外层 shadow root，不能读取更深层的文本。
+    expect(deepTextIncludes(root, 'Deep Save', 1)).toBe(false)
+  })
+
+  test('text matching reads direct text nodes without treating style source as visible text', () => {
+    const root = {
+      childNodes: [
+        { nodeType: 3, textContent: 'Deep Save' },
+        { nodeType: 3, textContent: '' },
+      ],
+      querySelectorAll: () => [],
+    }
+    expect(deepTextIncludes(root, 'deep save')).toBe(true)
+
+    const styleOnly = {
+      childNodes: [{ nodeType: 1, textContent: '.save::before { content: "Deep Save" }' }],
+      querySelectorAll: () => [],
+    }
+    expect(deepTextIncludes(styleOnly, 'Deep Save')).toBe(false)
+  })
+
+  test('text matching reads direct text nodes under nested shadow roots within depth budget', () => {
+    const nestedShadow = new MockRoot([], null, [
+      { nodeType: 3, textContent: 'Nested Direct Save' },
+    ])
+    const nestedHost: MockNode = { tagName: 'DIV', shadowRoot: nestedShadow }
+    const outerShadow = new MockRoot([nestedHost])
+    const host: MockNode = { tagName: 'DIV', shadowRoot: outerShadow }
+    const root = new MockRoot([host])
+
+    expect(deepTextIncludes(root, 'nested direct save')).toBe(true)
+    // maxDepth=1 只进入外层 shadow root，不读取更深层 root 的直接文本节点。
+    expect(deepTextIncludes(root, 'Nested Direct Save', 1)).toBe(false)
+  })
+
+  test('text matching ignores script/style and hidden elements', () => {
+    const visibilityOptions: unknown[] = []
+    const root = new MockRoot([
+      { tagName: 'STYLE', innerText: '.save::before { content: "Hidden Save" }' },
+      { tagName: 'SCRIPT', innerText: 'const label = "Hidden Save"' },
+      { tagName: 'NOSCRIPT', innerText: 'Hidden Save' },
+      { tagName: 'TEMPLATE', innerText: 'Hidden Save' },
+      {
+        tagName: 'DIV',
+        innerText: 'Hidden Save',
+        checkVisibility: (options) => {
+          visibilityOptions.push(options)
+          return false
+        },
+      },
+      { tagName: 'DIV', innerText: 'Hidden Save', hidden: true },
+      {
+        tagName: 'DIV',
+        innerText: 'Hidden Save',
+        getAttribute: (name) => (name === 'hidden' ? '' : null),
+      },
+      { tagName: 'DIV', innerText: 'Hidden Save', style: { display: 'none' } },
+      {
+        tagName: 'DIV',
+        innerText: 'Hidden Save',
+        ownerDocument: {
+          defaultView: {
+            getComputedStyle: () => ({ display: 'none', visibility: 'visible', opacity: '1' }),
+          },
+        },
+      },
+    ])
+
+    expect(deepTextIncludes(root, 'Hidden Save')).toBe(false)
+    expect(visibilityOptions).toEqual([{ checkVisibilityCSS: true, checkOpacity: true }])
+
+    const visibleRoot = new MockRoot([
+      {
+        tagName: 'DIV',
+        innerText: 'Visible Save',
+        checkVisibility: () => true,
+      },
+      {
+        tagName: 'DIV',
+        innerText: '',
+        textContent: 'Hidden Save',
+        checkVisibility: () => true,
+      },
+      { tagName: 'SPAN', textContent: 'Fallback Save' },
+    ])
+    expect(deepTextIncludes(visibleRoot, 'visible save')).toBe(true)
+    expect(deepTextIncludes(visibleRoot, 'fallback save')).toBe(true)
+    // 有 innerText 的真实元素不回退 textContent，避免把隐藏后代文本当可见。
+    expect(deepTextIncludes(visibleRoot, 'hidden save')).toBe(false)
+  })
+
+  test('text matching stops at maxNodes instead of scanning shadow content unbounded', () => {
+    let visits = 0
+    const root = {
+      querySelectorAll: () =>
+        (function* () {
+          while (true) {
+            visits += 1
+            yield { innerText: '' }
+          }
+        })(),
+    }
+
+    expect(deepTextIncludes(root, 'missing', 25, 3)).toBe(false)
+    // 第 4 次迭代只用于发现结果集已达上限，之后立即停止。
+    expect(visits).toBe(4)
+  })
+
+  test('direct text node scanning also stops at maxNodes', () => {
+    let visits = 0
+    const root = {
+      childNodes: (function* () {
+        while (true) {
+          visits += 1
+          yield { nodeType: 3, textContent: '' }
+        }
+      })(),
+      querySelectorAll: () => [],
+    }
+
+    expect(deepTextIncludes(root, 'missing', 25, 3)).toBe(false)
+    expect(visits).toBe(4)
+  })
+
+  test('traversal stats report visited and depth-limited open shadow roots', () => {
+    const nestedShadowButton: MockNode = { tagName: 'BUTTON', id: 'nested-shadow-button' }
+    const nestedHost: MockNode = {
+      tagName: 'DIV',
+      id: 'nested-host',
+      shadowRoot: new MockRoot([nestedShadowButton]),
+    }
+    const host: MockNode = {
+      tagName: 'DIV',
+      id: 'host',
+      shadowRoot: new MockRoot([nestedHost]),
+    }
+    const root = new MockRoot([host])
+
+    const full = deepCollectElementsWithStats(root)
+    expect(full.elements).toEqual([host, nestedHost, nestedShadowButton])
+    expect(full.stats).toEqual({ shadowRootsVisited: 2, unvisitedShadowRoots: 0 })
+
+    const capped = deepCollectElementsWithStats(root, 1)
+    expect(capped.stats).toEqual({ shadowRootsVisited: 1, unvisitedShadowRoots: 1 })
   })
 })

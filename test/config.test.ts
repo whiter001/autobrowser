@@ -116,6 +116,88 @@ describe('connect launch config', () => {
     })
   })
 
+  test('keeps persisted browser args when an explicit browser command is provided', async () => {
+    const homeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-config-'))
+    tempDirs.push(homeDir)
+
+    await writeConfig(homeDir, {
+      extensionId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      browserCommand: 'chrome',
+      browserArgs: [
+        '--user-data-dir=/tmp/autobrowser-profile',
+        '--load-extension=/tmp/autobrowser-extension',
+      ],
+    })
+
+    const result = await resolveConnectLaunchConfig(homeDir, { browserCommand: 'msedge' })
+
+    expect(result).toEqual({
+      extensionId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      browserConfig: {
+        command: 'msedge',
+        args: [
+          '--user-data-dir=/tmp/autobrowser-profile',
+          '--load-extension=/tmp/autobrowser-extension',
+        ],
+      },
+    })
+    expect(await readConfig(homeDir)).toEqual({
+      extensionId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      browserCommand: 'msedge',
+      browserArgs: [
+        '--user-data-dir=/tmp/autobrowser-profile',
+        '--load-extension=/tmp/autobrowser-extension',
+      ],
+    })
+  })
+
+  test('keeps persisted browser args when browser args are passed as an empty array', async () => {
+    const homeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-config-'))
+    tempDirs.push(homeDir)
+
+    await writeConfig(homeDir, {
+      extensionId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      browserCommand: 'chrome',
+      browserArgs: ['--user-data-dir=/tmp/autobrowser-profile'],
+    })
+
+    const result = await resolveConnectLaunchConfig(homeDir, {
+      browserCommand: 'msedge',
+      browserArgs: [],
+    })
+
+    expect(result.browserConfig).toEqual({
+      command: 'msedge',
+      args: ['--user-data-dir=/tmp/autobrowser-profile'],
+    })
+  })
+
+  test('replaces persisted browser args when explicit browser args are provided', async () => {
+    const homeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-config-'))
+    tempDirs.push(homeDir)
+
+    await writeConfig(homeDir, {
+      extensionId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      browserCommand: 'chrome',
+      browserArgs: ['--user-data-dir=/tmp/autobrowser-profile'],
+    })
+
+    const result = await resolveConnectLaunchConfig(homeDir, {
+      browserCommand: 'chrome',
+      browserArgs: [' --new-window ', '--incognito'],
+    })
+
+    expect(result.browserConfig).toEqual({
+      command: 'chrome',
+      args: ['--new-window', '--incognito'],
+    })
+    expect(await readConfig(homeDir)).toEqual({
+      extensionId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      browserCommand: 'chrome',
+      browserArgs: ['--new-window', '--incognito'],
+    })
+  })
+
   test('repairs an invalid persisted extension id without dropping browser config', async () => {
     const homeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-config-'))
     tempDirs.push(homeDir)

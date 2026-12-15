@@ -335,6 +335,8 @@ export interface TabSummary {
   handle: string | null
   title: string
   url: string
+  /** 正在提交的导航目标；内部页在导航完成前也不能被认领 */
+  pendingUrl?: string
   active: boolean
   pinned: boolean
   status: string

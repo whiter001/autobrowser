@@ -14,13 +14,16 @@ async function pollUntil<TResult>(
 ): Promise<TResult> {
   const startTime = Date.now()
 
-  while (Date.now() - startTime < timeout) {
+  while (true) {
     const result = await step()
     if (result !== null) {
       return result
     }
 
-    await new Promise((resolve) => setTimeout(resolve, 100))
+    const elapsed = Date.now() - startTime
+    if (elapsed >= timeout) break
+    // 最后一次睡眠后仍再确认一次：条件可能在预算边界前刚满足，不能在此时直接退出循环。
+    await new Promise((resolve) => setTimeout(resolve, Math.min(100, timeout - elapsed)))
   }
 
   throw createToolError('WAIT_NOT_CONFIRMED', timeoutMessage, { details: { timeoutMs: timeout } })
@@ -321,12 +324,18 @@ ${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}
       timeout,
       async () => {
         // 匹配在页面内完成，每轮 poll 只回传布尔值，避免整页 innerText 经 CDP 回传。
+        // 文本判断复用深度遍历：document.body.innerText 不含 open shadow root 内的业务文本。
         // gone 时条件取反：body 不存在也视为"已消失"，与 textGone 语义对齐
         const { value } = await evaluateInTabContext<boolean>(
           tabId,
-          gone
-            ? `document.body ? !document.body.innerText.toLowerCase().includes(${JSON.stringify(text.toLowerCase())}) : true`
-            : `document.body ? document.body.innerText.toLowerCase().includes(${JSON.stringify(text.toLowerCase())}) : false`,
+          `(() => {
+${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}
+
+            const found = document.body
+              ? deepTextIncludes(document, ${JSON.stringify(text)})
+              : false;
+            return ${gone ? '!found' : 'found'};
+          })()`,
           withFrameSelectorOptions(frameSelector),
         )
         return value === true

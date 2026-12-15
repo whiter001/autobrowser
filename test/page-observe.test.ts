@@ -39,6 +39,46 @@ describe('page observe waitForExpression', () => {
     expect(expressions[0]).toContain('async () =>')
     expect(expressions[0]).toContain("await Promise.resolve(Function('return (' + ")
   })
+
+  test('checks the condition again after the final polling delay', async () => {
+    const originalNow = Date.now
+    const originalSetTimeout = globalThis.setTimeout
+    let now = 0
+    let calls = 0
+    Date.now = () => now
+    globalThis.setTimeout = ((callback: () => void, delay?: number) => {
+      now += Number(delay) || 0
+      callback()
+      return 0
+    }) as unknown as typeof setTimeout
+
+    const pageObserve = createPageObserveDomain({
+      state: {} as never,
+      getTargetTab: async () => ({ id: 1 }) as never,
+      resolveElementSelectorForTab: async () => {
+        throw new Error('not used')
+      },
+      resolveFrameTarget: async () => {
+        throw new Error('not used')
+      },
+      evaluateInTabContext: async () => ({
+        tab: { id: 1 } as never,
+        response: { result: {} },
+        value: ++calls > 1,
+      }),
+      sendDebuggerCommand: async () => undefined as never,
+    } as never)
+
+    try {
+      await expect(
+        pageObserve.waitForExpression(1, 'window.ready', 50, null),
+      ).resolves.toMatchObject({ waited: true, condition: 'fn' })
+      expect(calls).toBe(2)
+    } finally {
+      Date.now = originalNow
+      globalThis.setTimeout = originalSetTimeout
+    }
+  })
 })
 
 describe('page observe selector waits', () => {
@@ -346,7 +386,7 @@ describe('page observe snapshot subtree', () => {
     expect(expressions).toHaveLength(1)
     expect(expressions[0]).toContain('const targetRootSelector = "#panel";')
     expect(expressions[0]).toContain('deepQuerySelector(document, targetRootSelector)')
-    expect(expressions[0]).toContain('deepCollectElements(scope)')
+    expect(expressions[0]).toContain('deepCollectElementsWithStats(scope)')
     expect(expressions[0]).not.toContain('deepCollectElements(document)')
   })
 
@@ -785,7 +825,67 @@ describe('page observe waitForText gone', () => {
 
     expect(result).toEqual({ waited: true, condition: 'text-gone', text: 'Loading' })
     expect(expressions).toHaveLength(1)
-    expect(expressions[0]).toContain('!document.body.innerText.toLowerCase().includes("loading")')
+    expect(expressions[0]).toContain('deepTextIncludes(document, "Loading")')
+    expect(expressions[0]).toContain('return !found;')
+  })
+
+  test('reads text inside nested open shadow roots and does not treat it as gone', async () => {
+    const deepButton = new ObserveNode()
+    deepButton.innerText = 'Deep Save'
+    const innerHost = new ObserveNode('DIV')
+    innerHost.shadowRoot = new ObserveDocument([deepButton])
+    const outerHost = new ObserveNode('DIV')
+    outerHost.shadowRoot = new ObserveDocument([innerHost])
+    const doc = new ObserveDocument([outerHost])
+    doc.body.innerText = 'Light DOM text'
+    const h = expressionHarness(doc)
+
+    const found = await h.domain.waitForText(1, 'deep save', 1000, null, false)
+    expect(found).toEqual({ waited: true, condition: 'text', text: 'deep save' })
+    const lightFound = await h.domain.waitForText(1, 'light dom', 1000, null, false)
+    expect(lightFound).toEqual({ waited: true, condition: 'text', text: 'light dom' })
+
+    // shadow root 里仍有文本时，text-gone 不能被 document.body.innerText 误判为已消失
+    await expect(h.domain.waitForText(1, 'Deep Save', 100, null, true)).rejects.toMatchObject({
+      code: 'WAIT_NOT_CONFIRMED',
+    })
+
+    deepButton.innerText = ''
+    const gone = await h.domain.waitForText(1, 'Deep Save', 1000, null, true)
+    expect(gone).toEqual({ waited: true, condition: 'text-gone', text: 'Deep Save' })
+  })
+
+  test('ignores script/style/hidden text and matches nested shadow direct text nodes', async () => {
+    const style = new ObserveNode('STYLE')
+    style.innerText = '.save::before { content: "Hidden Save" }'
+    const script = new ObserveNode('SCRIPT')
+    script.innerText = 'const label = "Hidden Save"'
+    const hiddenByStyle = new ObserveNode('DIV')
+    hiddenByStyle.innerText = 'Hidden Save'
+    hiddenByStyle.style.display = 'none'
+    const hiddenByAttribute = new ObserveNode('DIV')
+    hiddenByAttribute.innerText = 'Hidden Save'
+    hiddenByAttribute.hidden = true
+
+    const innerShadow = new ObserveDocument()
+    innerShadow.childNodes = [{ nodeType: 3, textContent: 'Direct Shadow Save' }]
+    const innerHost = new ObserveNode('DIV')
+    innerHost.shadowRoot = innerShadow
+    const outerHost = new ObserveNode('DIV')
+    outerHost.shadowRoot = new ObserveDocument([innerHost])
+
+    const doc = new ObserveDocument([style, script, hiddenByStyle, hiddenByAttribute, outerHost])
+    const h = expressionHarness(doc)
+
+    // querySelectorAll('*') 会返回这些元素，但源码/隐藏内容不能当作可见文本。
+    await expect(h.domain.waitForText(1, 'Hidden Save', 100, null, false)).rejects.toMatchObject({
+      code: 'WAIT_NOT_CONFIRMED',
+    })
+    const gone = await h.domain.waitForText(1, 'Hidden Save', 1000, null, true)
+    expect(gone).toEqual({ waited: true, condition: 'text-gone', text: 'Hidden Save' })
+
+    const direct = await h.domain.waitForText(1, 'direct shadow save', 1000, null, false)
+    expect(direct).toEqual({ waited: true, condition: 'text', text: 'direct shadow save' })
   })
 })
 
@@ -1130,8 +1230,11 @@ describe('page observe snapshot byte cap', () => {
 class ObserveNode {
   attributes = new Map<string, string>()
   children: ObserveNode[] = []
+  childNodes: Array<{ nodeType?: number; textContent?: string | null }> = []
   shadowRoot: ObserveDocument | null = null
   innerText = ''
+  hidden = false
+  style: { display?: string; visibility?: string; opacity?: string | number } = {}
   id = ''
   className = ''
   name = ''
@@ -1147,6 +1250,15 @@ class ObserveNode {
   treeScope: ObserveDocument | null = null
   reads = new Map<string, number>()
   constructor(public tagName = 'BUTTON') {}
+  checkVisibility() {
+    if (this.hidden) return false
+    return !(
+      this.style.display === 'none' ||
+      this.style.visibility === 'hidden' ||
+      this.style.opacity === 0 ||
+      this.style.opacity === '0'
+    )
+  }
   getRootNode() {
     return this.treeScope ?? this.ownerDocument ?? null
   }
@@ -1212,6 +1324,7 @@ class ObserveDocument {
   title = ''
   readyState = 'complete'
   body = { innerText: '' }
+  childNodes: Array<{ nodeType?: number; textContent?: string | null }> = []
   queries = 0
   defaultView = {
     getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
@@ -1560,6 +1673,27 @@ describe('executed observation expressions', () => {
     }
   })
 
+  test('hidden document finds do not wait for unschedulable timers', async () => {
+    const doc = Object.assign(new ObserveDocument([new ObserveNode()]), { hidden: true })
+    const originalSetTimeout = globalThis.setTimeout
+    let timerCalls = 0
+    globalThis.setTimeout = (() => {
+      timerCalls++
+      throw new Error('hidden document timer must not be scheduled')
+    }) as unknown as typeof setTimeout
+    try {
+      const found = await expressionHarness(doc).domain.findSemanticTarget(
+        1,
+        { strategy: 'role', role: 'button' } as never,
+        null,
+      )
+      expect(found).toMatchObject({ found: true, match: { role: 'button' } })
+      expect(timerCalls).toBe(0)
+    } finally {
+      globalThis.setTimeout = originalSetTimeout
+    }
+  })
+
   test('snapshot/find share monotonic element and frame counters after maximum/all deletion', async () => {
     const doc = new ObserveDocument([new ObserveNode(), new ObserveNode(), new ObserveFrame()])
     const h = expressionHarness(doc)
@@ -1812,6 +1946,67 @@ describe('executed observation expressions', () => {
       null,
     )
     expect(found.match!.ref).toBe(snapshot.elements[1]!.ref as string)
+  })
+
+  test('nested open shadow roots feed snapshot, find text and diagnostics', async () => {
+    const deepButton = new ObserveNode()
+    deepButton.innerText = 'Deep Save'
+    const innerHost = new ObserveNode('DIV')
+    innerHost.shadowRoot = new ObserveDocument([deepButton])
+    const middleButton = new ObserveNode()
+    middleButton.innerText = 'Middle Save'
+    const outerHost = new ObserveNode('DIV')
+    outerHost.shadowRoot = new ObserveDocument([middleButton, innerHost])
+    const doc = new ObserveDocument([outerHost])
+    const h = expressionHarness(doc)
+
+    const snapshot = (await h.domain.snapshotTab(1, null, {
+      responseFormat: 'detailed',
+    })) as ObservedSnapshot & { shadowRootsVisited?: number }
+    expect(snapshot.elements.map((element) => element.text)).toEqual(['Middle Save', 'Deep Save'])
+    expect(snapshot.shadowRootsVisited).toBe(2)
+
+    const found = await h.domain.findSemanticTarget(
+      1,
+      { strategy: 'text', query: 'Deep Save' } as never,
+      null,
+    )
+    expect(found.match).toMatchObject({ tag: 'button', text: 'Deep Save', name: 'Deep Save' })
+    expect(found.shadowRootsVisited).toBe(2)
+
+    const missing = await h.domain
+      .findSemanticTarget(1, { strategy: 'text', query: 'Missing' } as never, null)
+      .catch(
+        (error: unknown) => error as { code?: string; details?: unknown; suggestedAction?: string },
+      )
+    expect(missing.code).toBe('ELEMENT_NOT_FOUND')
+    expect(missing.details).toMatchObject({ shadowRootsVisited: 2 })
+    expect(missing.suggestedAction).toContain('closed roots')
+  })
+
+  test('snapshot reports open shadow roots left beyond the traversal depth cap', async () => {
+    const deepest = new ObserveNode()
+    deepest.innerText = 'Too Deep'
+    let currentHost = new ObserveNode('DIV')
+    currentHost.shadowRoot = new ObserveDocument([deepest])
+    // snapshot 默认 maxDepth=25：再包 25 层宿主，最深一层的 open root 必然未访问。
+    for (let index = 0; index < 25; index += 1) {
+      const host = new ObserveNode('DIV')
+      host.shadowRoot = new ObserveDocument([currentHost])
+      currentHost = host
+    }
+    const h = expressionHarness(new ObserveDocument([currentHost]))
+
+    const snapshot = (await h.domain.snapshotTab(1, null, {
+      responseFormat: 'detailed',
+    })) as ObservedSnapshot & {
+      shadowRootsVisited?: number
+      unvisitedShadowRoots?: number
+    }
+
+    expect(snapshot.elements).toHaveLength(0)
+    expect(snapshot.shadowRootsVisited).toBe(25)
+    expect(snapshot.unvisitedShadowRoots).toBe(1)
   })
 
   test('subtree snapshots enter the scope host shadow root', async () => {

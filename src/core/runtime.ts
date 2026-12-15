@@ -562,7 +562,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
   async function dispatchExtensionCommand(
     command: string,
     args: Record<string, unknown> = {},
-    options: { trackCommand?: boolean; budgetMs?: number } = {},
+    options: { trackCommand?: boolean; budgetMs?: number; updateSuccessState?: boolean } = {},
   ): Promise<unknown> {
     validateCommandArgs(command, args)
     const budgetMs = options.budgetMs ?? getCommandRequestBudgetMs(command, args, requestTimeoutMs)
@@ -650,8 +650,11 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
 
     // 只有真正拿到扩展结果才算成功。参数校验失败、等待连接失败、超时、
     // 传输失败都在上面的 reject 分支里，不会走到这里。
-    snapshot.lastSuccessAt = new Date().toISOString()
-    schedulePersist()
+    // 内部恢复查询只是探测历史，不能把失败的原命令标记为成功，由调用方决定是否记录。
+    if (options.updateSuccessState !== false) {
+      snapshot.lastSuccessAt = new Date().toISOString()
+      schedulePersist()
+    }
 
     return result
   }
@@ -746,6 +749,52 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
     }
   }
 
+  interface LateCommandRecovery {
+    result: unknown
+  }
+
+  /**
+   * 用原命令 id 查询扩展历史，恢复断连前已经完成的迟到结果。
+   *
+   * 查询本身是只读的，所以即使旧连接被新扩展实例替换也可以发送；但绝不重发原命令。
+   * 任何查询失败、id 未命中、结果已淘汰或状态不是 completed_late 都返回 null，
+   * 由调用方决定是否还能按只读白名单重试。
+   */
+  async function recoverLateCommandResult(
+    commandId: string,
+    budgetMs: number,
+  ): Promise<LateCommandRecovery | null> {
+    if (!commandId || budgetMs <= 0) return null
+    // 恢复必须留在原命令预算内；等待重连的时长也按同一预算封顶。
+    const recoveryBudgetMs = Math.min(budgetMs, 30_000)
+    const deadline = Date.now() + recoveryBudgetMs
+    try {
+      await connection.waitForConnection(recoveryBudgetMs)
+    } catch {
+      return null
+    }
+    const remainingMs = deadline - Date.now()
+    if (remainingMs <= 0) return null
+
+    try {
+      const status = await dispatchExtensionCommand(
+        'command',
+        { action: 'status', commandId },
+        { trackCommand: false, budgetMs: remainingMs, updateSuccessState: false },
+      )
+      if (!isRecord(status) || !Array.isArray(status.commands)) return null
+      const entry = status.commands.find(
+        (candidate) => isRecord(candidate) && candidate.id === commandId,
+      )
+      if (!isRecord(entry) || entry.state !== 'completed_late') return null
+      // result 允许为 null/undefined，只能用字段是否存在判断结果是否仍被保留。
+      if (!Object.prototype.hasOwnProperty.call(entry, 'result')) return null
+      return { result: entry.result }
+    } catch {
+      return null
+    }
+  }
+
   async function dispatchCommand(
     command: string,
     args: Record<string, unknown> = {},
@@ -764,15 +813,26 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
           disconnectDetails && isRecord(disconnectDetails.lastDisconnect)
             ? disconnectDetails.lastDisconnect
             : null
-        if (
-          disconnect?.code !== 'COMMAND_EXECUTION_UNKNOWN' ||
-          lastDisconnect?.reason === 'replaced' ||
-          !canRetryAfterDisconnect(command, args)
-        ) {
+        if (disconnect?.code !== 'COMMAND_EXECUTION_UNKNOWN') throw error
+
+        const totalBudgetMs = getCommandRequestBudgetMs(command, args, requestTimeoutMs)
+        const commandId =
+          typeof disconnectDetails?.commandId === 'string' ? disconnectDetails.commandId : null
+        // 断连不代表命令没执行：先用原 id 查一次迟到结果。恢复查询只读，
+        // 即使连接是被新扩展实例替换的也可以发，但原命令本身不会被重发。
+        const recovered = commandId
+          ? await recoverLateCommandResult(commandId, totalBudgetMs - (Date.now() - startedAt))
+          : null
+        if (recovered) {
+          snapshot.lastSuccessAt = new Date().toISOString()
+          schedulePersist()
+          return recovered.result
+        }
+
+        if (lastDisconnect?.reason === 'replaced' || !canRetryAfterDisconnect(command, args)) {
           throw error
         }
-        const remainingMs =
-          getCommandRequestBudgetMs(command, args, requestTimeoutMs) - (Date.now() - startedAt)
+        const remainingMs = totalBudgetMs - (Date.now() - startedAt)
         if (remainingMs <= 0) throw error
         try {
           await connection.waitForConnection(Math.min(remainingMs, 30_000))

@@ -20,7 +20,7 @@
   - `--har-max-requests <n>`
   - `--har-max-body-bytes <n>`
   - `--har-unlimited`
-- HAR body 获取使用 4 个并发槽和每次 30 秒逻辑超时；底层 CDP 不可中止时仍占槽直到结束，不会因超时无限启动新请求。`stop` 只等待本次 capture 的有界任务。
+- HAR body 获取使用 4 个本地并发槽和每次 30 秒逻辑超时；超时会归还本地槽、作废旧尝试，底层 CDP 即使迟到落地也不能覆盖后续结果。对超时请求再次运行 `network request <rN>` 会真正补采；不会自动无限重试。`stop` 只等待本次 capture 的有界任务。
 - `--har-max-body-bytes` 只限制 body 存储大小，不限制 CDP 下载或传输量。
 - `--har-unlimited` 不限制 autobrowser 自身保存的 body 大小，但不是绕过 CDP/传输资源上限；若浏览器 CDP 对 `Network.getResponseBody` 触发配额错误，HAR 仍会导出，并在对应 entry 的 `response.content.comment` 标明 body 获取失败原因。
 

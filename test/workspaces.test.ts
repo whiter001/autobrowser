@@ -20,6 +20,19 @@ function routerWithTabs() {
   })
 }
 
+function summaryTab(id: number, url: string, active = false) {
+  return {
+    id,
+    handle: `t${id}`,
+    title: `tab ${id}`,
+    url,
+    active,
+    pinned: false,
+    status: 'complete',
+    windowId: 1,
+  }
+}
+
 describe('workspace target isolation', () => {
   test('requires an explicit attach when no tab can be auto-attached', async () => {
     const { router, snapshotCalls } = createMinimalRouter({
@@ -236,6 +249,137 @@ describe('workspace target isolation', () => {
         { handle: 't1', workspace: 'ai-a', attachment: 'readonly', attachable: false },
         { handle: 't2', workspace: null, attachment: null, attachable: true },
       ],
+    })
+  })
+})
+
+describe('browser-internal pages cannot be attached', () => {
+  const internalUrls = [
+    'chrome://extensions',
+    'edge://extensions',
+    'devtools://devtools/bundled/inspector.html',
+    'chrome-extension://abcdef/options.html',
+    'edge-extension://abcdef/options.html',
+    'chrome-untrusted://settings',
+    'chrome-search://local-ntp',
+    'view-source:https://example.com',
+  ]
+
+  test('tab list marks free browser-internal pages as not attachable', async () => {
+    const { router } = createMinimalRouter({
+      getTargetTab: async (input) => ({ id: tabIdFromInput(input) }),
+      listTabs: async () => [
+        ...internalUrls.map((url, index) => summaryTab(index + 1, url)),
+        summaryTab(internalUrls.length + 1, 'about:blank'),
+        summaryTab(internalUrls.length + 2, 'https://example.com/app'),
+      ],
+    })
+
+    const result = (await router.handleCommand({ command: 'tab.list', args: {} })) as {
+      tabs: Array<Record<string, unknown>>
+    }
+
+    expect(result.tabs).toMatchObject([
+      ...internalUrls.map((url, index) => ({
+        handle: `t${index + 1}`,
+        url,
+        workspace: null,
+        attachment: null,
+        attachable: false,
+      })),
+      {
+        handle: `t${internalUrls.length + 1}`,
+        url: 'about:blank',
+        workspace: null,
+        attachment: null,
+        attachable: true,
+      },
+      {
+        handle: `t${internalUrls.length + 2}`,
+        url: 'https://example.com/app',
+        workspace: null,
+        attachment: null,
+        attachable: true,
+      },
+    ])
+  })
+
+  test('explicit attach rejects every browser-internal page before binding it', async () => {
+    for (const url of internalUrls) {
+      const state = createExtensionState(1)
+      const manager = createWorkspaceManager({
+        state,
+        getTargetTab: async () => ({ id: 1, url }) as never,
+        listTabs: async () => [],
+      })
+
+      const promise = manager.attach('ai-a', 1)
+      await expect(promise).rejects.toMatchObject({
+        code: 'BROWSER_CAPABILITY_UNSUPPORTED',
+        details: { tabHandle: 't1', url, reason: 'undebuggable_url' },
+        suggestedAction: expect.stringContaining('tab list'),
+      })
+      const error = (await promise.catch((reason) => reason)) as {
+        message: string
+        suggestedAction: string
+      }
+      expect(error.message).toContain(url)
+      expect(error.suggestedAction).toContain('about:blank')
+      expect(state.workspaces.attachments.size).toBe(0)
+      expect(state.workspaces.workspaces.get('ai-a')?.targetTabId ?? null).toBeNull()
+    }
+  })
+
+  test('tab attach reports the stable error instead of attached:true', async () => {
+    const { router } = createMinimalRouter({
+      getTargetTab: async (input) => ({ id: tabIdFromInput(input), url: 'edge://extensions' }),
+      listTabs: async () => [summaryTab(1, 'edge://extensions')],
+    })
+
+    await expect(
+      router.handleCommand({ command: 'tab.attach', args: { workspace: 'ai-a', handle: 't1' } }),
+    ).rejects.toMatchObject({
+      code: 'BROWSER_CAPABILITY_UNSUPPORTED',
+      details: { tabHandle: 't1', url: 'edge://extensions' },
+    })
+
+    const listed = await router.handleCommand({ command: 'tab.list', args: {} })
+    expect(listed).toMatchObject({
+      tabs: [{ handle: 't1', workspace: null, attachment: null, attachable: false }],
+    })
+  })
+
+  test('rejects an internal pendingUrl before the navigation commits', async () => {
+    const pendingTab = {
+      ...summaryTab(1, 'https://example.com'),
+      pendingUrl: 'edge://extensions',
+    }
+    const state = createExtensionState(1)
+    const manager = createWorkspaceManager({
+      state,
+      getTargetTab: async () => pendingTab as never,
+      listTabs: async () => [pendingTab],
+    })
+
+    await expect(manager.decorateTabs([pendingTab])).resolves.toMatchObject([{ attachable: false }])
+    await expect(manager.attach('ai-a', 1)).rejects.toMatchObject({
+      code: 'BROWSER_CAPABILITY_UNSUPPORTED',
+      details: { tabHandle: 't1', pendingUrl: 'edge://extensions' },
+    })
+    expect(state.workspaces.attachments.size).toBe(0)
+  })
+
+  test('about:blank remains attachable', async () => {
+    const state = createExtensionState(1)
+    const manager = createWorkspaceManager({
+      state,
+      getTargetTab: async () => ({ id: 1, url: 'about:blank' }) as never,
+      listTabs: async () => [],
+    })
+
+    await expect(manager.attach('ai-a', 1)).resolves.toMatchObject({
+      attached: true,
+      tab: { url: 'about:blank', workspace: 'ai-a', attachment: 'owned' },
     })
   })
 })

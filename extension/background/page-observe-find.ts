@@ -26,6 +26,10 @@ export interface SemanticTargetResult extends Record<string, unknown> {
   empty?: boolean
   emptyReason?: 'NO_MATCH'
   pageEpoch?: number
+  /** 实际进入的 open shadow root 数量；用于 closed root 无法穿透时的诊断。 */
+  shadowRootsVisited?: number
+  /** 因深度上限没有进入的 open shadow root 数量。 */
+  unvisitedShadowRoots?: number
   match?: SemanticTargetMatch
   candidates?: SemanticTargetMatch[]
 }
@@ -179,9 +183,19 @@ export function createSemanticFindFeature({
 
 ${PAGE_CONTEXT_FIND_HELPERS_SOURCE}
 
-        const deepElements = deepCollectElements(document);
+        const shadowTraversal = deepCollectElementsWithStats(document);
+        const deepElements = shadowTraversal.elements;
+        const shadowStats = shadowTraversal.stats;
+        const shadowDiagnostics = () => ({
+          ...(shadowStats.shadowRootsVisited > 0 ? { shadowRootsVisited: shadowStats.shadowRootsVisited } : {}),
+          ...(shadowStats.unvisitedShadowRoots > 0 ? { unvisitedShadowRoots: shadowStats.unvisitedShadowRoots } : {}),
+        });
         const nameIndex = createPageNameIndex(deepElements, document);
-        await new Promise(resolve => setTimeout(resolve, 0));
+        // 隐藏或冻结标签页的宏任务可能被无限节流；find 只让出事件循环，不依赖页面计时器。
+        const yieldToBrowser = () => document.hidden
+          ? Promise.resolve()
+          : new Promise(resolve => setTimeout(resolve, 0));
+        await yieldToBrowser();
         const observation = getPageObservationState(document, pageEpoch);
         computeStableRefIndexes(deepElements, [], refAttribute, 'e', parsePageContextElementRefIndex, observation.highWater);
         const requireUnique = ${options.requireUnique === true && !options.position};
@@ -761,6 +775,7 @@ ${PAGE_CONTEXT_FIND_HELPERS_SOURCE}
             found: true,
             pageEpoch,
             ...(withinSelectors.length > 0 ? { within: withinSelectors } : {}),
+            ...shadowDiagnostics(),
             empty: deduped.length === 0,
             ...(deduped.length === 0 ? { emptyReason: 'NO_MATCH' } : {}),
             candidates: deduped
@@ -802,6 +817,7 @@ ${PAGE_CONTEXT_FIND_HELPERS_SOURCE}
         if (!selected) {
           return {
             found: false,
+            ...shadowDiagnostics(),
             reason:
               strategy === 'role'
                 ? 'no role match found: ' + role + (name ? ' (' + name + ')' : '')
@@ -810,11 +826,12 @@ ${PAGE_CONTEXT_FIND_HELPERS_SOURCE}
         }
 
         // 大 DOM 的名称索引与匹配完成后，让渲染和 CDP 回执先于下一次命令得到调度。
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await yieldToBrowser();
         return {
           found: true,
           pageEpoch,
           ...(withinSelectors.length > 0 ? { within: withinSelectors } : {}),
+          ...shadowDiagnostics(),
           match: toTargetDescriptor(selected),
         };
       })()`,
@@ -850,11 +867,19 @@ ${PAGE_CONTEXT_FIND_HELPERS_SOURCE}
       }
       const code = value?.code === 'INVALID_COMMAND_ARGS' ? value.code : 'ELEMENT_NOT_FOUND'
       throw createToolError(code, value?.reason || `failed to find ${strategy} target`, {
-        details: value?.details ?? { strategy, query: query || role },
+        details: value?.details ?? {
+          strategy,
+          query: query || role,
+          // 0 表示没有可穿透的 open shadow root；closed root 不会暴露，只能通过这个计数说明边界。
+          shadowRootsVisited: value?.shadowRootsVisited ?? 0,
+          ...(value?.unvisitedShadowRoots !== undefined
+            ? { unvisitedShadowRoots: value.unvisitedShadowRoots }
+            : {}),
+        },
         suggestedAction:
           code === 'INVALID_COMMAND_ARGS'
             ? 'Use the position range in details.expected, then retry the query.'
-            : 'Change the query, check the selected frame, or wait for the element before retrying.',
+            : 'Change the query, check the selected frame, or wait for the element before retrying. Only open shadow roots are traversed; closed roots cannot be inspected.',
       })
     }
 

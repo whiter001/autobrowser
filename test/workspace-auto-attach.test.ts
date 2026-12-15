@@ -99,6 +99,40 @@ describe('workspace auto attach candidate selection', () => {
       code: 'WORKSPACE_TARGET_REQUIRED',
       message: expect.stringContaining('auto-attach'),
     })
+
+    // 用独立 manager 观察展示层，避免上面自动认领的 attachment 影响 attachable 判定
+    const listing = createManager([])
+    const listed = await listing.decorateTabs([
+      tab(1, 'chrome://settings'),
+      tab(2, 'edge-extension://abcdef/page.html'),
+      tab(6, 'https://example.com/app'),
+      tab(7, 'about:blank'),
+    ])
+    expect(listed).toMatchObject([
+      { id: 1, attachable: false },
+      { id: 2, attachable: false },
+      { id: 6, attachable: true },
+      { id: 7, attachable: true },
+    ])
+  })
+
+  test('skips a candidate that navigated to a browser-internal page before attach', async () => {
+    const state = createExtensionState(1)
+    const manager = createWorkspaceManager({
+      state,
+      listTabs: async () => [tab(1, 'https://one.example'), tab(2, 'https://two.example')],
+      getTargetTab: async (input) => {
+        const id = tabIdFromInput(input)
+        return {
+          id,
+          url: id === 1 ? 'chrome://settings' : 'https://two.example',
+        } as never
+      },
+    })
+
+    expect(await manager.resolveCommandTab('ai-a', 'snapshot', {})).toBe(2)
+    expect(state.workspaces.attachments.has(1)).toBe(false)
+    expect(state.workspaces.attachments.get(2)?.workspaceId).toBe('ai-a')
   })
 
   test('does not turn a tab enumeration failure into an empty candidate list', async () => {
@@ -368,14 +402,61 @@ describe('workspace auto attach through the command router', () => {
     expect(navigateCalls).toEqual([{ tabId: 9, url: 'https://new.example' }])
   })
 
-  test('open auto-attaches an existing tab instead of creating a new one', async () => {
+  test('an explicit browser-internal tab fails before auto-claiming or running the command', async () => {
+    const { router, snapshotCalls } = routerWithTabs([tab(1, 'chrome://settings')], {
+      getTargetTab: async (input) =>
+        ({ id: tabIdFromInput(input), url: 'chrome://settings' }) as never,
+    })
+
+    await expect(
+      router.handleCommand({ command: 'snapshot', args: { workspace: 'ai-a', tabId: 1 } }),
+    ).rejects.toMatchObject({
+      code: 'BROWSER_CAPABILITY_UNSUPPORTED',
+      details: { tabHandle: 't1', url: 'chrome://settings', reason: 'undebuggable_url' },
+    })
+    expect(snapshotCalls).toHaveLength(0)
+
+    const listed = (await router.handleCommand({ command: 'tab.list', args: {} })) as {
+      tabs: Array<{ id: number | null; workspace: string | null; attachable: boolean }>
+    }
+    expect(listed.tabs).toMatchObject([{ id: 1, workspace: null, attachable: false }])
+  })
+
+  test('open without a target creates a tab and later reuses the workspace target', async () => {
+    const created: number[] = []
+    const { router, navigateCalls } = routerWithTabs([tab(4, 'https://existing.example')], {
+      createTab: async (url) => {
+        created.push(9)
+        return { id: 9, url }
+      },
+    })
+
+    const result = (await router.handleCommand({
+      command: 'open',
+      args: { workspace: 'ai-a', url: 'https://next.example' },
+    })) as { meta: Record<string, unknown> }
+
+    expect(navigateCalls).toEqual([{ tabId: 9, url: 'https://next.example' }])
+    expect(result).toMatchObject({ meta: { workspace: 'ai-a' } })
+    expect(result.meta).not.toHaveProperty('autoAttached')
+    expect(created).toEqual([9])
+
+    await router.handleCommand({
+      command: 'open',
+      args: { workspace: 'ai-a', url: 'https://second.example' },
+    })
+    expect(navigateCalls.at(-1)).toEqual({ tabId: 9, url: 'https://second.example' })
+    expect(created).toEqual([9])
+  })
+
+  test('open still auto-attaches an explicitly targeted free tab', async () => {
     const { router, navigateCalls } = routerWithTabs([tab(4, 'https://existing.example')], {
       createTab: async (url) => ({ id: 9, url }),
     })
 
     const result = await router.handleCommand({
       command: 'open',
-      args: { workspace: 'ai-a', url: 'https://next.example' },
+      args: { workspace: 'ai-a', tabId: 4, url: 'https://next.example' },
     })
 
     expect(navigateCalls).toEqual([{ tabId: 4, url: 'https://next.example' }])

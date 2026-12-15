@@ -573,7 +573,9 @@ export function createCommandRouter({
                 await workspaceManager.resolveCommandTab(
                   workspace,
                   command,
-                  args,
+                  // open 没有显式目标且工作区也没有当前目标时，新建页面比导航用户已有页面更安全；
+                  // 已有工作区目标仍正常复用，显式 --tab 仍可按原规则认领指定页面。
+                  explicitTabTarget ? args : { ...args, autoAttach: false },
                   explicitTabTarget,
                 ),
               )
