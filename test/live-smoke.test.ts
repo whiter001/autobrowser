@@ -348,6 +348,17 @@ function launchChrome(
   return { process, stderr: () => stderr }
 }
 
+async function killWindowsProcessTree(pid: number): Promise<void> {
+  await new Promise<void>((resolve) => {
+    const killer = spawn('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
+      stdio: 'ignore',
+      timeout: 5000,
+    })
+    killer.once('error', () => resolve())
+    killer.once('close', () => resolve())
+  })
+}
+
 async function killChrome(process: ChildProcess | null): Promise<void> {
   if (!process || !process.pid) return
   const hasExited = () => process.exitCode !== null || process.signalCode !== null
@@ -356,7 +367,9 @@ async function killChrome(process: ChildProcess | null): Promise<void> {
     while (Date.now() < deadline && !hasExited()) await Bun.sleep(100)
   }
   try {
-    process.kill('SIGTERM')
+    // Windows 只杀主进程会留下持有 profile 锁的子进程；必须结束整棵进程树。
+    if (globalThis.process.platform === 'win32') await killWindowsProcessTree(process.pid)
+    else process.kill('SIGTERM')
   } catch {
     return
   }

@@ -367,6 +367,14 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
     onResponseReady: (response) => handleExtensionMessage(response),
   })
 
+  /** 统一释放一条挂起命令；传入 timer 时先清定时器（超时回调自身无需再清）。 */
+  function releasePendingRequest(id: string, timer?: ReturnType<typeof setTimeout>): void {
+    if (timer) clearTimeout(timer)
+    pendingRequests.delete(id)
+    responseAssembler.release(id)
+    transfer.releaseRequest(id)
+  }
+
   // 扩展连接的生命周期（接管、心跳超时、等待队列）在连接模块内收口
   const connection = createExtensionConnection({
     runtime,
@@ -507,10 +515,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
     }
     if (message.type !== 'response') return
 
-    clearTimeout(pending.timer)
-    pendingRequests.delete(message.id)
-    responseAssembler.release(message.id)
-    transfer.releaseRequest(message.id)
+    releasePendingRequest(message.id, pending.timer)
     if (typeof message.ok !== 'boolean' || (message.ok === false && !isRecord(message.error))) {
       pending.reject(new ResponseTransferError('Invalid response envelope'))
       return
@@ -587,9 +592,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
 
     const result = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        pendingRequests.delete(id)
-        responseAssembler.release(id)
-        transfer.releaseRequest(id)
+        releasePendingRequest(id)
         try {
           socket.send(JSON.stringify({ type: 'cancel', id, reason: 'relay timeout' }))
         } catch {
@@ -625,10 +628,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
         // Bun 的 -1 表示已接收但背压排队，只有 0 表示未发送。
         const sent = socket.send(JSON.stringify(payload))
         if (sent === 0) {
-          clearTimeout(timer)
-          pendingRequests.delete(id)
-          responseAssembler.release(id)
-          transfer.releaseRequest(id)
+          releasePendingRequest(id, timer)
           reject(
             createExtensionDisconnectedError(
               `extension disconnected while sending command: ${command}`,
@@ -636,10 +636,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
           )
         }
       } catch (error) {
-        clearTimeout(timer)
-        pendingRequests.delete(id)
-        responseAssembler.release(id)
-        transfer.releaseRequest(id)
+        releasePendingRequest(id, timer)
         reject(
           error instanceof Error
             ? error

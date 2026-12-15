@@ -64,6 +64,75 @@ interface DeepDomCollectionStats {
   unvisitedShadowRoots: number
 }
 
+type DeepDomVisitAction = 'stop-root' | 'skip-shadow' | 'stop-all' | void
+
+interface DeepDomWalkHandlers<TContext> {
+  /** 每取到一个候选节点就先检查是否停止当前 root（保持迭代器懒读取语义）。 */
+  stopCheck?: (() => boolean) | null
+  /** 进入 root 后、遍历节点前调用；返回 true 表示停止当前 root。 */
+  enterRoot?: ((currentRoot: DeepDomRootLike, depth: number) => boolean) | null
+  /** 每个 root 预先计算传给 visitNode 的上下文（例如 :scope 匹配集）。 */
+  prepareRoot?: ((currentRoot: DeepDomRootLike, depth: number) => TContext) | null
+  visitNode: (node: DeepDomNodeLike, depth: number, context: TContext) => DeepDomVisitAction
+  /** 统计带 shadowRoot 的节点：visited 表示深度允许进入并实际访问。 */
+  onShadowRoot?: ((visited: boolean) => void) | null
+}
+
+/**
+ * 跨 DOM/open shadow root 的共享遍历骨架：root 守卫、seen 去重、深度上限、
+ * 节点上限检查时机、根自身 shadowRoot 处理都集中在这里，各调用方只提供自身语义回调。
+ */
+function walkDeepDomRoots<TContext = null>(
+  root: DeepDomRootLike | null | undefined,
+  maxDepth: number,
+  handlers: DeepDomWalkHandlers<TContext>,
+): void {
+  const depthLimit = normalizeMaxDepth(maxDepth)
+  const seen = new Set<DeepDomNodeLike>()
+
+  const visitRoot = (currentRoot: DeepDomRootLike | null | undefined, depth: number): boolean => {
+    if (!currentRoot || typeof currentRoot.querySelectorAll !== 'function') {
+      return false
+    }
+    const context = handlers.prepareRoot
+      ? handlers.prepareRoot(currentRoot, depth)
+      : (null as TContext)
+    if (handlers.enterRoot && handlers.enterRoot(currentRoot, depth)) return false
+
+    for (const node of toArray(currentRoot.querySelectorAll('*'))) {
+      if (handlers.stopCheck && handlers.stopCheck()) return false
+      if (!node || seen.has(node)) continue
+      seen.add(node)
+
+      const action = handlers.visitNode(node, depth, context)
+      if (action === 'stop-all') return true
+      if (action === 'stop-root') return false
+      if (action === 'skip-shadow') continue
+
+      const shadowRoot = node.shadowRoot
+      if (!shadowRoot) continue
+      if (depth < depthLimit) {
+        if (handlers.onShadowRoot) handlers.onShadowRoot(true)
+        if (visitRoot(shadowRoot, depth + 1)) return true
+      } else if (handlers.onShadowRoot) {
+        handlers.onShadowRoot(false)
+      }
+    }
+    return false
+  }
+
+  if (visitRoot(root, 0)) return
+  // querySelectorAll 不包含根自身；scope 是宿主时必须显式进入它自己的 shadow root。
+  if (root?.shadowRoot) {
+    if (depthLimit > 0) {
+      if (handlers.onShadowRoot) handlers.onShadowRoot(true)
+      visitRoot(root.shadowRoot, 1)
+    } else if (handlers.onShadowRoot) {
+      handlers.onShadowRoot(false)
+    }
+  }
+}
+
 /**
  * deepCollectElements 与 deepCollectElementsWithStats 共用的收集实现。
  * stats 为 null 时不影响现有调用；深度和节点上限始终生效。
@@ -75,51 +144,20 @@ function collectDeepElements(
   stats: DeepDomCollectionStats | null,
 ): DeepDomNodeLike[] {
   const results: DeepDomNodeLike[] = []
-  const seen = new Set<DeepDomNodeLike>()
-  const depthLimit = normalizeMaxDepth(maxDepth)
   const nodeLimit = normalizeMaxNodes(maxNodes)
 
-  const visitRoot = (currentRoot: DeepDomRootLike | null | undefined, depth: number) => {
-    if (!currentRoot || typeof currentRoot.querySelectorAll !== 'function') {
-      return
-    }
-
-    const nodes = toArray(currentRoot.querySelectorAll('*'))
-
-    for (const node of nodes) {
-      if (results.length >= nodeLimit) {
-        return
-      }
-
-      if (!node || seen.has(node)) {
-        continue
-      }
-
-      seen.add(node)
+  walkDeepDomRoots(root, maxDepth, {
+    stopCheck: () => results.length >= nodeLimit,
+    visitNode: (node) => {
       results.push(node)
-
-      const shadowRoot = node.shadowRoot
-      if (shadowRoot) {
-        if (depth < depthLimit) {
-          if (stats) stats.shadowRootsVisited += 1
-          visitRoot(shadowRoot, depth + 1)
-        } else if (stats) {
-          stats.unvisitedShadowRoots += 1
+    },
+    onShadowRoot: stats
+      ? (visited) => {
+          if (visited) stats.shadowRootsVisited += 1
+          else stats.unvisitedShadowRoots += 1
         }
-      }
-    }
-  }
-
-  visitRoot(root, 0)
-  // querySelectorAll 不包含根自身；scope 是宿主时必须显式进入它自己的 shadow root。
-  if (root?.shadowRoot) {
-    if (depthLimit > 0) {
-      if (stats) stats.shadowRootsVisited += 1
-      visitRoot(root.shadowRoot, 1)
-    } else if (stats) {
-      stats.unvisitedShadowRoots += 1
-    }
-  }
+      : null,
+  })
   return results
 }
 
@@ -175,10 +213,8 @@ export function deepTextIncludes(
     return true
   }
 
-  const depthLimit = normalizeMaxDepth(maxDepth)
   const nodeLimit = normalizeMaxNodes(maxNodes)
   const skippedTags = new Set(['script', 'style', 'noscript', 'template'])
-  const seen = new Set<DeepDomNodeLike>()
   let visited = 0
   let found = false
 
@@ -242,37 +278,27 @@ export function deepTextIncludes(
     return false
   }
 
-  const visitRoot = (currentRoot: DeepDomRootLike | null | undefined, depth: number): void => {
-    if (found || !currentRoot || typeof currentRoot.querySelectorAll !== 'function') return
-    if (checkDirectTextNodes(currentRoot)) {
-      found = true
-      return
-    }
-    if (visited >= nodeLimit) return
-
-    for (const node of toArray(currentRoot.querySelectorAll('*'))) {
-      if (found) return
-      if (visited >= nodeLimit) return
-      if (!node || seen.has(node)) continue
-      seen.add(node)
+  walkDeepDomRoots(root, maxDepth, {
+    stopCheck: () => found || visited >= nodeLimit,
+    enterRoot: (currentRoot) => {
+      if (found) return true
+      if (checkDirectTextNodes(currentRoot)) {
+        found = true
+        return true
+      }
+      return visited >= nodeLimit
+    },
+    visitNode: (node) => {
       visited += 1
-
-      if (isVisibleTextElement(node)) {
-        if (includesNeedle(readElementText(node))) {
-          found = true
-          return
-        }
-        const shadowRoot = node.shadowRoot
-        if (shadowRoot && depth < depthLimit) {
-          visitRoot(shadowRoot, depth + 1)
-        }
+      if (!isVisibleTextElement(node)) return 'skip-shadow'
+      if (includesNeedle(readElementText(node))) {
+        found = true
+        return 'stop-root'
       }
       // 不可见 host 的 shadow root 同样不可见，不继续进入。
-    }
-  }
-
-  visitRoot(root, 0)
-  if (!found && root?.shadowRoot && depthLimit > 0) visitRoot(root.shadowRoot, 1)
+      return undefined
+    },
+  })
   return found
 }
 
@@ -291,46 +317,22 @@ export function deepQuerySelectorAll(
   maxNodes: number = 50_000,
 ): DeepDomNodeLike[] {
   const results: DeepDomNodeLike[] = []
-  const seen = new Set<DeepDomNodeLike>()
-  const depthLimit = normalizeMaxDepth(maxDepth)
   const nodeLimit = normalizeMaxNodes(maxNodes)
 
-  const visitRoot = (currentRoot: DeepDomRootLike | null | undefined, depth: number) => {
-    if (!currentRoot || typeof currentRoot.querySelectorAll !== 'function') {
-      return
-    }
-
+  walkDeepDomRoots<Set<DeepDomNodeLike> | null>(root, maxDepth, {
+    stopCheck: () => results.length >= nodeLimit,
     // :scope 必须相对查询根求值，不能用 node.matches 改成相对候选节点。
-    const scoped = selector.includes(':scope')
-      ? new Set(toArray(currentRoot.querySelectorAll(selector)))
-      : null
-    for (const node of toArray(currentRoot.querySelectorAll('*'))) {
-      if (results.length >= nodeLimit) {
-        return
-      }
-
-      if (!node || seen.has(node)) {
-        continue
-      }
-
-      seen.add(node)
+    prepareRoot: (currentRoot) =>
+      selector.includes(':scope') ? new Set(toArray(currentRoot.querySelectorAll(selector))) : null,
+    visitNode: (node, _depth, scoped) => {
       if (
         scoped ? scoped.has(node) : typeof node.matches === 'function' && node.matches(selector)
       ) {
         results.push(node)
-        if (results.length >= nodeLimit) return
+        if (results.length >= nodeLimit) return 'stop-root'
       }
-
-      const shadowRoot = node.shadowRoot
-      if (shadowRoot && depth < depthLimit) {
-        visitRoot(shadowRoot, depth + 1)
-      }
-    }
-  }
-
-  visitRoot(root, 0)
-  // querySelectorAll 不包含根自身；scope 是宿主时必须显式进入它自己的 shadow root。
-  if (root?.shadowRoot && depthLimit > 0) visitRoot(root.shadowRoot, 1)
+    },
+  })
   return results
 }
 
@@ -358,27 +360,16 @@ export function deepGetElementById(
     return null
   }
 
-  const seen = new Set<DeepDomNodeLike>()
-  const depthLimit = normalizeMaxDepth(maxDepth)
-  const visit = (
-    current: DeepDomRootLike | null | undefined,
-    depth: number,
-  ): DeepDomNodeLike | null => {
-    if (!current) return null
-    for (const node of toArray(current.querySelectorAll('*'))) {
-      if (seen.has(node)) continue
-      seen.add(node)
-      if (String(node.id || '') === normalizedId) return node
-      if (node.shadowRoot && depth < depthLimit) {
-        const found = visit(node.shadowRoot, depth + 1)
-        if (found) return found
+  let found: DeepDomNodeLike | null = null
+  walkDeepDomRoots(root, maxDepth, {
+    visitNode: (node) => {
+      if (String(node.id || '') === normalizedId) {
+        found = node
+        return 'stop-all'
       }
-    }
-    return null
-  }
-  const found = visit(root, 0)
-  if (found || !root?.shadowRoot || depthLimit <= 0) return found
-  return visit(root.shadowRoot, 1)
+    },
+  })
+  return found
 }
 
 /**
@@ -420,6 +411,7 @@ export function buildDeepDomTraversalHelpersSource(): string {
     toArray.toString(),
     normalizeMaxDepth.toString(),
     normalizeMaxNodes.toString(),
+    walkDeepDomRoots.toString(),
     collectDeepElements.toString(),
     deepCollectElements.toString(),
     deepCollectElementsWithStats.toString(),

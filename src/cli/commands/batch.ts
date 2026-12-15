@@ -385,38 +385,38 @@ function resolveInputStepForResult(
   return inputStep
 }
 
-async function persistBatchFailureDetails(
-  details: Record<string, unknown>,
+type BatchStepRecord = Record<string, unknown>
+
+/** 统一转换容器内的 steps 与 failedStep；成功结果与失败详情共用同一递归遍历。 */
+async function persistBatchContainer(
+  container: BatchStepRecord,
   inputSteps: readonly unknown[],
   context: CommandContext,
-): Promise<Record<string, unknown>> {
-  let changed = false
-  const nextDetails: Record<string, unknown> = { ...details }
+): Promise<BatchStepRecord> {
+  const next: BatchStepRecord = { ...container }
 
-  if (Array.isArray(details.steps)) {
-    nextDetails.steps = await persistBatchScreenshotOutputs(details.steps, inputSteps, context)
-    changed = true
+  if (Array.isArray(container.steps)) {
+    next.steps = await persistBatchScreenshotOutputs(container.steps, inputSteps, context)
   }
 
   // 扩展的失败详情同时回显 failedStep 副本；不转换它会让同一份 base64 从另一字段泄漏。
-  if (isRecord(details.failedStep)) {
-    const failedStep = details.failedStep
-    nextDetails.failedStep = await persistBatchStepScreenshotOutput(
+  if (isRecord(container.failedStep)) {
+    const failedStep = container.failedStep
+    next.failedStep = await persistBatchStepScreenshotOutput(
       failedStep,
       resolveInputStepForResult(failedStep, inputSteps, -1),
       context,
     )
-    changed = true
   }
 
-  return changed ? nextDetails : details
+  return next
 }
 
 async function persistBatchStepScreenshotOutput(
-  stepResult: Record<string, unknown>,
+  stepResult: BatchStepRecord,
   inputStep: unknown,
   context: CommandContext,
-): Promise<Record<string, unknown>> {
+): Promise<BatchStepRecord> {
   const command = readInputStepCommand(inputStep)
   const stepArgs = readInputStepArgs(inputStep)
   const response = stepResult.response
@@ -457,37 +457,18 @@ async function persistBatchStepScreenshotOutput(
 
   if (command === 'batch' && Array.isArray(stepArgs.steps)) {
     if (response.ok === true && isRecord(response.result)) {
-      const nestedSteps = await persistBatchScreenshotOutputs(
-        response.result.steps,
-        stepArgs.steps,
-        context,
-      )
-      return {
-        ...stepResult,
-        response: {
-          ...response,
-          result: {
-            ...response.result,
-            steps: nestedSteps,
-          },
-        },
-      }
+      const result = await persistBatchContainer(response.result, stepArgs.steps, context)
+      return { ...stepResult, response: { ...response, result } }
     }
 
     if (response.ok === false && isRecord(response.error)) {
       const details = response.error.details
       if (isRecord(details)) {
-        const nextDetails = await persistBatchFailureDetails(details, stepArgs.steps, context)
-        return {
-          ...stepResult,
-          response: {
-            ...response,
-            error: {
-              ...response.error,
-              details: nextDetails,
-            },
-          },
+        const error = {
+          ...response.error,
+          details: await persistBatchContainer(details, stepArgs.steps, context),
         }
+        return { ...stepResult, response: { ...response, error } }
       }
     }
   }
@@ -514,8 +495,13 @@ async function persistBatchScreenshotOutputs(
       transformed.push(rawStep)
       continue
     }
-    const inputStep = resolveInputStepForResult(rawStep, inputSteps, position)
-    transformed.push(await persistBatchStepScreenshotOutput(rawStep, inputStep, context))
+    transformed.push(
+      await persistBatchStepScreenshotOutput(
+        rawStep,
+        resolveInputStepForResult(rawStep, inputSteps, position),
+        context,
+      ),
+    )
   }
   return transformed
 }
@@ -539,16 +525,11 @@ async function persistBatchFailurePayload(
     return payload
   }
 
-  const nextDetails = await persistBatchFailureDetails(details, inputSteps, context)
-  if (nextDetails === details) {
-    return payload
-  }
-
   return {
     ...payload,
     error: {
       ...payload.error,
-      details: nextDetails,
+      details: await persistBatchContainer(details, inputSteps, context),
     },
   }
 }
@@ -600,27 +581,21 @@ async function handleBatch(rest: string[], context: CommandContext): Promise<num
   )
 
   if (payload.ok === false) {
-    if (payload.error?.code === 'INVALID_COMMAND_ARGS') {
-      const invalidPayload = await persistBatchFailurePayload(payload, input.steps, context)
-      context.writeResult({ ...invalidPayload })
+    const isInvalidArgs = payload.error?.code === 'INVALID_COMMAND_ARGS'
+    const failurePayload = await persistBatchFailurePayload(payload, input.steps, context)
+    if (isInvalidArgs) {
+      context.writeResult({ ...failurePayload })
       return 1
     }
 
-    const failurePayload = await persistBatchFailurePayload(payload, input.steps, context)
     context.writeResult(buildBatchFailurePayload(failurePayload))
     return 1
   }
 
   const responseResult = isRecord(payload.result) ? payload.result : null
   if (responseResult && Array.isArray(responseResult.steps)) {
-    const steps = await persistBatchScreenshotOutputs(responseResult.steps, input.steps, context)
-    context.writeResult({
-      ...payload,
-      result: {
-        ...responseResult,
-        steps,
-      },
-    })
+    const result = await persistBatchContainer(responseResult, input.steps, context)
+    context.writeResult({ ...payload, result })
     return 0
   }
 

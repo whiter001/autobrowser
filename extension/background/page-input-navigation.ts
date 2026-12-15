@@ -655,7 +655,13 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     }
   }
 
-  async function navigateBack(tabId: TabInput, context?: CommandExecutionContext) {
+  type HistoryDirection = 'back' | 'forward'
+
+  async function navigateHistory(
+    direction: HistoryDirection,
+    tabId: TabInput,
+    context?: CommandExecutionContext,
+  ) {
     context?.throwIfCancelled()
     const tab = await getTargetTab(tabId)
     context?.throwIfCancelled()
@@ -668,10 +674,13 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     const entries = history.entries || []
     const currentIndex = history.currentIndex
     const { commitTimeoutMs, settleTimeoutMs } = resolveNavigationBudgets({}, 'domquiet', context)
+    const targetOffset = direction === 'back' ? -1 : 1
 
-    if (typeof currentIndex === 'number' && currentIndex > 0) {
-      const targetIndex = currentIndex - 1
-      const targetEntry = entries[targetIndex]
+    if (
+      typeof currentIndex === 'number' &&
+      (direction === 'back' ? currentIndex > 0 : currentIndex < entries.length - 1)
+    ) {
+      const targetEntry = entries[currentIndex + targetOffset]
       if (targetEntry) {
         invalidatePageRefs(state, tab.id)
         const baselineEpoch = getPageEpoch(state, tab.id)
@@ -693,7 +702,7 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         if (!commit) {
           return {
             navigated: true,
-            back: true,
+            [direction]: true,
             ...(dispatchTimedOut ? { dispatchTimedOut } : {}),
             settled: false,
             settleReason: 'navigation never committed',
@@ -707,76 +716,22 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         context?.throwIfCancelled()
         return {
           navigated: true,
-          back: true,
+          [direction]: true,
           ...(dispatchTimedOut ? { dispatchTimedOut } : {}),
           settled: settle.settled,
           ...(settle.settled ? {} : { settleReason: settle.settleReason || 'page did not settle' }),
         }
       }
     }
-    return { navigated: false, reason: 'no back history' }
+    return { navigated: false, reason: `no ${direction} history` }
+  }
+
+  async function navigateBack(tabId: TabInput, context?: CommandExecutionContext) {
+    return navigateHistory('back', tabId, context)
   }
 
   async function navigateForward(tabId: TabInput, context?: CommandExecutionContext) {
-    context?.throwIfCancelled()
-    const tab = await getTargetTab(tabId)
-    context?.throwIfCancelled()
-    await enablePageEvents(tab.id, NAVIGATION_DISPATCH_TIMEOUT_MS, context)
-    const history = await sendDebuggerCommand<{
-      entries?: Array<{ id: number }>
-      currentIndex?: number
-    }>(tab.id, 'Page.getNavigationHistory', {}, context)
-    context?.throwIfCancelled()
-    const entries = history.entries || []
-    const currentIndex = history.currentIndex
-    const { commitTimeoutMs, settleTimeoutMs } = resolveNavigationBudgets({}, 'domquiet', context)
-
-    if (typeof currentIndex === 'number' && currentIndex < entries.length - 1) {
-      const targetIndex = currentIndex + 1
-      const targetEntry = entries[targetIndex]
-      if (targetEntry) {
-        invalidatePageRefs(state, tab.id)
-        const baselineEpoch = getPageEpoch(state, tab.id)
-        const dispatchTimedOut = await dispatchNavigation(
-          tab.id,
-          'Page.navigateToHistoryEntry',
-          { entryId: targetEntry.id },
-          NAVIGATION_DISPATCH_TIMEOUT_MS,
-          context,
-        )
-        // 与 navigateTo 同理：先等导航 commit（epoch 变化）再判稳定，避免旧文档误判
-        const commit = await waitForNavigationCommit(
-          tab.id,
-          baselineEpoch,
-          commitTimeoutMs,
-          context,
-        )
-        context?.throwIfCancelled()
-        if (!commit) {
-          return {
-            navigated: true,
-            forward: true,
-            ...(dispatchTimedOut ? { dispatchTimedOut } : {}),
-            settled: false,
-            settleReason: 'navigation never committed',
-          }
-        }
-        // settle 用独立预算，不做"总预算 - commit 已耗时"的扣减，避免已提交导航拿到 0ms
-        const settle = await waitForPageSettled(tab.id, {
-          timeoutMs: settleTimeoutMs,
-          commandContext: context,
-        })
-        context?.throwIfCancelled()
-        return {
-          navigated: true,
-          forward: true,
-          ...(dispatchTimedOut ? { dispatchTimedOut } : {}),
-          settled: settle.settled,
-          ...(settle.settled ? {} : { settleReason: settle.settleReason || 'page did not settle' }),
-        }
-      }
-    }
-    return { navigated: false, reason: 'no forward history' }
+    return navigateHistory('forward', tabId, context)
   }
 
   async function reloadPage(
