@@ -14,7 +14,7 @@
  * 由 test/command-surface.test.ts 双向校验。
  */
 
-export interface CommandActionSpec {
+interface CommandActionSpec {
   /** 该命令路径下 CLI 识别的 action / 子命令 */
   actions: readonly string[]
   /** 省略 action 时使用的默认 action；缺省表示必须显式指定 */
@@ -87,11 +87,6 @@ export const SET_RESETTABLE_VALUE_TYPES = ['reduced-motion', 'forced-colors', 'c
 
 export type CommandActionPath = keyof typeof COMMAND_ACTIONS
 
-/** 命令路径下被接受的 action 列表；类型收窄到字面量，供命令实现直接使用。 */
-export function getCommandActions(path: CommandActionPath): readonly string[] {
-  return COMMAND_ACTIONS[path].actions
-}
-
 /**
  * 判断某个 token 是否是该命令路径接受的 action。
  *
@@ -105,8 +100,11 @@ export function isCommandAction(path: CommandActionPath, token: string | undefin
 }
 
 /** 某个命令路径的默认 action 类型；有默认值时收窄成字面量，没有则是 undefined。 */
-export type CommandDefaultAction<P extends CommandActionPath> =
-  (typeof COMMAND_ACTIONS)[P] extends { defaultAction: infer D } ? D : undefined
+type CommandDefaultAction<P extends CommandActionPath> = (typeof COMMAND_ACTIONS)[P] extends {
+  defaultAction: infer D
+}
+  ? D
+  : undefined
 
 /**
  * 省略 action 时使用的默认 action；没有默认值时返回 undefined。

@@ -14,3 +14,15 @@ export function stripBom(text: string): string {
   // 用转义写法而不是字面 BOM 字符：字面量在源码里是不可见空白，容易被 lint 误判
   return text.replace(/^\uFEFF+/, '')
 }
+
+/** 把字符串里所有正则元字符转义，供拼进 RegExp 源码使用。 */
+export function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+const utf8Encoder = new TextEncoder()
+
+/** UTF-8 字节数；浏览器与 Node 都有 TextEncoder。 */
+export function utf8ByteLength(text: string): number {
+  return utf8Encoder.encode(text).length
+}

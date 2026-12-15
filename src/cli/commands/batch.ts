@@ -1,4 +1,6 @@
 import { writeFile } from 'node:fs/promises'
+import { normalizeBatchStep as normalizeSharedBatchStep } from '../../core/batch.js'
+import type { BatchStep } from '../../core/batch.js'
 import { MAX_BATCH_DEPTH } from '../../core/command-budget.js'
 import { commandSupportsFrameTarget, commandSupportsTabTarget } from '../../core/command-spec.js'
 import { isRecord } from '../client.js'
@@ -6,37 +8,11 @@ import type { ScreenshotArgs } from '../parse.js'
 import { helpRequested, parseOrThrow } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'
 
-interface BatchStepWhen {
-  step: string | number
-  path?: string
-  equals?: unknown
-  truthy?: boolean
-  exists?: boolean
-}
-
-interface BatchStepObject {
-  command?: unknown
-  args?: unknown
-  label?: unknown
-  id?: unknown
-  when?: unknown
-  skipRemainingOnFailure?: unknown
-}
-
 interface BatchInputObject {
   steps?: unknown
   continueOnError?: unknown
   retries?: unknown
   retryDelayMs?: unknown
-}
-
-interface BatchStep {
-  command: string
-  args: Record<string, unknown>
-  label: string | null
-  id?: string
-  when?: BatchStepWhen
-  skipRemainingOnFailure?: boolean
 }
 
 interface BatchOptions {
@@ -130,114 +106,6 @@ function normalizeNestedBatchStep(
   )
 }
 
-function normalizeBatchWhen(value: unknown, index: number): BatchStepWhen {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error(`invalid batch step ${index + 1}: when must be an object`)
-  }
-
-  const record = value as BatchStepWhen
-  const stepRef = record.step
-  const isStringRef = typeof stepRef === 'string' && stepRef.trim().length > 0
-  const isIntegerRef = typeof stepRef === 'number' && Number.isInteger(stepRef) && stepRef >= 1
-  if (!isStringRef && !isIntegerRef) {
-    throw new Error(
-      `invalid batch step ${index + 1}: when.step must be a step id string or a positive integer`,
-    )
-  }
-
-  if (record.path !== undefined && typeof record.path !== 'string') {
-    throw new Error(`invalid batch step ${index + 1}: when.path must be a string`)
-  }
-
-  const declared = ['equals', 'truthy', 'exists'].filter((key) => key in (value as object))
-  if (declared.length !== 1) {
-    throw new Error(
-      `invalid batch step ${index + 1}: when must declare exactly one of equals, truthy, or exists`,
-    )
-  }
-
-  if (record.truthy !== undefined && typeof record.truthy !== 'boolean') {
-    throw new Error(`invalid batch step ${index + 1}: when.truthy must be a boolean`)
-  }
-
-  if (record.exists !== undefined && typeof record.exists !== 'boolean') {
-    throw new Error(`invalid batch step ${index + 1}: when.exists must be a boolean`)
-  }
-
-  const when: BatchStepWhen = { step: stepRef as string | number }
-  if (record.path !== undefined) {
-    when.path = record.path
-  }
-  if (record.equals !== undefined) {
-    when.equals = record.equals
-  }
-  if (record.truthy !== undefined) {
-    when.truthy = record.truthy
-  }
-  if (record.exists !== undefined) {
-    when.exists = record.exists
-  }
-  return when
-}
-
-function normalizeBatchStep(value: unknown, index: number): BatchStep {
-  if (typeof value === 'string') {
-    const command = value.trim()
-    if (!command) {
-      throw new Error(`invalid batch step ${index + 1}: empty command string`)
-    }
-
-    return {
-      command,
-      args: {},
-      label: null,
-    }
-  }
-
-  if (!value || typeof value !== 'object') {
-    throw new Error(`invalid batch step ${index + 1}: expected a command string or object`)
-  }
-
-  const record = value as BatchStepObject
-  const command = typeof record.command === 'string' ? record.command.trim() : ''
-  if (!command) {
-    throw new Error(`invalid batch step ${index + 1}: missing command`)
-  }
-
-  if (
-    record.args !== undefined &&
-    (Array.isArray(record.args) || typeof record.args !== 'object' || record.args === null)
-  ) {
-    throw new Error(`invalid batch step ${index + 1}: args must be an object`)
-  }
-
-  const step: BatchStep = {
-    command,
-    args: (record.args as Record<string, unknown>) || {},
-    label: typeof record.label === 'string' && record.label.trim() ? record.label.trim() : null,
-  }
-
-  if (record.id !== undefined && record.id !== null) {
-    if (typeof record.id !== 'string' || !record.id.trim()) {
-      throw new Error(`invalid batch step ${index + 1}: id must be a non-empty string`)
-    }
-    step.id = record.id.trim()
-  }
-
-  if (record.skipRemainingOnFailure !== undefined && record.skipRemainingOnFailure !== null) {
-    if (typeof record.skipRemainingOnFailure !== 'boolean') {
-      throw new Error(`invalid batch step ${index + 1}: skipRemainingOnFailure must be a boolean`)
-    }
-    step.skipRemainingOnFailure = record.skipRemainingOnFailure
-  }
-
-  if (record.when !== undefined && record.when !== null) {
-    step.when = normalizeBatchWhen(record.when, index)
-  }
-
-  return step
-}
-
 function readBatchOptions(value: BatchInputObject): BatchOptions {
   if (value.continueOnError !== undefined && typeof value.continueOnError !== 'boolean') {
     throw new Error('batch input continueOnError must be a boolean')
@@ -275,7 +143,9 @@ function parseBatchInput(raw: string): BatchInput {
   const parsed = JSON.parse(raw) as unknown
   if (Array.isArray(parsed)) {
     return {
-      steps: parsed.map((value, index) => normalizeBatchStep(value, index)),
+      steps: parsed.map((value, index) =>
+        normalizeSharedBatchStep(value, index, { allowArray: true }),
+      ),
       options: {
         continueOnError: false,
         retries: 0,
@@ -294,7 +164,9 @@ function parseBatchInput(raw: string): BatchInput {
   }
 
   return {
-    steps: stepsValue.map((value, index) => normalizeBatchStep(value, index)),
+    steps: stepsValue.map((value, index) =>
+      normalizeSharedBatchStep(value, index, { allowArray: true }),
+    ),
     options: readBatchOptions(parsed),
   }
 }

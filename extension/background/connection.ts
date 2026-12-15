@@ -11,6 +11,7 @@ import type {
   DialogState,
   ErrorWithCode,
   ExtensionState,
+  SendDebuggerCommand,
   TabSummary,
 } from './types.js'
 import { serializeCommandFailure } from './errors.js'
@@ -40,11 +41,7 @@ interface ConnectionRuntimeDependencies {
   listTabs: () => Promise<TabSummary[]>
   handleCommand: (message: CommandMessage) => Promise<unknown>
   cancelCommand?: (id: string) => boolean
-  sendDebuggerCommand: <TResult = unknown>(
-    tabId: number,
-    method: string,
-    params?: Record<string, unknown>,
-  ) => Promise<TResult>
+  sendDebuggerCommand: SendDebuggerCommand
   storageLocalGet: <T extends Record<string, unknown> = Record<string, unknown>>(
     keys: string | string[] | null,
   ) => Promise<T>

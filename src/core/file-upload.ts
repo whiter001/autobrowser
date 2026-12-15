@@ -1,5 +1,4 @@
 import { createHash, type Hash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
 import { mkdir, open, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -10,6 +9,7 @@ import {
   FILE_UPLOAD_IDLE_TIMEOUT_MS,
   MAX_FILE_UPLOAD_BYTES,
 } from './file-transfer.js'
+import { readWithIdleTimeout, sha256File, writeAllAt } from './upload-common.js'
 
 const MAX_FILE_UPLOADS = 128
 
@@ -50,30 +50,6 @@ function transferError(error: unknown, fallbackStatus = 500): FileUploadError {
     error instanceof Error ? error.message : 'File upload failed',
     fallbackStatus,
   )
-}
-
-async function readWithIdleTimeout(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  idleTimeoutMs: number,
-): Promise<Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>>> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      void reader.cancel().catch(() => {})
-      reject(new FileUploadError('File upload made no progress', 408))
-    }, idleTimeoutMs)
-  })
-  try {
-    return await Promise.race([reader.read(), timeout])
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-async function sha256File(filePath: string): Promise<string> {
-  const hash = createHash('sha256')
-  for await (const chunk of createReadStream(filePath)) hash.update(chunk as Uint8Array)
-  return hash.digest('hex')
 }
 
 function sha256Bytes(bytes: Uint8Array): string {
@@ -222,7 +198,12 @@ export class FileUploadStore {
           if (upload.released) throw new FileUploadError('File upload was cancelled', 404)
           if (chunkSha256 && sha256Bytes(payload) !== chunkSha256)
             throw new FileUploadError('File upload chunk SHA-256 does not match', 422)
-          await writeAll(file, payload, upload.receivedBytes)
+          await writeAllAt(
+            file,
+            payload,
+            upload.receivedBytes,
+            'File upload file write made no progress',
+          )
           upload.hash?.update(payload)
           upload.receivedBytes += payload.byteLength
         } else {
@@ -231,7 +212,11 @@ export class FileUploadStore {
             if (upload.released) throw new FileUploadError('File upload was cancelled', 404)
             let next: Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>>
             try {
-              next = await readWithIdleTimeout(reader, this.idleTimeoutMs)
+              next = await readWithIdleTimeout(
+                reader,
+                this.idleTimeoutMs,
+                () => new FileUploadError('File upload made no progress', 408),
+              )
             } catch (error) {
               throw transferError(error, 408)
             }
@@ -240,18 +225,12 @@ export class FileUploadStore {
             if (!chunk.byteLength) continue
             if (chunk.byteLength > remaining)
               throw new FileUploadError('File upload exceeds its declared byte range')
-            let written = 0
-            while (written < chunk.byteLength) {
-              const result = await file.write(
-                chunk,
-                written,
-                chunk.byteLength - written,
-                upload.receivedBytes + written,
-              )
-              if (result.bytesWritten <= 0)
-                throw new Error('File upload file write made no progress')
-              written += result.bytesWritten
-            }
+            await writeAllAt(
+              file,
+              chunk,
+              upload.receivedBytes,
+              'File upload file write made no progress',
+            )
             upload.receivedBytes += chunk.byteLength
             remaining -= chunk.byteLength
           }
@@ -311,7 +290,11 @@ export class FileUploadStore {
     while (size < expectedBytes) {
       let next: Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>>
       try {
-        next = await readWithIdleTimeout(reader, this.idleTimeoutMs)
+        next = await readWithIdleTimeout(
+          reader,
+          this.idleTimeoutMs,
+          () => new FileUploadError('File upload made no progress', 408),
+        )
       } catch (error) {
         throw transferError(error, 408)
       }
@@ -342,19 +325,6 @@ function toProgress(upload: IncomingFileUpload): FileUploadProgress {
     totalBytes: upload.totalBytes,
     outputPath: upload.outputPath,
     ...(sha256 ? { sha256 } : {}),
-  }
-}
-
-async function writeAll(
-  file: Awaited<ReturnType<typeof open>>,
-  bytes: Uint8Array,
-  position: number,
-): Promise<void> {
-  let written = 0
-  while (written < bytes.byteLength) {
-    const result = await file.write(bytes, written, bytes.byteLength - written, position + written)
-    if (result.bytesWritten <= 0) throw new Error('File upload file write made no progress')
-    written += result.bytesWritten
   }
 }
 

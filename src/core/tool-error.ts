@@ -1,11 +1,11 @@
 import { describeErrorCode } from './error-actions.js'
 
-export interface ToolErrorOptions {
+interface ToolErrorOptions {
   details?: unknown
   suggestedAction?: string
 }
 
-export interface ToolError extends Error {
+interface ToolError extends Error {
   code: string
   retryable: boolean
   details?: unknown

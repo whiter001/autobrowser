@@ -10,7 +10,7 @@ import type { CommandHandler, CommandRegistry } from './types.js'
  * 命令名集中在这里声明，它仍是「哪些命令真的能跑」的唯一事实来源：
  * test/command-registry.test.ts 会校验它与各实现模块导出的注册表键完全一致。
  */
-export type CommandLoader = () => Promise<CommandHandler>
+type CommandLoader = () => Promise<CommandHandler>
 
 type GroupLoader = () => Promise<CommandRegistry>
 

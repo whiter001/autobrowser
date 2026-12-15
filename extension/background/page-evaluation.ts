@@ -1,10 +1,9 @@
-import type { CommandExecutionContext } from './command-queue.js'
 import { createToolError } from '../../src/core/tool-error.js'
 import type {
   ErrorWithCode,
   EvaluateInTabContextOptions,
-  FrameExecutionContext,
-  FrameSelector,
+  GetFrameExecutionContext,
+  SendDebuggerCommand,
   TabInput,
   TabWithId,
 } from './types.js'
@@ -13,16 +12,8 @@ import type {
 const DEFAULT_EVALUATE_TIMEOUT_MS = 60_000
 
 interface PageEvaluationDependencies {
-  getFrameExecutionContext: (
-    tabId: TabInput,
-    frameSelector: FrameSelector,
-  ) => Promise<FrameExecutionContext>
-  sendDebuggerCommand: <TResult = unknown>(
-    tabId: number,
-    method: string,
-    params?: Record<string, unknown>,
-    context?: CommandExecutionContext,
-  ) => Promise<TResult>
+  getFrameExecutionContext: GetFrameExecutionContext
+  sendDebuggerCommand: SendDebuggerCommand
   clearWorldContext: (key: string) => void
 }
 

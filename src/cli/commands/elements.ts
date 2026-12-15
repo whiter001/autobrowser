@@ -24,7 +24,7 @@ const VERIFY_DELIVERY_FLAG = '--verify-delivery'
 /** click 的总预算选项：同时约束 ready 等待（封顶 15000ms）和点击后的导航等待 */
 const TIMEOUT_MS_FLAG = '--timeout-ms'
 
-export interface ClickArgs {
+interface ClickArgs {
   selector: string
   followNewTab: boolean
   verifyDelivery: boolean
@@ -309,7 +309,7 @@ const handleUncheck = createSingleArgRequestCommand({
   argName: 'selector',
 })
 
-export interface ScrollArgs {
+interface ScrollArgs {
   selector: string | null
   deltaX: number
   deltaY: number

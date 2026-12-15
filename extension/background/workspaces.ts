@@ -19,7 +19,7 @@ import {
   type StoredWorkspaceGroups,
   type WorkspaceGroupApi,
 } from './workspace-groups.js'
-import type { CommandArgs, ExtensionState, TabInput, TabSummary, TabWithId } from './types.js'
+import type { CommandArgs, ExtensionState, GetTargetTab, TabInput, TabSummary } from './types.js'
 
 const WORKSPACE_STORAGE_KEY = 'autobrowser.workspaces.v1'
 
@@ -33,7 +33,7 @@ interface AutoAttachTab {
 
 interface WorkspaceManagerDependencies {
   state: ExtensionState
-  getTargetTab: (tabId: TabInput) => Promise<TabWithId>
+  getTargetTab: GetTargetTab
   createTab?: (url: string) => Promise<chrome.tabs.Tab | undefined>
   listTabs?: () => Promise<AutoAttachTab[]>
   /** finish 关闭临时页；与 tabsRemove 同样的签名，测试可注入假浏览器 */

@@ -16,7 +16,7 @@ import {
 // eval / locator / highlight 三个页面求值工具：
 // 都基于页面内表达式执行，共享 selector 解析与求值入口
 
-export interface EvaluateScriptOptions extends EvalPaginationRequest {
+interface EvaluateScriptOptions extends EvalPaginationRequest {
   /** 页面脚本通过局部变量 args 读取的注入值；缺省为空对象。 */
   args?: Record<string, unknown>
 }

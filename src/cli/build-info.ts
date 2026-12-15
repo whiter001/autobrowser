@@ -7,7 +7,7 @@ export interface CliBuildInfo {
   buildTime: string | null
 }
 
-export interface VersionSkew {
+interface VersionSkew {
   /** true 一致 / false 错配 / null 无从判断（没有扩展或缺少版本字段） */
   consistent: boolean | null
   /** 错配维度：版本号不同或同版本不同 commit；一致或无从判断时为 null */
@@ -20,7 +20,7 @@ export interface VersionSkew {
 /** 构建时写进 dist/ 的信息；`bun src/cli.ts` 这种开发直跑没有该文件，字段全部为 null */
 const BUILD_INFO_PATH = path.join(import.meta.dir, 'build-info.json')
 
-export const EMPTY_BUILD_INFO: CliBuildInfo = { version: null, commit: null, buildTime: null }
+const EMPTY_BUILD_INFO: CliBuildInfo = { version: null, commit: null, buildTime: null }
 
 let cached: Promise<CliBuildInfo> | null = null
 
@@ -58,11 +58,6 @@ export async function readCliBuildInfo(): Promise<CliBuildInfo> {
     }
   })()
   return await cached
-}
-
-/** 仅测试用：重置记忆化结果 */
-export function resetCliBuildInfoCache(): void {
-  cached = null
 }
 
 const REBUILD_ADVICE =

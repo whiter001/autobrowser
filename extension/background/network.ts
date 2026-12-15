@@ -1,9 +1,10 @@
 import type {
   ExtensionState,
+  GetTargetTab,
   NetworkRequestRecord,
   NetworkRoute,
+  SendDebuggerCommand,
   TabInput,
-  TabWithId,
 } from './types.js'
 import { compareHarRecords } from '../../src/core/har.js'
 import { paginateList } from './pagination.js'
@@ -34,15 +35,9 @@ import {
   upsertNetworkRequest,
 } from './network-records.js'
 
-type SendDebuggerCommand = <TResult = unknown>(
-  tabId: number,
-  method: string,
-  params?: Record<string, unknown>,
-) => Promise<TResult>
-
 interface NetworkDomainDependencies {
   state: ExtensionState
-  getTargetTab: (tabId: TabInput) => Promise<TabWithId>
+  getTargetTab: GetTargetTab
   sendRawDebuggerCommand: SendDebuggerCommand
   sendDebuggerCommand: SendDebuggerCommand
   storageLocalGet?: (key: string) => Promise<Record<string, unknown>>

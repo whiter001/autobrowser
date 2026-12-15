@@ -1,4 +1,5 @@
 import { parseSearchQueryRegex } from './search.js'
+import { isRecord } from './record.js'
 import { getCommandRequestBudgetMs } from './command-budget.js'
 import { MAX_DOWNLOAD_RETRIES, MAX_DOWNLOAD_RETRY_DELAY_MS } from './file-transfer.js'
 import {
@@ -11,14 +12,11 @@ import {
 } from './read-page.js'
 
 import {
-  COMMAND_CATALOG,
   commandSupportsTabTarget as catalogCommandSupportsTabTarget,
   commandSupportsTabTargetAction as catalogCommandSupportsTabTargetAction,
-  getCommandDescriptor,
-  type CommandDescriptor,
 } from './command-catalog.js'
 
-export { commandSupportsFrameTarget, type CommandDescriptor } from './command-catalog.js'
+export { commandSupportsFrameTarget } from './command-catalog.js'
 
 /** run 在 relay 本地执行，但与其他页面命令一样接受根级 --tab。 */
 export function commandSupportsTabTarget(command: string): boolean {
@@ -81,20 +79,6 @@ const COMMAND_ARG_CLI_EQUIVALENTS: Record<string, Record<string, string>> = {
 function argCliHint(command: string, key: string): string {
   const cli = COMMAND_ARG_CLI_EQUIVALENTS[command]?.[key]
   return cli ? ` (args 键是 ${key}，等价 CLI：${cli})` : ''
-}
-
-/** 兼容既有的目标规格调用方；完整控制面见 COMMAND_CATALOG。 */
-export const COMMAND_SPECS: CommandDescriptor[] = COMMAND_CATALOG.filter(
-  (spec) => spec.supportsTabTarget,
-)
-
-export function getCommandSpec(command: string): CommandDescriptor | undefined {
-  const descriptor = getCommandDescriptor(command)
-  return descriptor?.supportsTabTarget ? descriptor : undefined
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function createCommandArgsValidationError(
@@ -304,7 +288,7 @@ function readStringArrayField(
 }
 
 /** find 的嵌套容器层数上限；与 CLI/扩展保持一致，避免三处各写一个数字。 */
-export const FIND_MAX_WITHIN_LAYERS = 6
+const FIND_MAX_WITHIN_LAYERS = 6
 
 /**
  * find 的 within 同时接受单个字符串和字符串数组；统一返回从外到内的层列表。

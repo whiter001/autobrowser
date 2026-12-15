@@ -1,9 +1,8 @@
-import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
 import { mkdir, open, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { getStateDir } from './protocol.js'
 import { MAX_RESPONSE_BYTES, ResponseTransferError } from './response-transfer.js'
+import { readWithIdleTimeout, sha256File, writeAllAt } from './upload-common.js'
 
 const RESPONSE_UPLOAD_IDLE_TIMEOUT_MS = 30_000
 const MAX_UPLOADS = 128
@@ -49,30 +48,6 @@ function transferError(error: unknown, fallbackStatus = 500): ResponseUploadErro
     error instanceof Error ? error.message : 'Response upload failed',
     fallbackStatus,
   )
-}
-
-async function readWithIdleTimeout(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  idleTimeoutMs: number,
-): Promise<Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>>> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      void reader.cancel().catch(() => {})
-      reject(new ResponseUploadError('Response upload made no progress', 408))
-    }, idleTimeoutMs)
-  })
-  try {
-    return await Promise.race([reader.read(), timeout])
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-async function sha256File(filePath: string): Promise<string> {
-  const hash = createHash('sha256')
-  for await (const chunk of createReadStream(filePath)) hash.update(chunk as Uint8Array)
-  return hash.digest('hex')
 }
 
 export class ResponseUploadStore {
@@ -216,7 +191,11 @@ export class ResponseUploadStore {
         if (upload.released) throw new ResponseUploadError('Response upload was cancelled', 404)
         let next: Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>>
         try {
-          next = await readWithIdleTimeout(reader, this.idleTimeoutMs)
+          next = await readWithIdleTimeout(
+            reader,
+            this.idleTimeoutMs,
+            () => new ResponseUploadError('Response upload made no progress', 408),
+          )
         } catch (error) {
           throw transferError(error, 408)
         }
@@ -225,18 +204,12 @@ export class ResponseUploadStore {
         if (!chunk.byteLength) continue
         if (chunk.byteLength > remaining)
           throw new ResponseUploadError('Response upload exceeds its declared byte range')
-        let written = 0
-        while (written < chunk.byteLength) {
-          const result = await file.write(
-            chunk,
-            written,
-            chunk.byteLength - written,
-            upload.receivedBytes + written,
-          )
-          if (result.bytesWritten <= 0)
-            throw new Error('Response upload file write made no progress')
-          written += result.bytesWritten
-        }
+        await writeAllAt(
+          file,
+          chunk,
+          upload.receivedBytes,
+          'Response upload file write made no progress',
+        )
         upload.receivedBytes += chunk.byteLength
         remaining -= chunk.byteLength
       }

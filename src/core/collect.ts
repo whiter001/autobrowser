@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { normalizeCollectExpect, type CollectExpect } from './quality.js'
 
-export interface FeedCollectSpec {
+interface FeedCollectSpec {
   selector?: string
   limit?: number
   dedupe?: 'url' | 'text' | 'none'
@@ -12,7 +12,7 @@ export interface FeedCollectSpec {
   waitTimeoutMs?: number
 }
 
-export interface NetworkCollectSpec {
+interface NetworkCollectSpec {
   urlPattern: string
   itemsPath: string
   nextPath?: string
@@ -53,35 +53,6 @@ export interface CollectFailure {
 
 export type CollectStatus = 'running' | 'completed' | 'failed'
 
-interface CollectCheckpointBase {
-  spec: CollectSpec
-  status: CollectStatus
-  nextUrl: string
-  nextPage: number
-  failures: CollectFailure[]
-}
-
-/**
- * v1 检查点：全部条目都存在 checkpoint 里，每翻一页就要整份重写 checkpoint 与输出文件。
- * 只用于识别旧 checkpoint 并做一次性迁移，新任务不再产出这种结构。
- */
-export interface CollectCheckpointV1 extends CollectCheckpointBase {
-  version: 1
-  items: CollectItem[]
-}
-
-/**
- * v2 检查点：条目只写进输出 JSONL，checkpoint 只保留游标、计数与失败记录。
- * 追加式输出让每页的落盘成本与已有数据量无关，checkpoint 也始终保持很小。
- */
-export interface CollectCheckpointV2 extends CollectCheckpointBase {
-  version: 2
-  itemCount: number
-  warnings?: string[]
-}
-
-export type CollectCheckpoint = CollectCheckpointV1 | CollectCheckpointV2
-
 /**
  * 判断值是否是普通对象。collect 的输入来自用户提供的 JSON，需要先收窄再取字段。
  */
@@ -116,7 +87,7 @@ export function readJsonPath(value: unknown, path: string): unknown {
  * 生成条目去重键：剔除 _meta 后序列化。
  * _meta 里是采集位置等易变信息，参与哈希会让同一内容被反复写入。
  */
-export function collectItemKey(item: Record<string, unknown>): string {
+function collectItemKey(item: Record<string, unknown>): string {
   const { _meta, ...data } = item
   void _meta
   return JSON.stringify(data)

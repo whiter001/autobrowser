@@ -2,15 +2,11 @@ import type { ExtensionState, NetworkRequestRecord } from './types.js'
 import { createNetworkRequestKey, evictedRequests } from './network-records.js'
 import { DEFAULT_HAR_MAX_BODY_BYTES } from './network-capture.js'
 import type { HarCapture } from './network-capture.js'
+import { utf8ByteLength } from '../../src/core/text.js'
 
 const BODY_FETCH_CONCURRENCY = 4
 const BODY_FETCH_QUEUE_LIMIT = 1000
 const BODY_FETCH_TIMEOUT_MS = 30_000
-
-/** 估算文本的 UTF-8 字节长度。 */
-export function estimateTextByteLength(text: string): number {
-  return new TextEncoder().encode(text).length
-}
 
 function truncateTextByBytes(text: string, maxBytes: number): string {
   if (maxBytes <= 0 || !text) return ''
@@ -29,7 +25,7 @@ export function summarizeStoredBody(
 ): { text: string; byteLength: number; truncated: boolean } {
   const byteLength = base64Encoded
     ? Math.max(0, Math.floor(body.length * 0.75))
-    : estimateTextByteLength(body)
+    : utf8ByteLength(body)
   if (maxBytes === null || byteLength <= maxBytes) {
     return { text: body, byteLength, truncated: false }
   }

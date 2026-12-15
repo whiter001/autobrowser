@@ -13,7 +13,7 @@ import {
 import { helpRequested, parseOrThrow } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'
 
-export interface ReadPageCliOptions {
+interface ReadPageCliOptions {
   cursor?: string
   maxChars?: number
   maxScreens?: number
@@ -138,7 +138,7 @@ export function parseReadPageArgs(rest: string[]): ReadPageCliOptions {
  * 落盘字符数单独用 capturedChars 表示：complete/stopReason/truncated/chars
  * 仍按本次读取的真实语义返回，不能因为写了文件就把「只读到一部分」说成读完。
  */
-export async function writeReadPageOutput(
+async function writeReadPageOutput(
   result: Record<string, unknown>,
   outputPath: string,
 ): Promise<Record<string, unknown>> {

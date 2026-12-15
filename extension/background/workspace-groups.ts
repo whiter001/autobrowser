@@ -26,18 +26,18 @@ export interface StoredWorkspaceGroups {
   originalGroups?: Record<string, number | null>
 }
 
-export interface WorkspaceGroupAttachment {
+interface WorkspaceGroupAttachment {
   tabId: number
   workspaceId: string
 }
 
-export interface WorkspaceGroupsDependencies {
+interface WorkspaceGroupsDependencies {
   api: WorkspaceGroupApi | null
   listAttachments: () => WorkspaceGroupAttachment[]
   persist: () => Promise<void>
 }
 
-export interface WorkspaceGroupsController {
+interface WorkspaceGroupsController {
   restore: (stored: unknown) => void
   serialize: () => StoredWorkspaceGroups
   status: () => Record<string, unknown>
@@ -64,13 +64,13 @@ const MISSING_GROUP = /no (?:tab )?group|group\b.*(?:does not exist|not found|in
 const MISSING_TAB = /no tab with id|invalid tab id|tab not found/i
 
 /** 组标题只做确定性截断，避免把长 workspace id 原样塞进 UI */
-export function workspaceGroupTitle(workspaceId: string): string {
+function workspaceGroupTitle(workspaceId: string): string {
   const normalized = workspaceId.replace(/\s+/g, ' ').trim() || 'workspace'
   return normalized.length <= 20 ? normalized : `${normalized.slice(0, 19)}…`
 }
 
 /** 同一个 workspace 永远得到同一个颜色，便于用户建立稳定印象 */
-export function workspaceGroupColor(workspaceId: string): string {
+function workspaceGroupColor(workspaceId: string): string {
   let hash = 0
   for (const char of workspaceId) hash = (hash * 31 + char.charCodeAt(0)) | 0
   return GROUP_COLORS[Math.abs(hash) % GROUP_COLORS.length]

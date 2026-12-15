@@ -1,5 +1,6 @@
 import type { ExtensionState, NetworkRequestRecord } from './types.js'
-import { estimateTextByteLength, summarizeStoredBody } from './network-body.js'
+import { utf8ByteLength } from '../../src/core/text.js'
+import { summarizeStoredBody } from './network-body.js'
 
 export const DEFAULT_HAR_MAX_REQUESTS = 1000
 export const DEFAULT_HAR_MAX_BODY_BYTES = 256 * 1024
@@ -125,14 +126,14 @@ function boundCheckpointRequests(
   basePayload: Record<string, unknown>,
 ): BoundedCheckpointRequests {
   // basePayload 的 requests 是空数组，JSON 里那对中括号会在填入记录时被替换掉。
-  const baseBytes = estimateTextByteLength(JSON.stringify(basePayload)) - 2
+  const baseBytes = utf8ByteLength(JSON.stringify(basePayload)) - 2
   const stored: NetworkRequestRecord[] = []
   let usedBytes = 0
   let bodiesTruncated = 0
 
   for (let index = requests.length - 1; index >= 0; index -= 1) {
     const bounded = boundRecordBodies(requests[index]!)
-    const recordBytes = estimateTextByteLength(JSON.stringify(bounded.record))
+    const recordBytes = utf8ByteLength(JSON.stringify(bounded.record))
     // 追加第 n+1 条时总长 = baseBytes + usedBytes + recordBytes + stored.length（多一个逗号）。
     if (baseBytes + usedBytes + recordBytes + stored.length > HAR_CHECKPOINT_MAX_BYTES) {
       break

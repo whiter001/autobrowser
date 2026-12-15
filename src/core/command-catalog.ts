@@ -1,4 +1,4 @@
-export interface CommandDescriptor {
+interface CommandDescriptor {
   name: string
   supportsTabTarget?: boolean
   supportsFrameTarget?: boolean

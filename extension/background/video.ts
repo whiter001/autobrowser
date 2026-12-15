@@ -1,5 +1,6 @@
 import { resolveAgentSelector } from '../../src/core/agent-selectors.js'
-import type { EvaluateInTabContextOptions, FrameSelector, TabInput, TabWithId } from './types.js'
+import { createCodedError } from './errors.js'
+import type { EvaluateInTabContextOptions, FrameSelector, GetTargetTab, TabInput } from './types.js'
 
 const VIDEO_MAX_BYTES = 64 * 1024 * 1024
 const VIDEO_DEFAULT_MAX_DURATION_MS = 10 * 60_000
@@ -37,19 +38,13 @@ interface VideoBrowserApi {
 }
 
 interface VideoDependencies {
-  getTargetTab: (tabId: TabInput) => Promise<TabWithId>
+  getTargetTab: GetTargetTab
   evaluateInTabContext: <TValue = unknown>(
     tabId: TabInput,
     expression: string,
     options?: EvaluateInTabContextOptions,
   ) => Promise<{ value: TValue | null }>
   browser: VideoBrowserApi
-}
-
-function videoError(message: string, code: string): Error {
-  const error = new Error(message) as Error & { code?: string }
-  error.code = code
-  return error
 }
 
 /**
@@ -90,10 +85,10 @@ export function createVideoDomain({
         )
         const response = await browser.sendMessage({ type: 'autobrowser.video.stop', tabId })
         if (!response.ok)
-          throw videoError(response.error || 'Failed to stop recording', 'VIDEO_ERROR')
+          throw createCodedError(response.error || 'Failed to stop recording', 'VIDEO_ERROR')
         const result = await resultPromise
         if (result.bytes > VIDEO_MAX_BYTES)
-          throw videoError('Video exceeds the 64MiB limit', 'RESPONSE_TOO_LARGE')
+          throw createCodedError('Video exceeds the 64MiB limit', 'RESPONSE_TOO_LARGE')
         const completed = {
           recording: false,
           startedAt: active.startedAt,
@@ -114,9 +109,12 @@ export function createVideoDomain({
   async function start(tabId: TabInput, maxDurationMs = VIDEO_DEFAULT_MAX_DURATION_MS) {
     const tab = await getTargetTab(tabId)
     if (activeVideos.has(tab.id))
-      throw videoError('Video recording is already active', 'VIDEO_ACTIVE')
+      throw createCodedError('Video recording is already active', 'VIDEO_ACTIVE')
     if (!Number.isFinite(maxDurationMs) || maxDurationMs < 1 || maxDurationMs > 3_600_000)
-      throw videoError('Video maxDurationMs must be between 1 and 3600000', 'INVALID_COMMAND_ARGS')
+      throw createCodedError(
+        'Video maxDurationMs must be between 1 and 3600000',
+        'INVALID_COMMAND_ARGS',
+      )
     await browser.ensureOffscreen()
     const streamId = await browser.getMediaStreamId(tab.id)
     const response = await browser.sendMessage({
@@ -124,7 +122,8 @@ export function createVideoDomain({
       tabId: tab.id,
       streamId,
     })
-    if (!response.ok) throw videoError(response.error || 'Failed to start recording', 'VIDEO_ERROR')
+    if (!response.ok)
+      throw createCodedError(response.error || 'Failed to start recording', 'VIDEO_ERROR')
     const active: ActiveVideo = {
       startedAt: new Date().toISOString(),
       maxDurationMs,
@@ -153,7 +152,7 @@ export function createVideoDomain({
   async function stop(tabId: TabInput) {
     const tab = await getTargetTab(tabId)
     const active = activeVideos.get(tab.id)
-    if (!active) throw videoError('Video recording has not been started', 'VIDEO_NOT_STARTED')
+    if (!active) throw createCodedError('Video recording has not been started', 'VIDEO_NOT_STARTED')
     const result = await stopRecording(tab.id, active)
     activeVideos.delete(tab.id)
     return result
@@ -167,7 +166,7 @@ export function createVideoDomain({
   ) {
     const tab = await getTargetTab(tabId)
     const active = activeVideos.get(tab.id)
-    if (!active) throw videoError('Video recording has not been started', 'VIDEO_NOT_STARTED')
+    if (!active) throw createCodedError('Video recording has not been started', 'VIDEO_NOT_STARTED')
     const chapter: VideoChapter = {
       title,
       ...(description ? { description } : {}),
@@ -181,7 +180,7 @@ export function createVideoDomain({
   async function showActions(tabId: TabInput, options: ActionCalloutOptions) {
     const tab = await getTargetTab(tabId)
     const active = activeVideos.get(tab.id)
-    if (!active) throw videoError('Video recording has not been started', 'VIDEO_NOT_STARTED')
+    if (!active) throw createCodedError('Video recording has not been started', 'VIDEO_NOT_STARTED')
     active.callouts = options
     return { showActions: true, ...options }
   }
@@ -247,7 +246,7 @@ export function createVideoDomain({
       activeVideos.delete(tabId)
       resultWaiters
         .get(tabId)
-        ?.reject(videoError('Tab detached during video recording', 'VIDEO_DETACHED'))
+        ?.reject(createCodedError('Tab detached during video recording', 'VIDEO_DETACHED'))
       resultWaiters.delete(tabId)
       void browser.sendMessage({ type: 'autobrowser.video.stop', tabId }).catch(() => {})
     },

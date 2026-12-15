@@ -74,7 +74,7 @@ export function feedItemDedupeKey(
   return [item.author || '', item.handle || '', item.text].join('|').trim()
 }
 
-export function parseFeedAuthorHandle(value: string): {
+function parseFeedAuthorHandle(value: string): {
   author: string | null
   handle: string | null
 } {
@@ -162,7 +162,7 @@ export function readFeedItemTime(node: any): string | null {
 /**
  * 归一化时间线上下文文本；空白内容视为没有上下文。
  */
-export function normalizeFeedTimelineContext(value: string): string | null {
+function normalizeFeedTimelineContext(value: string): string | null {
   const normalized = String(value || '')
     .replace(/\s+/g, ' ')
     .trim()

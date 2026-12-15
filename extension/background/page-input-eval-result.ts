@@ -1,14 +1,14 @@
 import type { ErrorWithCode } from './types.js'
 
 /** eval 分页缺省值：只在显式传 offset/limit 时启用，缺省 limit 足够覆盖常见整页正文。 */
-export const DEFAULT_EVAL_PAGE_LIMIT = 10_000
+const DEFAULT_EVAL_PAGE_LIMIT = 10_000
 
 export interface EvalPaginationRequest {
   offset?: number
   limit?: number
 }
 
-export interface EvalPaginationMeta {
+interface EvalPaginationMeta {
   kind: 'text' | 'array'
   offset: number
   limit: number
@@ -17,7 +17,7 @@ export interface EvalPaginationMeta {
   truncated: boolean
 }
 
-export interface PaginatedEvalResult {
+interface PaginatedEvalResult {
   value: unknown
   pagination: EvalPaginationMeta
 }

@@ -1,14 +1,14 @@
 import { buildDeepDomTraversalHelpersSource } from './deep-dom.js'
-import type { CommandExecutionContext } from './command-queue.js'
 import type {
+  EvaluateInTabContext,
   EvaluateInTabContextOptions,
   ExtensionState,
-  FrameExecutionContext,
-  FrameSelector,
-  ResolvedFrameTarget,
-  ResolvedSelectorTarget,
+  GetFrameExecutionContext,
+  GetTargetTab,
+  ResolveElementSelectorForTab,
+  ResolveFrameTarget,
+  SendDebuggerCommand,
   TabInput,
-  TabWithId,
 } from './types.js'
 
 export interface ElementBox {
@@ -32,32 +32,12 @@ export interface FillFormField {
 
 export interface PageInputDependencies {
   state: ExtensionState
-  getTargetTab: (tabId: TabInput) => Promise<TabWithId>
-  resolveElementSelectorForTab: (
-    tabId: TabInput,
-    selector: string,
-  ) => Promise<ResolvedSelectorTarget>
-  resolveFrameTarget: (tabId: TabInput, selector: string) => Promise<ResolvedFrameTarget>
-  getFrameExecutionContext: (
-    tabId: TabInput,
-    frameSelector: FrameSelector,
-  ) => Promise<FrameExecutionContext>
-  evaluateInTabContext: <TValue = unknown>(
-    tabId: TabInput,
-    expression: string,
-    options?: EvaluateInTabContextOptions,
-  ) => Promise<{
-    tab: TabWithId
-    response: { result: unknown }
-    value: TValue | null
-  }>
-  sendDebuggerCommand: <TResult = unknown>(
-    tabId: number,
-    method: string,
-    params?: Record<string, unknown>,
-    context?: CommandExecutionContext,
-    timeoutOverrideMs?: number,
-  ) => Promise<TResult>
+  getTargetTab: GetTargetTab
+  resolveElementSelectorForTab: ResolveElementSelectorForTab
+  resolveFrameTarget: ResolveFrameTarget
+  getFrameExecutionContext: GetFrameExecutionContext
+  evaluateInTabContext: EvaluateInTabContext
+  sendDebuggerCommand: SendDebuggerCommand
   updateTab?: (tabId: number, url: string) => Promise<unknown>
   reloadTab?: (tabId: number) => Promise<void>
 }
@@ -69,41 +49,13 @@ export const PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE = buildDeepDomTraversalHelpers
 // 依赖、页面求值入口和等待工具都从这里注入，子模块之间只通过参数互相依赖，不互相 import
 export interface PageInputContext {
   state: ExtensionState
-  getTargetTab: (tabId: TabInput) => Promise<TabWithId>
-  resolveElementSelectorForTab: (
-    tabId: TabInput,
-    selector: string,
-  ) => Promise<ResolvedSelectorTarget>
-  resolveFrameTarget: (tabId: TabInput, selector: string) => Promise<ResolvedFrameTarget>
-  getFrameExecutionContext: (
-    tabId: TabInput,
-    frameSelector: FrameSelector,
-  ) => Promise<FrameExecutionContext>
-  evaluateInTabContext: <TValue = unknown>(
-    tabId: TabInput,
-    expression: string,
-    options?: EvaluateInTabContextOptions,
-  ) => Promise<{
-    tab: TabWithId
-    response: { result: unknown }
-    value: TValue | null
-  }>
-  evaluateInTabContextBase: <TValue = unknown>(
-    tabId: TabInput,
-    expression: string,
-    options?: EvaluateInTabContextOptions,
-  ) => Promise<{
-    tab: TabWithId
-    response: { result: unknown }
-    value: TValue | null
-  }>
-  sendDebuggerCommand: <TResult = unknown>(
-    tabId: number,
-    method: string,
-    params?: Record<string, unknown>,
-    context?: CommandExecutionContext,
-    timeoutOverrideMs?: number,
-  ) => Promise<TResult>
+  getTargetTab: GetTargetTab
+  resolveElementSelectorForTab: ResolveElementSelectorForTab
+  resolveFrameTarget: ResolveFrameTarget
+  getFrameExecutionContext: GetFrameExecutionContext
+  evaluateInTabContext: EvaluateInTabContext
+  evaluateInTabContextBase: EvaluateInTabContext
+  sendDebuggerCommand: SendDebuggerCommand
   updateTab?: (tabId: number, url: string) => Promise<unknown>
   reloadTab?: (tabId: number) => Promise<void>
   sleep: (ms: number) => Promise<void>

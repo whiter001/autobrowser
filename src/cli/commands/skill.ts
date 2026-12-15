@@ -29,7 +29,7 @@ const ASSET_SUBDIRS = ['references', 'examples'] as const
 const MISSING_ALLOWED_SUBDIRS = new Set<string>(['examples'])
 
 /** 一个待同步资产：sourcePath 在包内 skill 目录，relPath 是相对 skill 目录的 POSIX 路径。 */
-export interface SkillAsset {
+interface SkillAsset {
   relPath: string
   sourcePath: string
 }

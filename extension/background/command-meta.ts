@@ -1,21 +1,18 @@
 import { getOrCreateTabHandle, getPageEpoch, resolveEffectiveFrameSelector } from './targeting.js'
 import { commandSupportsTabTarget } from '../../src/core/command-spec.js'
+import { isRecord } from '../../src/core/record.js'
 import type {
   CommandArgs,
   CommandMeta,
   ExtensionState,
   FrameSelector,
+  GetTargetTab,
   TabInput,
-  TabWithId,
 } from './types.js'
 
 interface CommandMetaDependencies {
   state: ExtensionState
-  getTargetTab: (tabId: TabInput) => Promise<TabWithId>
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+  getTargetTab: GetTargetTab
 }
 
 /** 读取 tab 目标参数；与路由器的 readTabInputArg 保持同一口径 */

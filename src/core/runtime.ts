@@ -13,6 +13,7 @@ import {
 } from './protocol.js'
 import { commandSupportsTabTarget, validateCommandArgs } from './command-spec.js'
 import { withDiagnosePointer } from './diagnose.js'
+import { isRecord } from './record.js'
 import { describeErrorCode } from './error-actions.js'
 import { runPlaywrightScript } from './playwright-runner.js'
 import { createPlaywrightTransportHub } from './playwright-transport.js'
@@ -110,10 +111,6 @@ function createDefaultSnapshot(): Snapshot {
 }
 
 const REDACTED_VALUE = '[redacted]'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}
 
 function redactCommandArgs(command: string, args: unknown): unknown {
   if (!isRecord(args)) {

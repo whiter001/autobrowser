@@ -9,6 +9,7 @@ import {
   getCommandDescriptor,
 } from '../src/core/command-catalog.js'
 import { validateCommandArgs } from '../src/core/command-spec.js'
+import { utf8ByteLength } from '../src/core/text.js'
 import {
   DIAGNOSE_COMMAND_NOT_FOUND,
   DIAGNOSE_MAX_REPORT_BYTES,
@@ -19,7 +20,6 @@ import {
   mapDiagnoseCause,
   sanitizeDiagnoseUrl,
   truncateDiagnoseText,
-  utf8ByteLength,
   withDiagnosePointer,
 } from '../src/core/diagnose.js'
 import { createRuntime } from '../src/core/runtime.js'

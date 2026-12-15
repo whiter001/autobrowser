@@ -17,7 +17,7 @@ export const CLI_ERROR_CODES = {
   FAILED: 'CLI_ERROR',
 } as const
 
-export interface CliUsageErrorInit {
+interface CliUsageErrorInit {
   code?: string
   details?: unknown
   suggestedAction?: string
@@ -46,7 +46,7 @@ const USAGE_MESSAGE_PATTERN =
 const FALLBACK_ACTION =
   "Inspect 'status', 'command list' and the current page state before retrying, and keep using autobrowser rather than switching to another automation framework."
 
-export function resolveCliErrorCode(error: unknown): string {
+function resolveCliErrorCode(error: unknown): string {
   if (error instanceof CliUsageError) {
     return error.code
   }

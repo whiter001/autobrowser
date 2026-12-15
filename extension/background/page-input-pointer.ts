@@ -1,4 +1,5 @@
 import { resolveAgentFrameSelector } from '../../src/core/agent-handles.js'
+import { isRecord } from '../../src/core/record.js'
 import {
   assertFreshFrameRef,
   getOrCreateTabHandle,
@@ -46,7 +47,7 @@ export const NEW_TAB_MAX_RECORDS = 20
 /** 显式跟随时等待 onCreated 的最长时长 */
 export const NEW_TAB_FOLLOW_WAIT_MS = 1000
 /** 显式跟随时轮询新标签记录的间隔 */
-export const NEW_TAB_FOLLOW_POLL_INTERVAL_MS = 50
+const NEW_TAB_FOLLOW_POLL_INTERVAL_MS = 50
 
 // Ant Design Select 在普通 DOM click 之后要等框架再渲染一拍才把展开态写回 DOM；
 // 这条受限恢复只等这一个渲染拍，不参与其它点击路径。
@@ -178,10 +179,6 @@ function clickDownloadEvidence(
       ? "Run 'downloads list' for the browser download state; only state=complete with a filename proves a saved file."
       : "A file response was detected, but no browser download record was observed. Use 'download <url> <output-path>' to save explicitly, or check 'downloads list'; this click does not prove the file was saved.",
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function readRect(value: unknown): ClickRect | null {

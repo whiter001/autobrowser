@@ -2,34 +2,23 @@ import { getDevicePreset } from '../../src/core/devices.js'
 import { withFrameSelectorOptions } from './targeting.js'
 import type {
   EmulationOverrides,
-  EvaluateInTabContextOptions,
+  EvaluateInTabContext,
   ExtensionState,
   FrameSelector,
+  GetTargetTab,
   SavedStateData,
   SavedStatesMap,
+  SendDebuggerCommand,
   TabInput,
-  TabWithId,
 } from './types.js'
 
 const SAVED_STATES_STORAGE_KEY = 'autobrowserSavedStates'
 
 interface SessionDomainDependencies {
   state: ExtensionState
-  getTargetTab: (tabId: TabInput) => Promise<TabWithId>
-  evaluateInTabContext: <TValue = unknown>(
-    tabId: TabInput,
-    expression: string,
-    options?: EvaluateInTabContextOptions,
-  ) => Promise<{
-    tab: TabWithId
-    response: { result: unknown }
-    value: TValue | null
-  }>
-  sendDebuggerCommand: <TResult = unknown>(
-    tabId: number,
-    method: string,
-    params?: Record<string, unknown>,
-  ) => Promise<TResult>
+  getTargetTab: GetTargetTab
+  evaluateInTabContext: EvaluateInTabContext
+  sendDebuggerCommand: SendDebuggerCommand
   storageLocalGet: <T extends Record<string, unknown> = Record<string, unknown>>(
     keys: string | string[] | null,
   ) => Promise<T>

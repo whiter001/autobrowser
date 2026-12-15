@@ -6,6 +6,8 @@
  * 这里只放确定性的纯函数与常量，不碰浏览器状态。
  */
 
+import { isRecord } from './record.js'
+
 /** 扩展找不到被诊断的命令时使用的错误码（拼写统一，避免 DIAgNOSE 之类的变体）。 */
 export const DIAGNOSE_COMMAND_NOT_FOUND = 'DIAGNOSE_COMMAND_NOT_FOUND'
 
@@ -39,22 +41,13 @@ export const DIAGNOSE_MAX_REPORT_BYTES = 64 * 1024
  * 只从确定的错误码映射，宁可给 unknown 也不猜：auth_required 之类的结论
  * 需要真实证据支撑，猜错的代价（agent 放弃当前路径）远大于信息缺失。
  */
-export type DiagnoseCause =
+type DiagnoseCause =
   | 'page_changed'
   | 'dialog_open'
   | 'obstructed'
   | 'not_rendered'
   | 'ambiguous_target'
   | 'unknown'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}
-
-/** UTF-8 字节数；浏览器与 Node 都有 TextEncoder。 */
-export function utf8ByteLength(text: string): number {
-  return new TextEncoder().encode(text).length
-}
 
 /**
  * 去掉 URL 的 query 与 hash，再按上限截断。
@@ -148,11 +141,11 @@ export function mapDiagnoseCause(
 }
 
 /** 诊断指针：拿到失败 id 后下一步该跑什么。 */
-export function buildDiagnoseCommandPointer(commandId: string): string {
+function buildDiagnoseCommandPointer(commandId: string): string {
   return `autobrowser diagnose ${commandId}`
 }
 
-export interface DiagnosePointerContext {
+interface DiagnosePointerContext {
   /** 出错命令在 relay 侧的请求 id，也就是 diagnose 接受的 commandId。 */
   commandId: string
   /** 失败错误码，用于映射 cause。 */

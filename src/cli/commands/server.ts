@@ -340,14 +340,19 @@ function throwServerShutdownTimeout(ports: number[], action: 'stop' | 'restart')
   )
 }
 
-async function stopServer(context: CommandContext): Promise<number | void> {
-  const target = await resolvePersistedServerTarget(context)
-  if (!target) {
-    return throwCommandError('No persisted background server state found.')
-  }
-
+/**
+ * 停掉持久化的后台服务并等待其端口释放。
+ *
+ * 200 只代表接受关闭，进程退出是异步的。IPC 通常先关，relay 与进程可能还在收尾；
+ * 只等 IPC 就返回，调用方马上替换文件/重启仍会撞上旧 relay。两个目标端口都释放才算停完。
+ */
+async function stopPersistedBackgroundServer(
+  target: PersistedServerTarget,
+  context: CommandContext,
+  action: 'stop' | 'restart',
+): Promise<void> {
   try {
-    // 只发 /shutdown 控制请求，绝不走普通命令通道：stop 不该依赖扩展连接，也不该
+    // 只发 /shutdown 控制请求，绝不走普通命令通道：不该依赖扩展连接，也不该
     // 因为服务不在而顺手拉起一个新的。
     await stopBackgroundServer(
       target.ipcPort,
@@ -359,12 +364,19 @@ async function stopServer(context: CommandContext): Promise<number | void> {
     return throwCommandError(error)
   }
 
-  // 200 只代表接受关闭，进程退出是异步的。IPC 通常先关，relay 与进程可能还在收尾；
-  // 只等 IPC 就返回，调用方马上替换文件/重启仍会撞上旧 relay。两个目标端口都释放才算停完。
   const ports = [target.ipcPort, target.relayPort]
   if (!(await waitForPortsToClose(ports))) {
-    return throwServerShutdownTimeout(ports, 'stop')
+    return throwServerShutdownTimeout(ports, action)
   }
+}
+
+async function stopServer(context: CommandContext): Promise<number | void> {
+  const target = await resolvePersistedServerTarget(context)
+  if (!target) {
+    return throwCommandError('No persisted background server state found.')
+  }
+
+  await stopPersistedBackgroundServer(target, context, 'stop')
 
   process.stdout.write('autobrowser server stopped\n')
   return
@@ -389,22 +401,7 @@ async function restartServer(context: CommandContext): Promise<number | void> {
     )
   }
 
-  try {
-    await stopBackgroundServer(
-      target.ipcPort,
-      target.token,
-      context.dependencies.findProcessIdByPort,
-      context.dependencies.killProcess,
-    )
-  } catch (error) {
-    return throwCommandError(error)
-  }
-
-  // relay 和 IPC 必须都释放：只等 IPC 时，旧 relay 仍可能占着 relay 端口让新进程 bind 失败。
-  const ports = [target.ipcPort, target.relayPort]
-  if (!(await waitForPortsToClose(ports))) {
-    return throwServerShutdownTimeout(ports, 'restart')
-  }
+  await stopPersistedBackgroundServer(target, context, 'restart')
 
   const outcome = await startBackgroundServerOnPorts(context, {
     relayPort: target.relayPort,

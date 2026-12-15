@@ -18,8 +18,8 @@ import {
   DIAGNOSE_MAX_WORKSPACE_LENGTH,
   sanitizeDiagnoseUrl,
   truncateDiagnoseText,
-  utf8ByteLength,
 } from '../../src/core/diagnose.js'
+import { utf8ByteLength } from '../../src/core/text.js'
 import type { CommandQueue } from './command-queue.js'
 import type {
   ConsoleMessageRecord,

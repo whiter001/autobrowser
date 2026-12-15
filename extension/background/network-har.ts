@@ -1,6 +1,6 @@
 import { buildHarPayload, compareHarRecords } from '../../src/core/har.js'
+import { utf8ByteLength } from '../../src/core/text.js'
 import type { NetworkRequestRecord } from './types.js'
-import { estimateTextByteLength } from './network-body.js'
 import {
   createNetworkRequestKey,
   normalizeHeaderPairs,
@@ -116,9 +116,7 @@ export function buildHarEntry(record: NetworkRequestRecord): Record<string, unkn
   const requestBody = typeof record.postData === 'string' ? record.postData : ''
   const requestBodyTruncated = Boolean(record.postDataTruncated)
   const requestBodyBytes =
-    typeof record.postDataBytes === 'number'
-      ? record.postDataBytes
-      : estimateTextByteLength(requestBody)
+    typeof record.postDataBytes === 'number' ? record.postDataBytes : utf8ByteLength(requestBody)
   const responseBody = typeof record.responseBody === 'string' ? record.responseBody : ''
   const responseBodyBase64 = Boolean(record.responseBodyBase64)
   const responseBodyTruncated = Boolean(record.responseBodyTruncated)
@@ -129,7 +127,7 @@ export function buildHarEntry(record: NetworkRequestRecord): Record<string, unkn
       ? record.responseBodyBytes
       : responseBodyBase64
         ? Math.max(0, Math.floor(responseBody.length * 0.75))
-        : estimateTextByteLength(responseBody)
+        : utf8ByteLength(responseBody)
   const responseMimeType = String(record.responseMimeType || 'application/octet-stream')
   const responseContent: Record<string, unknown> = {
     size: responseBodyBytes,

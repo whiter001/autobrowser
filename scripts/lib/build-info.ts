@@ -4,14 +4,14 @@ import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 /** 随构建产物一起落盘的诊断元数据；CLI 与扩展共用同一结构，方便版本错配时直接对比 */
-export interface BuildInfo {
+interface BuildInfo {
   version: string
   buildTime: string
   commit: string | null
 }
 
 /** 版本号只从 package.json 取：CLI 与扩展的 manifest 必须同源，避免两边各写一份 */
-export async function readPackageVersion(rootDir: string): Promise<string> {
+async function readPackageVersion(rootDir: string): Promise<string> {
   const { version } = JSON.parse(await readFile(path.join(rootDir, 'package.json'), 'utf8')) as {
     version: string
   }

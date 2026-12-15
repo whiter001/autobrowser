@@ -199,7 +199,7 @@ export function clearRemovedPageEpoch(state: ExtensionState, tabId: number): voi
 const ELEMENT_REF_FRAME_LIMIT = 4096
 
 /** top/main/default 等别名统一成 null（主框架），空值也视为未指定 */
-export function normalizeFrameSelectorValue(selector: string | null | undefined): string | null {
+function normalizeFrameSelectorValue(selector: string | null | undefined): string | null {
   const trimmed = typeof selector === 'string' ? selector.trim() : ''
   if (!trimmed) return null
   return ['top', 'main', 'default'].includes(trimmed.toLowerCase()) ? null : trimmed
@@ -243,7 +243,7 @@ export function recordElementRefFrame(
   }
 }
 
-export type ElementRefFrameResolution =
+type ElementRefFrameResolution =
   | { kind: 'none' }
   | { kind: 'frame'; frame: string | null }
   | { kind: 'conflict' }
@@ -279,7 +279,7 @@ export function resolveElementRefFrameForRefs(
 }
 
 /** 清掉指定 tab 的全部来源记录；key 前缀保证不触碰其他 tab */
-export function clearElementRefFrames(state: ExtensionState, tabId: number): void {
+function clearElementRefFrames(state: ExtensionState, tabId: number): void {
   const map = state.targeting.elementRefFrames
   if (!(map instanceof Map) || map.size === 0) return
   const prefix = `${tabId}|`

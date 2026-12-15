@@ -5,7 +5,7 @@
  * 这里给每个已知错误码一份默认动作，relay 转发扩展错误时兜底补全，
  * 各域自己写的更具体建议仍优先。
  */
-export interface ErrorAction {
+interface ErrorAction {
   /** true 表示"等一会/检查后再试"通常有意义；false 表示重试同一命令只会得到同样结果 */
   retryable: boolean
   action: string

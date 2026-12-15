@@ -5,6 +5,7 @@ import {
   resolveTabInput,
 } from './targeting.js'
 import { isAgentElementRef } from '../../src/core/agent-selectors.js'
+import { isRecord } from '../../src/core/record.js'
 import {
   createCommandQueue,
   type CommandExecutionContext,
@@ -45,9 +46,10 @@ import type {
   ExtensionState,
   FrameSelector,
   ErrorWithCode,
+  GetTargetTab,
+  SendDebuggerCommand,
   TabInput,
   TabSummary,
-  TabWithId,
 } from './types.js'
 
 /** 目标 tab 存在未处理 JS 对话框时需要拒绝的命令（交互/导航/读取类）。 */
@@ -106,15 +108,10 @@ interface CommandRouterDependencies {
   video: VideoDomain
   webmcp: WebMcpDomain
   listTabs: () => Promise<TabSummary[]>
-  getTargetTab: (tabId: TabInput) => Promise<TabWithId>
+  getTargetTab: GetTargetTab
   createTab?: (url: string) => Promise<chrome.tabs.Tab | undefined>
   commandQueueStorage?: CommandQueueStorage
-  sendDebuggerCommand: <TResult = unknown>(
-    tabId: number,
-    method: string,
-    params?: Record<string, unknown>,
-    context?: CommandExecutionContext,
-  ) => Promise<TResult>
+  sendDebuggerCommand: SendDebuggerCommand
 }
 
 interface CommandExecutionOptions {
@@ -377,10 +374,6 @@ export function createCommandRouter({
       const dialog = state.session.dialogs.get(tabId)
       if (dialog) throw createDialogBlockedError(dialog)
     }
-  }
-
-  function isRecord(value: unknown): value is Record<string, unknown> {
-    return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
   }
 
   const CONTROL_COMMANDS = new Set([

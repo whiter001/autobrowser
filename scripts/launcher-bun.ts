@@ -15,7 +15,7 @@ function resolveOverride(envValue: string | undefined, embedded: string): string
   return envValue || embedded
 }
 
-export function resolveBun(override: string): string {
+function resolveBun(override: string): string {
   const name = override || (process.platform === 'win32' ? 'bun.exe' : 'bun')
   const resolved = Bun.which(name)
   if (!resolved) {
@@ -26,7 +26,7 @@ export function resolveBun(override: string): string {
   return resolved
 }
 
-export function distCandidates(executable: string): string[] {
+function distCandidates(executable: string): string[] {
   const dir = path.dirname(executable)
   const packagePath = path.join(
     'node_modules',
@@ -43,7 +43,7 @@ export function distCandidates(executable: string): string[] {
   ]
 }
 
-export function resolveDist(executable: string, override: string): string {
+function resolveDist(executable: string, override: string): string {
   const candidates = override ? [override] : distCandidates(executable)
   for (const candidate of candidates) {
     if (existsSync(candidate) && statSync(candidate).isFile()) return path.resolve(candidate)

@@ -25,8 +25,8 @@ export type CDPMessage = {
   error?: { code?: number; message: string }
 }
 
-export type SendCommand = (method: string, params: any) => Promise<any>
-export type SendToCDPClient = (message: CDPMessage) => void
+type SendCommand = (method: string, params: any) => Promise<any>
+type SendToCDPClient = (message: CDPMessage) => void
 
 export type DebuggerSession = {
   tabId?: number

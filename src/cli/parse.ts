@@ -620,7 +620,7 @@ const COMMAND_LIST_OPTIONS = [
   '--sort',
 ] as const
 
-export interface CommandListArgs {
+interface CommandListArgs {
   pageIdx?: number
   pageSize?: number
   limit?: number

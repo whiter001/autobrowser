@@ -62,7 +62,7 @@ export function readAllowedArg<T extends string>(
  * - missing：既没给 action，该命令路径也没有默认 action；
  * - unsupported：给了 action 但不在白名单里，兜底方式由调用方决定（多半是打印帮助）。
  */
-export type CommandActionResolution =
+type CommandActionResolution =
   | { kind: 'action'; action: string }
   | { kind: 'help' }
   | { kind: 'missing' }

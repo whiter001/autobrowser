@@ -8,17 +8,17 @@
 /** 单次响应最多返回的字符数（协议硬上限）。 */
 export const READ_PAGE_MAX_CHARS_LIMIT = 60_000
 export const READ_PAGE_MIN_CHARS = 1
-export const READ_PAGE_DEFAULT_MAX_CHARS = READ_PAGE_MAX_CHARS_LIMIT
+const READ_PAGE_DEFAULT_MAX_CHARS = READ_PAGE_MAX_CHARS_LIMIT
 
 /** 单次扫描最多推进的屏数（协议硬上限）。 */
 export const READ_PAGE_MAX_SCREENS_LIMIT = 60
 export const READ_PAGE_MIN_SCREENS = 1
-export const READ_PAGE_DEFAULT_MAX_SCREENS = READ_PAGE_MAX_SCREENS_LIMIT
+const READ_PAGE_DEFAULT_MAX_SCREENS = READ_PAGE_MAX_SCREENS_LIMIT
 
 /** 单次扫描的页内预算（毫秒）。 */
 export const READ_PAGE_MIN_TIMEOUT_MS = 100
 export const READ_PAGE_MAX_TIMEOUT_MS = 120_000
-export const READ_PAGE_DEFAULT_TIMEOUT_MS = 60_000
+const READ_PAGE_DEFAULT_TIMEOUT_MS = 60_000
 
 /**
  * 单次扫描捕获的字符上限。
@@ -62,18 +62,6 @@ export type ReadPageStopReason =
   | 'documentChanged'
   | 'captureLimit'
   | 'noText'
-
-export const READ_PAGE_STOP_REASONS: readonly ReadPageStopReason[] = [
-  'complete',
-  'maxScreens',
-  'endlessFeed',
-  'renderFrozen',
-  'stalled',
-  'budgetExhausted',
-  'documentChanged',
-  'captureLimit',
-  'noText',
-]
 
 /** PDF 读取状态：ok 之外的状态都不能当作“已读到 PDF 正文”。 */
 export type ReadPagePdfStatus =

@@ -6,9 +6,9 @@
  */
 
 /** 配方名同时是 `<homeDir>/recipes/<name>.json` 的文件名，只允许安全 slug。 */
-export const RECIPE_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/
+const RECIPE_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/
 
-export const RECIPE_MAX_PARAMS = 50
+const RECIPE_MAX_PARAMS = 50
 
 /** 脚本体上限：防止一份配方把 home 目录当成代码仓库来用。 */
 export const RECIPE_MAX_SCRIPT_BYTES = 256 * 1024
@@ -19,7 +19,7 @@ export const RECIPE_MAX_SPEC_BYTES = 1024 * 1024
 export const RECIPE_MIN_TIMEOUT_MS = 100
 export const RECIPE_MAX_TIMEOUT_MS = 1_800_000
 
-export interface RecipeParam {
+interface RecipeParam {
   name: string
   description: string
   required: boolean
@@ -35,7 +35,7 @@ export interface RecipeSpec {
   lastVerified: string | null
 }
 
-export interface RecipeMetadata {
+interface RecipeMetadata {
   name: string
   description?: string
   entryUrl: string

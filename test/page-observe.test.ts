@@ -134,7 +134,7 @@ export function createObserveState() {
   }
 }
 
-export function createObserveForScreenshot(
+function createObserveForScreenshot(
   evaluateValue: unknown,
   debuggerCalls: Array<{
     method: string

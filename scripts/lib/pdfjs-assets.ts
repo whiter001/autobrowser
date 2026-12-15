@@ -6,7 +6,7 @@ import {
   PDFJS_WORKER_FILENAME,
 } from '../../src/core/pdfjs-assets.js'
 
-export interface PdfJsAssetBuildResult {
+interface PdfJsAssetBuildResult {
   libPath: string
   workerPath: string
   libBytes: number

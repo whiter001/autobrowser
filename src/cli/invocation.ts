@@ -13,7 +13,7 @@ interface Invocation {
   homeDir: string
 }
 
-export interface InvocationDependencies {
+interface InvocationDependencies {
   /** 注入自动 workspace 身份解析，便于测试断言本地帮助路径不做进程枚举 */
   resolveAutomaticWorkspaceId?: () => Promise<string>
 }

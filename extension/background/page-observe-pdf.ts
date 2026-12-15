@@ -12,28 +12,28 @@ import {
 } from '../../src/core/pdfjs-assets.js'
 
 /** PDF 视图器在页面里暴露的最小接口；只用到取文本必需的部分。 */
-export interface PdfViewerLike {
+interface PdfViewerLike {
   pdfDocument?: PdfDocumentLike | null
   pdfPasswordRequired?: boolean
   pdfPendingPrompts?: unknown[]
   _passwordPrompted?: boolean
 }
 
-export interface PdfDocumentLike {
+interface PdfDocumentLike {
   numPages: number
   getPage(pageNumber: number): Promise<PdfPageLike>
 }
 
-export interface PdfPageLike {
+interface PdfPageLike {
   getTextContent(): Promise<{ items?: PdfTextItem[] }>
 }
 
-export interface PdfTextItem {
+interface PdfTextItem {
   str?: string
   hasEOL?: boolean
 }
 
-export interface PdfViewerCollectResult {
+interface PdfViewerCollectResult {
   status: ReadPagePdfStatus
   pages: number
   pagesRead: number
@@ -45,7 +45,7 @@ export interface PdfViewerCollectResult {
 }
 
 /** 原始字节回退的来源；只在视图器不可达时由后台补齐。 */
-export interface PdfBytesSource {
+interface PdfBytesSource {
   /** 原始 PDF 的 HTTP(S) URL（从 tab/frame URL 或视图器的 file= 参数解出）。 */
   url: string
   /** chrome.runtime.getURL 给出的 worker 地址。 */
@@ -460,7 +460,7 @@ export async function collectPdfViewerText(
 }
 
 /** 注入脚本的目标：frameIds 与 documentIds 互斥，documentId 才能唯一定位 frame。 */
-export interface PdfInjectionTarget {
+interface PdfInjectionTarget {
   tabId: number
   frameIds?: number[]
   documentIds?: string[]
@@ -486,7 +486,7 @@ export interface PdfScriptInjection<TArgs extends unknown[], TResult> {
   args: TArgs
 }
 
-export interface PdfFileInjection {
+interface PdfFileInjection {
   target: PdfInjectionTarget
   world: 'MAIN'
   files: string[]
@@ -545,7 +545,7 @@ function isPdfViewerFrame(url: string): boolean {
   return /^chrome-extension:\/\/[^/]+\/index\.html\?file=/i.test(String(url || ''))
 }
 
-export interface PdfSourceResolution {
+interface PdfSourceResolution {
   url: string | null
   reason?: string
 }
@@ -590,7 +590,7 @@ export function resolvePdfSourceUrl(frameUrl: string): PdfSourceResolution {
   }
 }
 
-export interface PdfReadRequest {
+interface PdfReadRequest {
   tabId: number
   /** 目标 frame 的选择器；为空表示顶层 frame。 */
   frameSelector: string | null
@@ -604,7 +604,7 @@ export interface PdfReadRequest {
   captureLimit: number
 }
 
-export interface PdfReadOutcome {
+interface PdfReadOutcome {
   status: ReadPagePdfStatus
   text: string
   pages: number
@@ -617,7 +617,7 @@ export interface PdfReadOutcome {
   documentChanged: boolean
 }
 
-export interface PdfFeatureDependencies {
+interface PdfFeatureDependencies {
   browser: PdfBrowserApi
 }
 

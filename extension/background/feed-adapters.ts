@@ -8,7 +8,7 @@
  * 不能引用模块作用域里的其它函数，否则页面里会抛自由变量 ReferenceError。
  */
 
-export interface FeedSiteAdapter {
+interface FeedSiteAdapter {
   /** 适配器 id；出现在 FeedCollectionItem.adapter，未启用时为 null。 */
   id: string
   /** 站点主域名（同时匹配其子域）；host 命中才会作为候选注入页面。 */

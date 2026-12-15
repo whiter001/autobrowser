@@ -15,6 +15,11 @@ export interface SerializedCommandError {
 // Failed commands can retain completed work (for example navigation before a wait).
 // Keep details intact for compatibility, and expose its result in both response paths.
 
+/** 创建带 code 的 Error，保持 instanceof Error 与可读写的 code 属性。 */
+export function createCodedError(message: string, code: string): ErrorWithCode {
+  return Object.assign(new Error(message), { code })
+}
+
 /**
  * 把异常转成 {ok:false, error} 形式的命令响应；若错误 details 里带 result
  *（部分成功时留下的结果），一并透出给调用方。

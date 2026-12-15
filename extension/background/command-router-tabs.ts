@@ -11,7 +11,7 @@ import {
 import type { CommandQueue } from './command-queue.js'
 import type { ExtensionControlDomain } from './extension-control.js'
 import type { createWorkspaceManager } from './workspaces.js'
-import type { ExtensionState, TabInput, TabSummary, TabWithId } from './types.js'
+import type { ExtensionState, GetTargetTab, TabInput, TabSummary } from './types.js'
 import { createToolError } from '../../src/core/tool-error.js'
 
 /** 窗口置前/还原是 best-effort：Promise 永不回调时也要让 tab.select 准时返回。 */
@@ -27,7 +27,7 @@ interface TabsCommandDependencies {
   state: ExtensionState
   extensionControl: ExtensionControlDomain
   listTabs: () => Promise<TabSummary[]>
-  getTargetTab: (tabId: TabInput) => Promise<TabWithId>
+  getTargetTab: GetTargetTab
   createTab?: (url: string) => Promise<chrome.tabs.Tab | undefined>
   workspaceManager: ReturnType<typeof createWorkspaceManager>
   /** 命令队列：供 command list/reset 查询与重置 */

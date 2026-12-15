@@ -1,4 +1,5 @@
 import type { CommandExecutionContext } from './command-queue.js'
+import type { DebuggerCommandCallOptions } from './debugger-command.js'
 import type { WorkspaceState } from '../../src/core/workspaces.js'
 import type {
   CommandErrorInfo,
@@ -290,6 +291,39 @@ export interface ExtensionState {
 export type TabInput = number | string | null | undefined
 export type FrameSelector = string | null | undefined
 export type TabWithId = chrome.tabs.Tab & { id: number }
+
+export type EvaluateInTabContext = <TValue = unknown>(
+  tabId: TabInput,
+  expression: string,
+  options?: EvaluateInTabContextOptions,
+) => Promise<{
+  tab: TabWithId
+  response: { result: unknown }
+  value: TValue | null
+}>
+
+export type SendDebuggerCommand = <TResult = unknown>(
+  tabId: number,
+  method: string,
+  params?: Record<string, unknown>,
+  context?: CommandExecutionContext,
+  timeoutOverrideMs?: number,
+  callOptions?: DebuggerCommandCallOptions,
+) => Promise<TResult>
+
+export type GetTargetTab = (tabId: TabInput) => Promise<TabWithId>
+
+export type ResolveElementSelectorForTab = (
+  tabId: TabInput,
+  selector: string,
+) => Promise<ResolvedSelectorTarget>
+
+export type ResolveFrameTarget = (tabId: TabInput, selector: string) => Promise<ResolvedFrameTarget>
+
+export type GetFrameExecutionContext = (
+  tabId: TabInput,
+  frameSelector: FrameSelector,
+) => Promise<FrameExecutionContext>
 
 interface SavedStateCookie {
   name: string

@@ -58,7 +58,7 @@ interface CommandQueueEntry {
  *
  * 只保存安全元数据：命令 id、命令名、workspace、目标 key 与时间，不含任何参数。
  */
-export interface CommandFailureRecord {
+interface CommandFailureRecord {
   id: string
   /** 失败时的目标 key（tab:<tabId> 或 default） */
   key: string
@@ -70,7 +70,7 @@ export interface CommandFailureRecord {
   errorCode?: string | null
 }
 
-export interface CommandQueueDiagnostics {
+interface CommandQueueDiagnostics {
   historyLimit: number
   lateResultLimit: number
   /** 本次扩展启动时从存储恢复的条目数（已按当前上限裁剪） */

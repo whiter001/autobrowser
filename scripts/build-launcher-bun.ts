@@ -8,7 +8,7 @@ import { launcherLdflags } from './build-launcher-go'
 const execFileAsync = promisify(execFile)
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-export type BunLauncherTarget = { name: string; target: string }
+type BunLauncherTarget = { name: string; target: string }
 
 type BunLauncherBuildOptions = {
   entrypoint: string

@@ -13,7 +13,7 @@ export const CLICK_DELIVERY_SETTLE_MS = 150
 /** mouseReleased 之后补采 mouseup/click 的上限 */
 export const CLICK_DELIVERY_RELEASE_SETTLE_MS = 100
 /** 事件坐标与目标中心允许的像素误差 */
-export const CLICK_DELIVERY_COORD_TOLERANCE = 1
+const CLICK_DELIVERY_COORD_TOLERANCE = 1
 /** 探针在 window 上的符号键；安装与清理必须使用同一个字符串 */
 const DELIVERY_PROBE_KEY = 'autobrowser.click.delivery'
 
@@ -61,7 +61,7 @@ export interface ClickDeliveryProbeReport {
   center?: ClickPoint | null
 }
 
-export type ClickDeliveryStatus = 'delivered' | 'not_delivered' | 'unknown' | 'not_ready'
+type ClickDeliveryStatus = 'delivered' | 'not_delivered' | 'unknown' | 'not_ready'
 
 export interface ClickDeliverySummary {
   status: ClickDeliveryStatus

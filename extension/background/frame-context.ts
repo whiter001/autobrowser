@@ -6,15 +6,15 @@ import {
 import { buildDeepDomTraversalHelpersSource } from './deep-dom.js'
 import { unwrapEvaluationResult } from './page-evaluation.js'
 import { assertFreshFrameRef, getPageEpoch, resolveEffectiveFrameSelector } from './targeting.js'
-import type { CommandExecutionContext } from './command-queue.js'
 import type {
   ExtensionState,
   FrameExecutionContext,
   FrameSelector,
+  GetTargetTab,
   ResolvedFrameTarget,
   ResolvedSelectorTarget,
+  SendDebuggerCommand,
   TabInput,
-  TabWithId,
 } from './types.js'
 
 const FRAME_WORLD_NAME = 'autobrowser-frame'
@@ -33,13 +33,8 @@ interface FrameTargetEvaluation {
 
 interface FrameContextDependencies {
   state: ExtensionState
-  getTargetTab: (tabId: TabInput) => Promise<TabWithId>
-  sendDebuggerCommand: <TResult = unknown>(
-    tabId: number,
-    method: string,
-    params?: Record<string, unknown>,
-    context?: CommandExecutionContext,
-  ) => Promise<TResult>
+  getTargetTab: GetTargetTab
+  sendDebuggerCommand: SendDebuggerCommand
 }
 
 /** 管理 frame 定位和 isolated world；缓存按 tab 统一失效，避免导航或关标签后复用旧上下文。 */

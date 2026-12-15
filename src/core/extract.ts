@@ -7,20 +7,21 @@
  */
 
 import { normalizeExtractExpect, type QualityItemExpect } from './quality.js'
+import { isRecord } from './record.js'
 
 export const EXTRACT_MAX_LIMIT = 10_000
 
 /** --dry-run 未显式给 --limit 时只扫描前 5 个 item。 */
-export const EXTRACT_DEFAULT_DRY_RUN_LIMIT = 5
+const EXTRACT_DEFAULT_DRY_RUN_LIMIT = 5
 
 /** 质量报告里 errors 的上限；超出部分只累加 totalErrorCount。 */
 export const EXTRACT_MAX_ERRORS = 20
 
-export const EXTRACT_FIELD_TYPES = ['text', 'string', 'number', 'boolean', 'url', 'html'] as const
+const EXTRACT_FIELD_TYPES = ['text', 'string', 'number', 'boolean', 'url', 'html'] as const
 
-export type ExtractFieldType = (typeof EXTRACT_FIELD_TYPES)[number]
+type ExtractFieldType = (typeof EXTRACT_FIELD_TYPES)[number]
 
-export interface ExtractFieldSpec {
+interface ExtractFieldSpec {
   /** 省略时直接在 item 根元素上取值。 */
   selector?: string
   /** 存在时读取该属性，而不是 innerText/textContent。 */
@@ -37,7 +38,7 @@ export interface ExtractSpec {
   expect?: QualityItemExpect
 }
 
-export interface ExtractFieldError {
+interface ExtractFieldError {
   /** 0 起始的行号，对应 item 在匹配结果中的位置。 */
   rowIndex: number
   field: string
@@ -55,7 +56,7 @@ export interface ExtractPageResult {
   totalErrorCount: number
 }
 
-export interface ExtractQuality {
+interface ExtractQuality {
   matchedCount: number
   scannedCount: number
   itemCount: number
@@ -69,10 +70,6 @@ export interface ExtractQuality {
 const FIELD_KEYS = new Set(['selector', 'attr', 'type', 'required'])
 const SPEC_KEYS = new Set(['itemSelector', 'fields', 'limit', 'expect'])
 const FORBIDDEN_FIELD_NAMES = new Set(['__proto__', 'prototype', 'constructor'])
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}
 
 function isExtractFieldType(value: unknown): value is ExtractFieldType {
   return typeof value === 'string' && EXTRACT_FIELD_TYPES.some((candidate) => candidate === value)

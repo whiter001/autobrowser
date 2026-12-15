@@ -1,14 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import {
-  COMMAND_SPECS,
   commandSupportsFrameTarget,
   commandSupportsTabTarget,
   commandSupportsTabTargetForAction,
-  getCommandSpec,
   validateCommandArgs,
 } from '../src/core/command-spec.js'
 import { createCommandHandlers } from '../extension/background/command-handlers.js'
-import { COMMAND_CATALOG } from '../src/core/command-catalog.js'
+import { COMMAND_CATALOG, getCommandDescriptor } from '../src/core/command-catalog.js'
 
 describe('command specs', () => {
   test('validates media readiness as part of the media request', () => {
@@ -75,7 +73,7 @@ describe('command specs', () => {
   })
 
   test('does not apply ambient page targets to tab management commands', () => {
-    expect(getCommandSpec('tab.new')).toBeUndefined()
+    expect(getCommandDescriptor('tab.new')?.supportsTabTarget ?? false).toBe(false)
     expect(commandSupportsTabTarget('tab.select')).toBe(false)
     expect(commandSupportsFrameTarget('tab.close')).toBe(false)
   })
@@ -131,7 +129,7 @@ describe('command specs', () => {
   })
 
   test('keeps command names unique', () => {
-    const names = COMMAND_SPECS.map((spec) => spec.name)
+    const names = COMMAND_CATALOG.map((spec) => spec.name)
     expect(new Set(names).size).toBe(names.length)
   })
 
@@ -141,7 +139,11 @@ describe('command specs', () => {
       .filter((command) => commandSupportsTabTarget(command))
       .sort()
 
-    expect(COMMAND_SPECS.map((spec) => spec.name).sort()).toEqual(targetableRouterCommands)
+    expect(
+      COMMAND_CATALOG.filter((spec) => spec.supportsTabTarget)
+        .map((spec) => spec.name)
+        .sort(),
+    ).toEqual(targetableRouterCommands)
   })
 
   test('keeps the command catalog complete for extension handlers', () => {
@@ -877,6 +879,6 @@ describe('command specs', () => {
     expect(commandSupportsTabTarget('tab.mark')).toBe(false)
     expect(commandSupportsTabTarget('tab.unmark')).toBe(false)
     expect(commandSupportsFrameTarget('tab.mark')).toBe(false)
-    expect(getCommandSpec('tab.mark')).toBeUndefined()
+    expect(getCommandDescriptor('tab.mark')?.supportsTabTarget ?? false).toBe(false)
   })
 })

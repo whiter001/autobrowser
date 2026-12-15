@@ -14,7 +14,7 @@ export interface CliCommandBody {
 }
 
 /** CLI 发出的 fetch 请求参数；body 是 JSON 字符串，没有请求体时为 undefined。 */
-export interface CliFetchInit {
+interface CliFetchInit {
   method?: string
   headers?: Record<string, string | undefined>
   body?: string
@@ -35,18 +35,18 @@ export interface FetchResponseLike {
 
 export type FetchMock = (url: string, init: CliFetchInit) => Promise<FetchResponseLike>
 
-export interface FetchCall {
+interface FetchCall {
   url: string
   init: CliFetchInit
   body: CliCommandBody | null
 }
 
-export interface SpawnCall {
+interface SpawnCall {
   command: string
   args: string[]
 }
 
-export interface RunCliOptions {
+interface RunCliOptions {
   homeDir?: string
   fetchImpl?: FetchMock
   openUrl?: (url: string, browserConfig: BrowserLaunchConfig | null) => Promise<void>
@@ -94,7 +94,7 @@ export function cliErrorPayload(stdout: string): CliErrorPayload {
   return JSON.parse(stdout) as CliErrorPayload
 }
 
-export function interceptStream(chunks: string[]): typeof process.stdout.write {
+function interceptStream(chunks: string[]): typeof process.stdout.write {
   return ((chunk: unknown, encoding?: unknown, callback?: unknown) => {
     chunks.push(String(chunk))
     if (typeof encoding === 'function') {

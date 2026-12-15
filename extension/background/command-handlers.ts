@@ -1,4 +1,5 @@
 import { tabsQuery, tabsRemove, windowsCreate } from './chrome.js'
+import { isRecord } from '../../src/core/record.js'
 import { createToolError } from '../../src/core/tool-error.js'
 import { getPageEpoch, rememberTargetTab } from './targeting.js'
 import type { CommandExecutionContext } from './command-queue.js'
@@ -27,9 +28,10 @@ import type {
   ErrorWithCode,
   ExtensionState,
   FrameSelector,
+  GetTargetTab,
   ScreenshotCaptureOptions,
+  SendDebuggerCommand,
   TabInput,
-  TabWithId,
 } from './types.js'
 
 interface CommandHandlerInput {
@@ -51,22 +53,13 @@ interface CommandHandlerDependencies {
   fileTransfer: FileTransferDomain
   mediaDomain: MediaDomain
   initScripts: InitScriptDomain
-  getTargetTab: (tabId: TabInput) => Promise<TabWithId>
-  sendDebuggerCommand: <TResult = unknown>(
-    tabId: number,
-    method: string,
-    params?: Record<string, unknown>,
-    context?: CommandExecutionContext,
-  ) => Promise<TResult>
+  getTargetTab: GetTargetTab
+  sendDebuggerCommand: SendDebuggerCommand
   handleTabsCommand: ScopeHandler
   handleDiagnosticsCommand: ScopeHandler
   handleNetworkCommand: ScopeHandler
   handleSessionCommand: ScopeHandler
   handleBatchCommand: (args: CommandArgs, context?: CommandExecutionContext) => Promise<unknown>
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function readFillFormFields(args: CommandArgs): Array<{ selector: string; value: string }> {

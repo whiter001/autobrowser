@@ -2,7 +2,9 @@ import type { CommandExecutionContext } from './command-queue.js'
 import type {
   ErrorWithCode,
   FrameSelector,
-  ResolvedFrameTarget,
+  GetTargetTab,
+  ResolveFrameTarget,
+  SendDebuggerCommand,
   TabInput,
   TabWithId,
 } from './types.js'
@@ -10,14 +12,9 @@ import type {
 const WEBMCP_EVALUATE_TIMEOUT_MS = 100_000
 
 interface WebMcpDependencies {
-  getTargetTab: (tabId: TabInput) => Promise<TabWithId>
-  resolveFrameTarget: (tabId: TabInput, selector: string) => Promise<ResolvedFrameTarget>
-  sendDebuggerCommand: <TResult = unknown>(
-    tabId: number,
-    method: string,
-    params?: Record<string, unknown>,
-    context?: CommandExecutionContext,
-  ) => Promise<TResult>
+  getTargetTab: GetTargetTab
+  resolveFrameTarget: ResolveFrameTarget
+  sendDebuggerCommand: SendDebuggerCommand
 }
 
 interface FrameTreeNode {

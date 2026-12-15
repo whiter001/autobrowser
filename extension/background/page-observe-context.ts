@@ -1,13 +1,11 @@
 import type { PdfBrowserApi } from './page-observe-pdf.js'
-import type { CommandExecutionContext } from './command-queue.js'
-import type { DebuggerCommandCallOptions } from './debugger-command.js'
 import type {
-  EvaluateInTabContextOptions,
+  EvaluateInTabContext,
   ExtensionState,
-  ResolvedFrameTarget,
-  ResolvedSelectorTarget,
-  TabInput,
-  TabWithId,
+  GetTargetTab,
+  ResolveElementSelectorForTab,
+  ResolveFrameTarget,
+  SendDebuggerCommand,
 } from './types.js'
 
 /**
@@ -17,29 +15,11 @@ import type {
  */
 export interface PageObserveDependencies {
   state: ExtensionState
-  getTargetTab: (tabId: TabInput) => Promise<TabWithId>
-  resolveElementSelectorForTab: (
-    tabId: TabInput,
-    selector: string,
-  ) => Promise<ResolvedSelectorTarget>
-  resolveFrameTarget: (tabId: TabInput, selector: string) => Promise<ResolvedFrameTarget>
-  evaluateInTabContext: <TValue = unknown>(
-    tabId: TabInput,
-    expression: string,
-    options?: EvaluateInTabContextOptions,
-  ) => Promise<{
-    tab: TabWithId
-    response: { result: unknown }
-    value: TValue | null
-  }>
-  sendDebuggerCommand: <TResult = unknown>(
-    tabId: number,
-    method: string,
-    params?: Record<string, unknown>,
-    context?: CommandExecutionContext,
-    timeoutOverrideMs?: number,
-    callOptions?: DebuggerCommandCallOptions,
-  ) => Promise<TResult>
+  getTargetTab: GetTargetTab
+  resolveElementSelectorForTab: ResolveElementSelectorForTab
+  resolveFrameTarget: ResolveFrameTarget
+  evaluateInTabContext: EvaluateInTabContext
+  sendDebuggerCommand: SendDebuggerCommand
   /** PDF 读取用的浏览器 API 封装；缺省时使用真实 chrome.scripting/webNavigation。 */
   pdfBrowser?: PdfBrowserApi
 }

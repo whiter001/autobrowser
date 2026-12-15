@@ -1,4 +1,5 @@
 import { createToolError } from '../../src/core/tool-error.js'
+import { escapeRegExp } from '../../src/core/text.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
 import {
   PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE,
@@ -64,10 +65,6 @@ function waitForDebuggerEvent<TResult>(
       reject(error)
     })
   })
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 function globToRegExp(pattern: string): RegExp {

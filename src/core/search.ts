@@ -1,3 +1,5 @@
+import { escapeRegExp } from './text.js'
+
 interface SearchQuerySpec {
   /** 是否为 /pattern/flags 正则形式；false 表示纯文本子串匹配 */
   literal: boolean
@@ -7,10 +9,6 @@ interface SearchQuerySpec {
   pattern: string
   /** 归一化后的正则标志（g 被剥离，因为结果按窗口返回，无需全局匹配） */
   flags: string
-}
-
-function escapeRegExpSource(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 /**
@@ -37,7 +35,7 @@ export function parseSearchQueryRegex(query: string): SearchQuerySpec {
 
   return {
     literal: true,
-    regex: new RegExp(escapeRegExpSource(query), 'i'),
+    regex: new RegExp(escapeRegExp(query), 'i'),
     pattern: query,
     flags: 'i',
   }

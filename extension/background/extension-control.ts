@@ -12,7 +12,7 @@ export interface ExtensionInfo {
 }
 
 /** 启用/禁用已安装扩展的结果；路由层会照旧附加 meta。 */
-export interface ExtensionEnabledResult {
+interface ExtensionEnabledResult {
   id: string
   enabled: boolean
 }

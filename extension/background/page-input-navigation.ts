@@ -29,7 +29,7 @@ export const SETTLE_PROBE_ALLOWANCE_MS = 4000
 export const NAVIGATION_RESPONSE_RESERVE_MS = 1000
 
 /** relay 剩余时间；没有 deadline 时返回 Infinity，调用方按"不受限"处理。 */
-export function remainingNavigationBudgetMs(context?: CommandExecutionContext): number {
+function remainingNavigationBudgetMs(context?: CommandExecutionContext): number {
   const deadlineMs = context?.deadlineAt ? Date.parse(context.deadlineAt) : Number.NaN
   return Number.isFinite(deadlineMs) ? deadlineMs - Date.now() : Number.POSITIVE_INFINITY
 }

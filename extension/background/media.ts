@@ -7,11 +7,11 @@ import {
 } from './media-dom.js'
 import { getPageEpoch } from './targeting.js'
 import type {
+  EvaluateInTabContext,
   EvaluateInTabContextOptions,
   ExtensionState,
   FrameSelector,
   NetworkRequestRecord,
-  TabInput,
   TabWithId,
 } from './types.js'
 
@@ -133,11 +133,7 @@ export interface MediaEvaluateResult<TValue = unknown> {
 
 interface MediaDomainDependencies {
   state: ExtensionState
-  evaluateInTabContext: <TValue = unknown>(
-    tabId: TabInput,
-    expression: string,
-    options?: EvaluateInTabContextOptions,
-  ) => Promise<MediaEvaluateResult<TValue>>
+  evaluateInTabContext: EvaluateInTabContext
 }
 
 interface RawPageMedia {

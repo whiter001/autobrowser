@@ -1,16 +1,13 @@
-import type { TabInput, TabWithId } from './types.js'
+import type { GetTargetTab, SendDebuggerCommand, TabInput } from './types.js'
+import { createCodedError } from './errors.js'
 
 const TRACING_MAX_BYTES = 32 * 1024 * 1024
 const TRACING_COMPLETION_TIMEOUT_MS = 30_000
 const encoder = new TextEncoder()
 
 interface TracingDependencies {
-  getTargetTab: (tabId: TabInput) => Promise<TabWithId>
-  sendDebuggerCommand: <TResult = unknown>(
-    tabId: number,
-    method: string,
-    params?: Record<string, unknown>,
-  ) => Promise<TResult>
+  getTargetTab: GetTargetTab
+  sendDebuggerCommand: SendDebuggerCommand
 }
 
 interface ActiveTrace {
@@ -19,12 +16,6 @@ interface ActiveTrace {
     resolve: (stream: string) => void
     reject: (error: Error) => void
   }
-}
-
-function tracingError(message: string, code: string): Error {
-  const error = new Error(message) as Error & { code?: string }
-  error.code = code
-  return error
 }
 
 function readCompletion(
@@ -37,7 +28,9 @@ function readCompletion(
     const stream = (params as { stream?: string }).stream
     if (stream) active.completion.resolve(stream)
     else
-      active.completion.reject(tracingError('Tracing completed without a stream', 'TRACING_ERROR'))
+      active.completion.reject(
+        createCodedError('Tracing completed without a stream', 'TRACING_ERROR'),
+      )
   }
   return null
 }
@@ -53,7 +46,8 @@ export function createTracingDomain(
 
   async function start(tabId: TabInput) {
     const tab = await getTargetTab(tabId)
-    if (activeTraces.has(tab.id)) throw tracingError('Tracing is already active', 'TRACING_ACTIVE')
+    if (activeTraces.has(tab.id))
+      throw createCodedError('Tracing is already active', 'TRACING_ACTIVE')
     const startedAt = new Date().toISOString()
     try {
       await sendDebuggerCommand(tab.id, 'Tracing.start', {
@@ -77,14 +71,14 @@ export function createTracingDomain(
   async function stop(tabId: TabInput) {
     const tab = await getTargetTab(tabId)
     const active = activeTraces.get(tab.id)
-    if (!active) throw tracingError('Tracing has not been started', 'TRACING_NOT_STARTED')
+    if (!active) throw createCodedError('Tracing has not been started', 'TRACING_NOT_STARTED')
     let stream = ''
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const completed = new Promise<string>((resolve, reject) => {
         active.completion = { resolve, reject }
         timer = setTimeout(
-          () => reject(tracingError('Tracing completion timed out', 'TRACING_TIMEOUT')),
+          () => reject(createCodedError('Tracing completion timed out', 'TRACING_TIMEOUT')),
           TRACING_COMPLETION_TIMEOUT_MS,
         )
       })
@@ -105,7 +99,7 @@ export function createTracingDomain(
           ? Math.floor((data.length * 3) / 4)
           : encoder.encode(data).byteLength
         if (bytes > maxBytes)
-          throw tracingError('Trace exceeds the configured size limit', 'RESPONSE_TOO_LARGE')
+          throw createCodedError('Trace exceeds the configured size limit', 'RESPONSE_TOO_LARGE')
         chunks.push(data)
         if (part.eof) break
       }
@@ -143,7 +137,7 @@ export function createTracingDomain(
     handleDetach(tabId: number): void {
       const active = activeTraces.get(tabId)
       active?.completion?.reject(
-        tracingError('Debugger detached during tracing', 'TRACING_DETACHED'),
+        createCodedError('Debugger detached during tracing', 'TRACING_DETACHED'),
       )
       activeTraces.delete(tabId)
     },

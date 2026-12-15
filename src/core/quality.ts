@@ -10,6 +10,7 @@
  */
 
 import { createHash } from 'node:crypto'
+import { isRecord } from './record.js'
 
 /** 数据质量闸门失败时使用的错误码。 */
 export const QUALITY_GATE_FAILED = 'QUALITY_GATE_FAILED'
@@ -26,7 +27,7 @@ const RATIO_EPSILON = 1e-9
 /** 危险原型键：字段路径里出现这些段就可能读到原型上的东西。 */
 const FORBIDDEN_PATH_SEGMENTS = new Set(['__proto__', 'prototype', 'constructor'])
 
-export interface QualityRange {
+interface QualityRange {
   min?: number
   max?: number
 }
@@ -46,7 +47,7 @@ export interface QualityItemExpect {
 }
 
 /** 页级断言集合：页级没有"无效条目"的概念，因此不含 maxInvalidRatio。 */
-export type QualityPageExpect = Omit<QualityItemExpect, 'maxInvalidRatio'>
+type QualityPageExpect = Omit<QualityItemExpect, 'maxInvalidRatio'>
 
 /** 采集完成后的整体断言集合。 */
 export interface CollectFinalExpect {
@@ -64,7 +65,7 @@ export interface CollectExpect {
   final?: CollectFinalExpect
 }
 
-export type QualityRule =
+type QualityRule =
   | 'MIN_ITEMS'
   | 'MAX_INVALID_RATIO'
   | 'NON_EMPTY'
@@ -74,7 +75,7 @@ export type QualityRule =
   | 'UNIQUE_BY'
   | 'MISSING_RATIO'
 
-export interface QualityFailure {
+interface QualityFailure {
   /** 失败的断言规则名；它是闸门内部的细分原因，不是对外的错误码。 */
   rule: QualityRule
   /** 触发失败的字段路径；与字段无关的断言没有该字段。 */
@@ -88,7 +89,7 @@ export interface QualityFailure {
   actual?: unknown
 }
 
-export interface QualityStats {
+interface QualityStats {
   itemCount: number
   invalidCount: number
   invalidRatio: number
@@ -100,7 +101,7 @@ export interface QualityStats {
   rangeFailures: Record<string, number>
 }
 
-export interface QualityEvaluation {
+interface QualityEvaluation {
   ok: boolean
   failures: QualityFailure[]
   /** 失败条目总数，可能大于 failures.length。 */
@@ -122,10 +123,6 @@ export interface FinalQualityEvaluation {
   duplicateCount: number
   /** 唯一键存在但无法稳定序列化（循环引用、函数等）的条目数。 */
   unusableKeyCount: number
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function readNonNegativeInteger(value: unknown, label: string): number {
@@ -184,7 +181,7 @@ export function readQualityPath(value: unknown, path: string): unknown {
 }
 
 /** null/undefined/空字符串都算缺失。 */
-export function isQualityMissing(value: unknown): boolean {
+function isQualityMissing(value: unknown): boolean {
   return value === null || value === undefined || value === ''
 }
 
@@ -208,7 +205,7 @@ const FINAL_EXPECT_KEYS = new Set(['totalMinItems', 'uniqueBy', 'maxMissingRatio
  * 未知键一律拒绝：expect 是用户写的 JSON，拼错的键名如果被静默忽略，
  * 闸门就会在用户以为"已经断言过"的字段上放行。
  */
-export function normalizeQualityItemExpect(
+function normalizeQualityItemExpect(
   value: unknown,
   options: { allowMaxInvalidRatio: boolean; label: string },
 ): QualityItemExpect {
@@ -308,7 +305,7 @@ export function normalizeExtractExpect(value: unknown): QualityItemExpect {
 }
 
 /** 校验并规范化 collect 的 expect.final。 */
-export function normalizeCollectFinalExpect(value: unknown): CollectFinalExpect {
+function normalizeCollectFinalExpect(value: unknown): CollectFinalExpect {
   const label = 'collect spec expect.final'
   if (!isRecord(value)) throw new Error(`${label} must be an object`)
   for (const key of Object.keys(value)) {

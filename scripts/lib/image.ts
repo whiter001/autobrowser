@@ -50,7 +50,7 @@ export function compositeOverWhite(image: RgbaImage): RgbaImage {
 }
 
 /** 单个像素的差异判定结果。 */
-export interface DiffResult {
+interface DiffResult {
   /** 差异像素数量。 */
   diffPixels: number
   /** 参与比较的像素总数。 */
@@ -107,7 +107,7 @@ export function diffImages(
 }
 
 /** 差异热区：把比较区域切成网格，统计每格差异率，用于快速定位对不上的组件。 */
-export interface DiffRegion {
+interface DiffRegion {
   x: number
   y: number
   width: number
