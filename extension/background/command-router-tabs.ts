@@ -1,4 +1,4 @@
-import { tabsRemove, tabsUpdate, windowsUpdate } from './chrome.js'
+import { tabsRemove, tabsUpdate, windowsGet, windowsUpdate } from './chrome.js'
 import { isDeadlineExceeded, withHardDeadline } from './operation-context.js'
 import { getOrCreateTabHandle, rememberTargetTab, toTabSummary } from './targeting.js'
 import { paginateList } from './pagination.js'
@@ -77,18 +77,33 @@ export function createTabsCommandHandler({
 
     const warnings: string[] = []
     if (typeof updatedTab?.windowId === 'number') {
+      const windowId = updatedTab.windowId
+      let restoreMinimized = false
+      try {
+        // 先读窗口状态：只有确知最小化才能把 state 设为 normal，否则会把最大化/全屏窗口降级。
+        // 读取同样走硬上界，失败或超时时保持状态未知，仅尝试 focused:true。
+        const currentWindow = await withHardDeadline(
+          windowsGet(windowId),
+          WINDOW_FOCUS_TIMEOUT_MS,
+          `read window ${windowId}`,
+        )
+        restoreMinimized = currentWindow?.state === 'minimized'
+      } catch (error) {
+        if (isDeadlineExceeded(error)) warnings.push('window state not confirmed')
+      }
+
       try {
         // focused 只把窗口提到前台，不会还原最小化窗口；最小化时 document 仍是 hidden，
         // Drawer/TreeSelect 的 CSS transition 与 rAF motion 会被挂起。state:'normal' 同时恢复窗口，
         // 才能真正让页面 visible。这里只动窗口，不新增 CDP 调用，避免调试器超时拖住 tab.select。
         // chrome.windows.update 的回调可能永不触发，必须加硬上界。
         await withHardDeadline(
-          windowsUpdate(updatedTab.windowId, {
+          windowsUpdate(windowId, {
             focused: true,
-            state: 'normal',
+            ...(restoreMinimized ? { state: 'normal' as const } : {}),
           }),
           WINDOW_FOCUS_TIMEOUT_MS,
-          `focus window ${updatedTab.windowId}`,
+          `focus window ${windowId}`,
         )
       } catch (error) {
         // Best effort only；死线超时额外告知调用方"可见性未确认"，选择本身仍已完成。

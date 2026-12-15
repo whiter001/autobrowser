@@ -167,6 +167,15 @@ export function windowsCreate(
 }
 
 /**
+ * chrome.windows.get 的 Promise 封装。
+ */
+export function windowsGet(windowId: number): Promise<chrome.windows.Window | undefined> {
+  return runChromeCallback((callback) => {
+    chrome.windows.get(windowId, callback)
+  })
+}
+
+/**
  * chrome.windows.update 的 Promise 封装。
  */
 export function windowsUpdate(

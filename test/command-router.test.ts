@@ -2125,7 +2125,13 @@ describe('tab select visibility recovery', () => {
   // 记录窗口 updateInfo 并允许模拟拒绝，用于验证恢复窗口的语义与 best-effort 容错
   function installChromeTabUpdateStub(
     tab: { id: number; windowId: number },
-    options: { rejectWindowUpdate?: boolean; hangWindowUpdate?: boolean } = {},
+    options: {
+      rejectWindowUpdate?: boolean
+      hangWindowUpdate?: boolean
+      rejectWindowGet?: boolean
+      hangWindowGet?: boolean
+      windowState?: string
+    } = {},
   ): { windowUpdates: Array<{ windowId: number; info: unknown }>; restore: () => void } {
     const originalChrome = globalThis.chrome
     const windowUpdates: Array<{ windowId: number; info: unknown }> = []
@@ -2143,6 +2149,13 @@ describe('tab select visibility recovery', () => {
           },
         },
         windows: {
+          get: (_windowId: number, callback: (value: unknown) => void) => {
+            if (options.hangWindowGet) return
+            if (options.rejectWindowGet) runtime.lastError = { message: 'window unavailable' }
+            callback({ id: tab.windowId, state: options.windowState ?? 'minimized' })
+            // 真实 lastError 只在本次回调内有效，避免污染后续 windows.update 调用
+            if (options.rejectWindowGet) delete runtime.lastError
+          },
           update: (windowId: number, info: unknown, callback: (value: unknown) => void) => {
             windowUpdates.push({ windowId, info })
             if (options.hangWindowUpdate) return
@@ -2203,6 +2216,124 @@ describe('tab select visibility recovery', () => {
       // 窗口恢复失败只影响可见性，tab 选择本身仍然完成
       expect(windowUpdates).toHaveLength(1)
       expect(result).toMatchObject({ selected: true, tab: expect.objectContaining({ id: 2 }) })
+    } finally {
+      restore()
+    }
+  })
+
+  test('restores a minimized window with focused and normal state', async () => {
+    const { windowUpdates, restore } = installChromeTabUpdateStub(
+      { id: 2, windowId: 7 },
+      { windowState: 'minimized' },
+    )
+    try {
+      const { router } = createMinimalRouter({
+        getTargetTab: async () => ({ id: 2 }),
+      })
+
+      const result = await router.handleCommand({
+        command: 'tab.select',
+        args: { tabId: 2 },
+      })
+
+      expect(result).toMatchObject({ selected: true })
+      expect(windowUpdates).toEqual([{ windowId: 7, info: { focused: true, state: 'normal' } }])
+    } finally {
+      restore()
+    }
+  })
+
+  test('focuses a maximized window without restoring it to normal', async () => {
+    const { windowUpdates, restore } = installChromeTabUpdateStub(
+      { id: 2, windowId: 7 },
+      { windowState: 'maximized' },
+    )
+    try {
+      const { router } = createMinimalRouter({
+        getTargetTab: async () => ({ id: 2 }),
+      })
+
+      const result = await router.handleCommand({
+        command: 'tab.select',
+        args: { tabId: 2 },
+      })
+
+      expect(result).toMatchObject({ selected: true })
+      // 最大化窗口只置前，不发送 state:'normal'，避免退出最大化
+      expect(windowUpdates).toEqual([{ windowId: 7, info: { focused: true } }])
+      expect(windowUpdates[0]?.info).not.toHaveProperty('state')
+    } finally {
+      restore()
+    }
+  })
+
+  test('focuses a normal window without changing its state', async () => {
+    const { windowUpdates, restore } = installChromeTabUpdateStub(
+      { id: 2, windowId: 7 },
+      { windowState: 'normal' },
+    )
+    try {
+      const { router } = createMinimalRouter({
+        getTargetTab: async () => ({ id: 2 }),
+      })
+
+      const result = await router.handleCommand({
+        command: 'tab.select',
+        args: { tabId: 2 },
+      })
+
+      expect(result).toMatchObject({ selected: true })
+      expect(windowUpdates).toEqual([{ windowId: 7, info: { focused: true } }])
+    } finally {
+      restore()
+    }
+  })
+
+  test('does not send normal state when reading the window fails', async () => {
+    const { windowUpdates, restore } = installChromeTabUpdateStub(
+      { id: 2, windowId: 7 },
+      { rejectWindowGet: true },
+    )
+    try {
+      const { router } = createMinimalRouter({
+        getTargetTab: async () => ({ id: 2 }),
+      })
+
+      const result = await router.handleCommand({
+        command: 'tab.select',
+        args: { tabId: 2 },
+      })
+
+      expect(result).toMatchObject({ selected: true, tab: expect.objectContaining({ id: 2 }) })
+      // 状态未知时仍 best effort 置前，但不能误发 state:'normal'
+      expect(windowUpdates).toEqual([{ windowId: 7, info: { focused: true } }])
+    } finally {
+      restore()
+    }
+  })
+
+  test('does not send normal state and still selects when reading the window hangs', async () => {
+    const { windowUpdates, restore } = installChromeTabUpdateStub(
+      { id: 2, windowId: 7 },
+      { hangWindowGet: true },
+    )
+    try {
+      const { router } = createMinimalRouter({
+        getTargetTab: async () => ({ id: 2 }),
+      })
+      const startedAt = Date.now()
+
+      const result = await router.handleCommand({
+        command: 'tab.select',
+        args: { tabId: 2 },
+      })
+
+      expect(windowUpdates).toEqual([{ windowId: 7, info: { focused: true } }])
+      expect(result).toMatchObject({
+        selected: true,
+        warnings: ['window state not confirmed'],
+      })
+      expect(Date.now() - startedAt).toBeLessThan(2500)
     } finally {
       restore()
     }
@@ -2361,6 +2492,9 @@ describe('command target pinning', () => {
           },
         },
         windows: {
+          get: (_windowId: number, callback: (window: unknown) => void) => {
+            callback({ id: 1, state: 'normal' })
+          },
           update: (_windowId: number, _info: unknown, callback: (window: unknown) => void) => {
             callback({ id: 1 })
           },
