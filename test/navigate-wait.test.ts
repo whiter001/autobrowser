@@ -14,12 +14,17 @@ function createNavigateHarness(
     tabQueryDelayMs?: number
     debuggerError?: string
     history?: { entries: Array<{ id: number }>; currentIndex: number }
+    mutationCounts?: number[]
+    mutationAlwaysChange?: boolean
+    observerAvailable?: boolean
   } = {},
 ) {
   const state = createExtensionState(9222)
   const debuggerCalls: string[] = []
   const tabsApiCalls: string[] = []
   const evaluateCalls: Array<{ expression: string; afterCommit: boolean }> = []
+  const mutationActions: string[] = []
+  let mutationReadIndex = 0
   let committed = false
   let currentTab = {
     id: 1,
@@ -52,9 +57,24 @@ function createNavigateHarness(
       if (options.evaluateGate) await options.evaluateGate
       // 模拟导航销毁上下文时 CDP 回调丢失：evaluate 永远不 resolve
       if (options.hangEvaluate) return await new Promise<never>(() => {})
+      const mutationAction = expression.includes('__autobrowserDomQuietObserver')
+        ? (['install', 'read', 'cleanup'].find((action) => expression.includes(`"${action}"`)) ??
+          null)
+        : null
+      if (mutationAction) {
+        mutationActions.push(mutationAction)
+      }
+      const mutationCount = options.mutationAlwaysChange
+        ? mutationReadIndex
+        : (options.mutationCounts?.[
+            Math.min(mutationReadIndex, Math.max(0, options.mutationCounts.length - 1))
+          ] ?? 0)
+      if (mutationAction && mutationAction !== 'cleanup') mutationReadIndex += 1
       const value = expression.includes('document.readyState')
         ? ('complete' as TValue)
-        : ({ settled: true, reason: null } as TValue)
+        : mutationAction
+          ? ({ available: options.observerAvailable !== false, count: mutationCount } as TValue)
+          : ({ settled: true, reason: null } as TValue)
       return {
         tab: { id: 1, url: 'https://new.example.com' } as never,
         response: { result: {} },
@@ -109,7 +129,7 @@ function createNavigateHarness(
     },
   })
 
-  return { pageInput, state, debuggerCalls, tabsApiCalls, evaluateCalls }
+  return { pageInput, state, debuggerCalls, tabsApiCalls, evaluateCalls, mutationActions }
 }
 
 describe('navigation wait for commit', () => {
@@ -130,6 +150,80 @@ describe('navigation wait for commit', () => {
     expect(evaluateCalls.length).toBeGreaterThan(0)
     // 所有稳定判定（readyState / MutationObserver）都发生在导航 commit 之后
     expect(evaluateCalls.every((call) => call.afterCommit)).toBe(true)
+  })
+
+  test('domquiet uses extension timers and never schedules page timers', async () => {
+    const { pageInput, evaluateCalls, mutationActions } = createNavigateHarness()
+
+    const result = await pageInput.navigateTo(1, 'https://new.example.com', {
+      timeoutMs: 1000,
+      domQuietMs: 1,
+    })
+
+    expect(result).toMatchObject({ outcome: 'completed', settled: true })
+    const observations = evaluateCalls.filter((call) =>
+      call.expression.includes('__autobrowserDomQuietObserver'),
+    )
+    expect(observations.length).toBeGreaterThanOrEqual(3)
+    for (const call of observations) {
+      expect(call.expression).not.toContain('setTimeout')
+      expect(call.expression).not.toContain('setInterval')
+    }
+    expect(mutationActions[0]).toBe('install')
+    expect(mutationActions).toContain('read')
+    expect(mutationActions.at(-1)).toBe('cleanup')
+  })
+
+  test('domquiet resets the quiet interval when mutation count changes', async () => {
+    const { pageInput, mutationActions } = createNavigateHarness({
+      mutationCounts: [0, 1, 1],
+    })
+
+    const startedAt = Date.now()
+    const result = await pageInput.navigateTo(1, 'https://new.example.com', {
+      timeoutMs: 1000,
+      domQuietMs: 30,
+    })
+
+    expect(result).toMatchObject({ outcome: 'completed', settled: true })
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(50)
+    expect(mutationActions.filter((action) => action === 'read')).toHaveLength(2)
+    expect(mutationActions.at(-1)).toBe('cleanup')
+  })
+
+  test('domquiet reports still-changing and cleans up after the extension deadline', async () => {
+    const { pageInput, mutationActions } = createNavigateHarness({ mutationAlwaysChange: true })
+
+    const result = await pageInput.navigateTo(1, 'https://new.example.com', {
+      timeoutMs: 150,
+      domQuietMs: 30,
+    })
+
+    expect(result).toMatchObject({
+      outcome: 'partial',
+      settled: false,
+      settleReason: 'still-changing',
+    })
+    expect(mutationActions.filter((action) => action === 'read').length).toBeGreaterThan(1)
+    expect(mutationActions.at(-1)).toBe('cleanup')
+  })
+
+  test('cancelling the extension wait stops promptly and still cleans up the observer', async () => {
+    const operation = createOperationContext('navigate-domquiet-cancel', null)
+    const { pageInput, mutationActions } = createNavigateHarness()
+    const pending = pageInput.navigateTo(1, 'https://new.example.com', {
+      timeoutMs: 5000,
+      domQuietMs: 1000,
+      commandContext: operation.context,
+    })
+    setTimeout(() => operation.cancel('test cancellation'), 50)
+
+    try {
+      await expect(pending).rejects.toMatchObject({ code: 'COMMAND_CANCELLED' })
+      expect(mutationActions.at(-1)).toBe('cleanup')
+    } finally {
+      operation.dispose()
+    }
   })
 
   test('navigateTo identifies hash-only navigation without claiming a document reload', async () => {

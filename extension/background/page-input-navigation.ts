@@ -84,39 +84,34 @@ export function resolveNavigationBudgets(
   }
 }
 
-// 页面内 MutationObserver 表达式：documentElement 连续 100ms 无变更即 settled。
-// 页面持续变更时由 hardCapMs 硬上限兜底 resolve（settled:false），
-// 实测 CDP Runtime.evaluate 的 timeout 无法中断 awaitPromise 的挂起等待，
-// 必须靠页面内定时器自兜底，扩展侧只负责等 evaluate 返回
-function buildMutationQuietExpression(hardCapMs: number, quietMs: number): string {
-  return `(async () => {
-      return await new Promise((resolve) => {
-        const deadline = Date.now() + ${Math.max(0, Math.floor(hardCapMs))};
-        let settled = false;
-        let timer = null;
-        let observer = null;
-        const finish = (isSettled, reason) => {
-          if (settled) return;
-          settled = true;
-          if (timer) clearTimeout(timer);
-          if (observer) observer.disconnect();
-          resolve({ settled: isSettled, reason });
-        };
-        const quietDone = () => finish(true, null);
-        const capDone = () => finish(false, 'still-changing');
-        try {
-          observer = new MutationObserver(() => {
-            clearTimeout(timer);
-            timer = setTimeout(quietDone, ${Math.max(1, Math.floor(quietMs))});
-          });
-          observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
-          timer = setTimeout(quietDone, ${Math.max(1, Math.floor(quietMs))});
-          setTimeout(capDone, Math.max(0, deadline - Date.now()));
-        } catch (error) {
-          finish(false, 'observer-unavailable');
-        }
-      });
-    })()`
+// MutationObserver 只记录 DOM 变更次数；quiet 间隔、总预算与取消全部由扩展侧管理，
+// 避免后台标签页的页面计时器节流把一次稳定判定拖到求值超时。
+function buildMutationQuietExpression(action: 'install' | 'read' | 'cleanup'): string {
+  return `(() => {
+    const key = '__autobrowserDomQuietObserver';
+    const current = document[key];
+    if (${JSON.stringify(action)} === 'cleanup') {
+      try { current?.observer?.disconnect(); } catch {}
+      try { delete document[key]; } catch { document[key] = null; }
+      return { cleaned: Boolean(current) };
+    }
+    if (${JSON.stringify(action)} === 'read') {
+      return {
+        available: Boolean(current?.observer),
+        count: Number(current?.count) || 0,
+      };
+    }
+    try { current?.observer?.disconnect(); } catch {}
+    const next = { count: 0, observer: null };
+    try {
+      next.observer = new MutationObserver(() => { next.count += 1; });
+      next.observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
+      document[key] = next;
+      return { available: true, count: 0 };
+    } catch {
+      return { available: false, count: 0 };
+    }
+  })()`
 }
 
 /**
@@ -253,33 +248,58 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         return { settled: false, settleReason: `network did not become idle within ${timeoutMs}ms` }
       }
 
-      // 阶段二：MutationObserver 连续 100ms 无变更视为稳定。
-      // 期间页面再次导航（上下文销毁）则回到阶段一重试
+      // 阶段二：扩展侧每隔 domQuietMs 比较一次 mutation 计数，相同才算稳定。
+      // 页面再次导航（上下文销毁）时沿用外层循环重新做 readyState 探测。
+      let observerStarted = false
       try {
-        // 页内定时器负责 hardCap 自兜底，这里只兜 CDP 回执丢失的极端情况
-        const { value } = await abortAware(
-          withHardDeadline(
-            evaluateInTabContextBase<{
-              settled: boolean
-              reason?: string
-            }>(tabId, buildMutationQuietExpression(remaining(), domQuietMs), {
-              timeoutMs: remaining() + 5000,
-              commandContext: options.commandContext,
-            }),
-            remaining() + SETTLE_PROBE_ALLOWANCE_MS,
-            'page settle probe',
-          ),
-          options.commandContext,
-        )
-        if (value?.settled) {
-          return { settled: true, settledInMs: Date.now() - startedAt }
+        const readObserver = async (action: 'install' | 'read') =>
+          await abortAware(
+            evaluateInTabContextBase<{ available: boolean; count: number }>(
+              tabId,
+              buildMutationQuietExpression(action),
+              {
+                timeoutMs: Math.min(2000, Math.max(1, remaining() + 500)),
+                commandContext: options.commandContext,
+              },
+            ),
+            options.commandContext,
+          )
+
+        observerStarted = true
+        const initial = await readObserver('install')
+        if (!initial.value?.available) {
+          return { settled: false, settleReason: 'observer-unavailable' }
         }
-        return { settled: false, settleReason: value?.reason || 'page kept changing' }
+        let previousCount = initial.value.count
+        while (remaining() > 0) {
+          options.commandContext?.throwIfCancelled()
+          await waitForDelay(Math.min(domQuietMs, remaining()), options.commandContext)
+          const current = await readObserver('read')
+          if (!current.value?.available) {
+            return { settled: false, settleReason: 'observer-unavailable' }
+          }
+          if (current.value.count === previousCount) {
+            return { settled: true, settledInMs: Date.now() - startedAt }
+          }
+          previousCount = current.value.count
+        }
+        return { settled: false, settleReason: 'still-changing' }
       } catch (error) {
         options.commandContext?.throwIfCancelled()
         const message = error instanceof Error ? error.message : String(error)
         if (!/context was destroyed|cannot find context/i.test(message)) {
           return { settled: false, settleReason: message }
+        }
+      } finally {
+        if (observerStarted) {
+          // 取消后仍要尝试断开页面 observer；清理有独立的小预算，且不能覆盖原结果。
+          try {
+            await evaluateInTabContextBase(tabId, buildMutationQuietExpression('cleanup'), {
+              timeoutMs: 1000,
+            })
+          } catch {
+            // 导航销毁文档时 observer 已随文档消失，无需额外处理。
+          }
         }
       }
     }

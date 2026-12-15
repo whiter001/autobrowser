@@ -1892,6 +1892,8 @@ describe('page input click CDP-first priority', () => {
         } else if (options.antSelect && expression.includes('input.focus()')) {
           trace.push('focus')
           value = { found: true, focused: true }
+        } else if (expression.includes('__autobrowserDomQuietObserver')) {
+          value = { available: true, count: 0 }
         } else {
           value = remainingValues.shift()
         }
