@@ -25,7 +25,7 @@
 - `workspace finish` 的结果字段：`success`、`closed`、`closedTabIds`、`releasedTabIds`、`preserved`（每项含 `tabId`/`handle`/`reason`，reason 为 deliverable/handoff/borrowed/foreground）、`missingTabIds`、`failedTabs`、`remainingTabIds`。已不存在的页面记 `missingTabIds`，不算失败；关闭失败的页面保留 attachment 供重试，此时 `success=false`，不能当成全部收尾完成。展示层（标签组）失败只记 `lastError`，不会改变关闭/保留的决定。
 - Workspace 可以拥有多个 tab，但默认目标彼此独立；自动认领一次后目标保持稳定，不会每条命令换页。显式 `--tab` 也不能绕过归属；batch 子步骤继承外层 workspace 和 `--no-auto-attach`，run 会先向扩展校验归属。
 - 同一标签的命令按 FIFO 串行执行，不要在一个 tab 上并发堆积多个长等待；等待条件已变化时先结束或取消上一个等待。写入、点击、提交前用 `get url` / `snapshot` 核对当前页面和元素，避免在多 AI 共用的标签上误操作。
-- Workspace 模式下 `close all` 只关闭当前 workspace 的 owned tabs；`extension reload/reconnect`、`server stop/restart` 是全局操作，会影响所有调用方，执行前先确认其他 workspace 是否正在使用。后台标签页的定时器可能因浏览器节流延迟当前页面任务，多 AI 切换活动页会间接放大；依赖可见性或定时器结果的验证可 `tab select` 保持前台，或使用独立 `--session`，`set focus on` 不能保证消除后台定时器节流。
+- Workspace 模式下 `close all` 只关闭当前 workspace 的 owned tabs；`extension reload/reconnect`、`server stop/restart` 是全局操作，会影响所有调用方，执行前先确认其他 workspace 是否正在使用；`extension reload <extension-id>` 还会短暂停用目标扩展，先确认没有其他 AI 正在使用该扩展。后台标签页的定时器可能因浏览器节流延迟当前页面任务，多 AI 切换活动页会间接放大；依赖可见性或定时器结果的验证可 `tab select` 保持前台，或使用独立 `--session`，`set focus on` 不能保证消除后台定时器节流。
 - `workspace groups [on|off|status]` 是**整个 profile 的标签组展示开关**，默认关闭，省略参数等同 `status`；它不是 workspace 动作，`--no-workspace workspace groups off` 也能执行。`status` 返回 `enabled`、`available`、`groups` 和 `lastError`。
 - 开启后一个 workspace 对应一个 Chromium 标签组，组标题是截断的短 workspace id，颜色按 workspace 稳定生成；`tab attach`、自动认领、`tab new` 以及开启时已有归属会同步进组。
 - `tab detach`、`workspace release`、`workspace finish`（保留的标签）、租约过期和 `groups off` 会把仍在管理组里的页面恢复到进入前的组（原本未分组则取消分组）；用户手动移到别组的页面保持不动。

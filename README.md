@@ -35,7 +35,7 @@ autobrowser status      # 看到 extension: connected
 autobrowser doctor
 ```
 
-`connect` 打开扩展连接页并保存 token 与端口。页面打开不等于握手完成，以 `status` 为准。`autobrowser version` 与 `autobrowser extension info` 的 `commit` 应一致；不一致时重新 `bun run build:chrome`，再在 `chrome://extensions` 重载扩展。
+`connect` 打开扩展连接页并保存 token 与端口。页面打开不等于握手完成，以 `status` 为准。`autobrowser version` 与 `autobrowser extension info` 的 `commit` 应一致；不一致时重新 `bun run build:chrome`，再在 `chrome://extensions` 重载扩展。已加载扩展也可用 `autobrowser extension reload` 重载 autobrowser 自身；其他以开发者模式加载的未打包扩展可用 `autobrowser extension reload <extension-id>`（仅已启用、可禁用的 development 扩展，经禁用→启用重读代码，不重读 manifest 变更）。
 
 ### npm 安装（备选）
 

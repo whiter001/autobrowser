@@ -576,7 +576,11 @@ function validateCommandArgsShape(command: string, args: unknown): void {
         readStringField(normalizedArgs, 'extensionId', command)
         return
       }
-      if (action !== 'list' && action !== 'info' && action !== 'reload' && action !== 'reconnect') {
+      if (action === 'reload') {
+        readStringField(normalizedArgs, 'extensionId', command, { required: false })
+        return
+      }
+      if (action !== 'list' && action !== 'info' && action !== 'reconnect') {
         throw createCommandArgsValidationError(
           command,
           'action must be list, info, reload, reconnect, enable or disable',

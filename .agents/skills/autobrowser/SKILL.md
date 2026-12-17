@@ -19,7 +19,7 @@ autobrowser 是面向 Chrome/Edge 的浏览器自动化 CLI，通过本地 relay
 
 - `status` 最快确认扩展连接；`status --json` 的 `snapshot.connectionGeneration`/`snapshot.lastDisconnect` 区分重连代次并给出断开原因、心跳和 close code。`lastError` 是历史错误，结合 `lastSuccessAt` 判断是否已恢复。
 - `version` 给出 CLI version/commit/buildTime；relay 运行时带扩展 manifest 版本与 `versionSkew`。`consistent:false` 说明扩展未重载或 CLI 过旧：先 `bun run build:chrome` + `extension reload`（或升级 CLI）。扩展自身版本/commit 用 `extension info`（含 `diagnostics`、`keepalive`）；`capabilities` 负责能力协商，不要用版本号代替。
-- 扩展在线时 `extension reload` 加载磁盘新代码，`extension reconnect` 只重建 relay 连接。二者均不绑 tab、不进入页面队列，与页面 `reload` 不同，仅用于 Chromium 扩展；它们和 `server stop` 会影响所有 AI，执行前确认其他 workspace 是否在用。
+- 扩展在线时 `extension reload` 加载磁盘新代码，`extension reconnect` 只重建 relay 连接；`extension reload <extension-id>` 可重载其他已启用的 development 未打包扩展（禁用→启用，不重读 manifest 变更，等待完成）。这些操作均不绑 tab、不进入页面队列，与页面 `reload` 不同，仅用于 Chromium 扩展；它们和 `server stop` 会影响所有 AI，执行前确认其他 workspace 是否在用；重载其他扩展还会短暂停用目标扩展。
 - reload/reconnect 回执（`reloading:true` 等）只表示约 50ms 后异步开始，不是恢复完成：稍等后用 `status` 确认，再 `tab list`、`snapshot` 刷新目标和 ref，不要重放原动作。离线时先修复连接；首次升级需手动在 chrome://extensions 重载。
 - 扩展 30 秒 keepalive alarm 会在 service worker 被回收后自愈；`status` 持续 `waiting for extension` 超过 1 分钟再重载扩展或查 relay。
 - `server` 启动 relay 与 IPC；`server stop` 只停止、不自动拉起，并等待 relay/IPC 端口释放；`server restart` 优雅停止后在同一组持久化或显式端口重启，服务未运行时需改用 `server`。`status` 若亲自拉起服务，会显示 `server: auto-started by this status command`，JSON 带 `serverAutoStarted:true`。`connect` 打开扩展连接页并保存 token/端口/浏览器配置。平台不注册 `chrome-extension://`，打开扩展页必须显式 `--browser-command`，否则 CLI 报错并改开 `/connect`；连接页自动关闭通常表示成功，用 `status` 确认。

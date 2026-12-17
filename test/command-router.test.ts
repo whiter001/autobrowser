@@ -159,7 +159,10 @@ export function createMinimalRouter(overrides?: {
         userAgent: 'test-browser',
       }),
       list: async () => [],
-      reload: () => ({ reloading: true, reconnectExpected: true }),
+      reload: (extensionId?: string) =>
+        extensionId
+          ? { id: extensionId, reloaded: true as const, installType: 'development' as const }
+          : { reloading: true as const, reconnectExpected: true as const },
       reconnect: () => ({ reconnecting: true, reconnectExpected: true }),
       setEnabled: async (extensionId: string, enabled: boolean) => {
         extensionEnabledCalls.push({ extensionId, enabled })
@@ -1254,6 +1257,17 @@ describe('command router recovery control plane', () => {
           meta: EMPTY_META,
         })
       }
+      expect(
+        await router.handleCommand({
+          command: 'extension',
+          args: { action: 'reload', extensionId: 'other-extension' },
+        }),
+      ).toEqual({
+        id: 'other-extension',
+        reloaded: true,
+        installType: 'development',
+        meta: EMPTY_META,
+      })
       expect(
         await router.handleCommand({ command: 'extension', args: { action: 'info' } }),
       ).toEqual({

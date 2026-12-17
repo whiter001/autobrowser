@@ -30,6 +30,14 @@ autobrowser extension reload
 
 `autobrowser extension reconnect` 只重建 relay 连接、复用现有代码，不加载新构建；只有重载代码才需要 `reload`。两个命令都不绑定标签页、不进入页面队列，但会影响所有正在使用扩展的调用方，执行前先确认其他 workspace 是否在用。
 
+`extension reload` 也可以带一个 `extension-id`，重载当前 profile 中以开发者模式加载的**其他**未打包扩展（`extension list` 返回的 `installType` 为 `development` 且已启用、可禁用）：
+
+```bash
+autobrowser extension reload <extension-id>
+```
+
+Chrome 没有重载其他扩展的 API，这种用法通过禁用→启用让 Chrome 从磁盘重读脚本；期间目标扩展会短暂停用，且 `manifest.json` 的变更不会生效（需要扩展自身调用 `chrome.runtime.reload()`，或在 `chrome://extensions` 手动重新加载）。带 id 的调用会等待重载完成再返回，而不是异步回执。
+
 重载后浏览器可能额外打开自己的扩展管理页（`edge://extensions` 等）并成为活动标签，这类页面无法附加，用 `autobrowser tab list` 找回原来的业务标签即可。
 
 仓库内也可以用 `bun run src/cli.ts <子命令>` 直接运行源码，但它只用于开发调试，不是安装后的日常入口。

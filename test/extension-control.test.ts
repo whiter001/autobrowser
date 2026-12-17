@@ -223,4 +223,171 @@ describe('extension control', () => {
     await new Promise((resolve) => setTimeout(resolve, 80))
     expect(calls).toEqual(['reload'])
   })
+
+  test('reports the target id when reloading the autobrowser id explicitly', async () => {
+    const scheduled: Array<() => void> = []
+    let reloaded = false
+    const control = createExtensionControl({
+      info,
+      list,
+      reload: () => {
+        reloaded = true
+      },
+      reconnect: () => {},
+      selfId: 'test-extension',
+      setEnabled: async () => {
+        throw new Error('unexpected setEnabled')
+      },
+      schedule: (callback) => scheduled.push(callback),
+    })
+
+    expect(control.reload('test-extension')).toEqual({
+      reloading: true,
+      reconnectExpected: true,
+    })
+    expect(scheduled).toHaveLength(1)
+    expect(reloaded).toBe(false)
+    scheduled[0]()
+    await nextTurn()
+    expect(reloaded).toBe(true)
+  })
+
+  test('reloads another development unpacked extension by disabling then enabling it', async () => {
+    const calls: string[] = []
+    const control = createExtensionControl({
+      info,
+      list: async () =>
+        [
+          {
+            id: 'dev-extension',
+            name: 'dev sample',
+            version: '1.0.0',
+            enabled: true,
+            mayDisable: true,
+            installType: 'development',
+          },
+        ] as unknown as chrome.management.ExtensionInfo[],
+      reload: () => {
+        throw new Error('unexpected self reload')
+      },
+      reconnect: () => {},
+      selfId: 'test-extension',
+      setEnabled: async (extensionId, enabled) => {
+        calls.push(`${extensionId}:${enabled}`)
+      },
+    })
+
+    expect(await control.reload('dev-extension')).toEqual({
+      id: 'dev-extension',
+      reloaded: true,
+      installType: 'development',
+    })
+    expect(calls).toEqual(['dev-extension:false', 'dev-extension:true'])
+  })
+
+  test('rejects reloading an unknown extension without touching the management API', async () => {
+    const calls: string[] = []
+    const control = createExtensionControl({
+      info,
+      list: async () => [],
+      reload: () => {},
+      reconnect: () => {},
+      selfId: 'test-extension',
+      setEnabled: async (extensionId, enabled) => {
+        calls.push(`${extensionId}:${enabled}`)
+      },
+    })
+
+    await expect(control.reload('missing-extension')).rejects.toMatchObject({
+      code: 'EXTENSION_NOT_FOUND',
+      message: 'extension not found: missing-extension',
+    })
+    expect(calls).toEqual([])
+  })
+
+  for (const [label, fixture] of [
+    [
+      'a non-development extension',
+      {
+        id: 'store-extension',
+        name: 'store sample',
+        version: '1.0.0',
+        enabled: true,
+        mayDisable: true,
+        installType: 'normal',
+      },
+    ],
+    [
+      'a disabled development extension',
+      {
+        id: 'store-extension',
+        name: 'disabled dev sample',
+        version: '1.0.0',
+        enabled: false,
+        mayDisable: true,
+        installType: 'development',
+      },
+    ],
+    [
+      'a development extension that cannot be disabled',
+      {
+        id: 'store-extension',
+        name: 'policy dev sample',
+        version: '1.0.0',
+        enabled: true,
+        mayDisable: false,
+        installType: 'development',
+      },
+    ],
+  ] as const) {
+    test(`rejects reloading ${label} without touching the management API`, async () => {
+      const calls: string[] = []
+      const control = createExtensionControl({
+        info,
+        list: async () => [fixture] as unknown as chrome.management.ExtensionInfo[],
+        reload: () => {},
+        reconnect: () => {},
+        selfId: 'test-extension',
+        setEnabled: async (extensionId, enabled) => {
+          calls.push(`${extensionId}:${enabled}`)
+        },
+      })
+
+      await expect(control.reload('store-extension')).rejects.toMatchObject({
+        code: 'EXTENSION_RELOAD_UNSUPPORTED',
+      })
+      expect(calls).toEqual([])
+    })
+  }
+
+  test('surfaces a re-enable failure after the target was disabled', async () => {
+    const calls: string[] = []
+    const control = createExtensionControl({
+      info,
+      list: async () =>
+        [
+          {
+            id: 'dev-extension',
+            name: 'dev sample',
+            version: '1.0.0',
+            enabled: true,
+            mayDisable: true,
+            installType: 'development',
+          },
+        ] as unknown as chrome.management.ExtensionInfo[],
+      reload: () => {},
+      reconnect: () => {},
+      selfId: 'test-extension',
+      setEnabled: async (extensionId, enabled) => {
+        calls.push(`${extensionId}:${enabled}`)
+        if (enabled) throw new Error('browser refused')
+      },
+    })
+
+    await expect(control.reload('dev-extension')).rejects.toMatchObject({
+      code: 'EXTENSION_RELOAD_FAILED',
+      message: 'failed to re-enable extension dev-extension after disabling it: browser refused',
+    })
+    expect(calls).toEqual(['dev-extension:false', 'dev-extension:true'])
+  })
 })

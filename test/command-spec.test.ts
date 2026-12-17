@@ -101,6 +101,14 @@ describe('command specs', () => {
     for (const action of ['list', 'info', 'reload', 'reconnect']) {
       expect(() => validateCommandArgs('extension', { action })).not.toThrow()
     }
+    expect(() =>
+      validateCommandArgs('extension', { action: 'reload', extensionId: 'other-extension' }),
+    ).not.toThrow()
+    for (const extensionId of ['', '   ', 123]) {
+      expect(() => validateCommandArgs('extension', { action: 'reload', extensionId })).toThrow(
+        'invalid command arguments for extension:',
+      )
+    }
     for (const action of ['enable', 'disable']) {
       expect(() =>
         validateCommandArgs('extension', { action, extensionId: 'other-extension' }),

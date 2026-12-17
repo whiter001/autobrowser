@@ -50,10 +50,12 @@ async function runExtension(args: string[]) {
           ? extensionInfo
           : action === 'enable' || action === 'disable'
             ? { id: request.args.extensionId, enabled: action === 'enable' }
-            : {
-                [action === 'reload' ? 'reloading' : 'reconnecting']: true,
-                reconnectExpected: true,
-              }
+            : action === 'reload' && request.args.extensionId
+              ? { id: request.args.extensionId, reloaded: true, installType: 'development' }
+              : {
+                  [action === 'reload' ? 'reloading' : 'reconnecting']: true,
+                  reconnectExpected: true,
+                }
     return Response.json({ ok: true, result })
   }) as typeof fetch)
   const stdoutSpy = spyOn(process.stdout, 'write').mockImplementation((chunk) => {
@@ -111,6 +113,18 @@ describe('cli extension command', () => {
     })
   }
 
+  test('forwards reload with an extension id and writes the completed result', async () => {
+    const result = await runExtension(['reload', 'other-extension'])
+    expect(result.code).toBe(0)
+    expect(result.requests).toEqual([
+      { command: 'extension', args: { action: 'reload', extensionId: 'other-extension' } },
+    ])
+    expect(JSON.parse(result.stdout)).toEqual({
+      ok: true,
+      result: { id: 'other-extension', reloaded: true, installType: 'development' },
+    })
+  })
+
   for (const [action, enabled] of [
     ['enable', true],
     ['disable', false],
@@ -148,7 +162,7 @@ describe('cli extension command', () => {
     [],
     ['restart'],
     ['list', 'extra'],
-    ['reload', 'extra'],
+    ['reload', 'other-extension', 'extra'],
     ['info', 'extra'],
     ['enable', 'other-extension', 'extra'],
     ['disable', 'other-extension', 'extra'],
@@ -176,7 +190,12 @@ describe('cli extension command', () => {
 
   test('help explains code reload, relay reconnect and recovery confirmation', () => {
     expect(printHelp(['extension'])).toContain('在收到确认后异步执行')
-    expect(printHelp(['extension', 'reload'])).toContain('重新加载扩展代码')
+    expect(printHelp(['extension', 'reload'])).toContain('重新加载 autobrowser 自身代码')
+    expect(printHelp(['extension', 'reload'])).toContain('development')
+    expect(printHelp(['extension', 'reload'])).toContain('禁用→启用')
+    expect(printHelp(['extension', 'reload'])).toContain(
+      'autobrowser extension reload [extension-id]',
+    )
     expect(printHelp(['extension', 'reconnect'])).toContain('不重新加载代码')
     expect(printHelp(['extension', 'reload'])).toContain('status')
   })

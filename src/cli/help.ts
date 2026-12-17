@@ -156,11 +156,12 @@ export const HELP_ROOT: HelpNode = helpNode(
     ),
     helpNode(
       'extension',
-      '列出已安装扩展、查看扩展版本/构建信息、启用或禁用其他扩展、重新加载代码，或仅重建 relay 连接。重新加载/重连在收到确认后异步执行；请用 status 确认是否恢复。',
+      '列出已安装扩展、查看扩展版本/构建信息、重新加载扩展代码、启用或禁用其他扩展，或仅重建 relay 连接。不带 id 的 reload/reconnect 在收到确认后异步执行；请用 status 确认是否恢复。',
       'autobrowser extension <list|info|reload|reconnect|enable|disable> [extension-id]',
       [
         '仅适用于 Chromium 扩展；无需标签页或 frame 目标。',
         '确认消息只报告 reloading/reconnecting 与 reconnectExpected，并不代表已经恢复。稍等片刻后运行 autobrowser status，再用 extension info 确认版本/构建。',
+        'extension reload <extension-id> 仅支持已启用、可禁用的 development 未打包扩展（extension list 的 installType）；通过禁用→启用触发从磁盘重读代码，期间该扩展会短暂停用，且 manifest.json 的变更不会生效（仍需 chrome://extensions 手动重载或扩展自身 reload）。',
         '能力协商用于确认特性兼容性；版本/构建信息仅用于诊断。',
       ],
       [
@@ -176,8 +177,8 @@ export const HELP_ROOT: HelpNode = helpNode(
         ),
         helpNode(
           'reload',
-          '构建完成后从磁盘重新加载扩展代码；在收到确认后执行。用 status 确认重连，再用 extension info 确认版本/构建。',
-          'autobrowser extension reload',
+          '不带 id 时构建完成后从磁盘重新加载 autobrowser 自身代码（含 manifest），在收到确认后异步执行；用 status 确认重连，再用 extension info 确认版本/构建。带 extension-id 时重载其他已启用的 development 未打包扩展（禁用→启用，等待完成；不重读 manifest 变更；目标需 enabled 且可禁用）。',
+          'autobrowser extension reload [extension-id]',
         ),
         helpNode(
           'reconnect',

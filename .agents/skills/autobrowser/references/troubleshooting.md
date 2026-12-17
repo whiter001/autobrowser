@@ -15,6 +15,12 @@
 
 - 重载后先用 `status` 确认恢复，再用 `extension info` 确认实际加载的版本/构建；返回 `extensionId`、`version`、`buildTime`、`commit`、`userAgent`，以及 `diagnostics`（连接状态、心跳、`keepalive.alarmFires`/`lastAlarmAt`）。版本来自 manifest，构建版本与 `package.json` 同步，buildTime/commit 构建时生成；旧构建缺文件、读取失败或字段非法时对应构建字段为 `null`。`capabilities` 继续负责功能兼容协商，不用版本号代替能力判断。info 同样不绑定 tab、不进入页面队列。
 
+## extension reload 目标与错误
+
+- `extension reload` 不带 id 时重载 autobrowser 自身（异步回执，按 `status` → `extension info` 确认）；`extension reload <extension-id>` 重载其他扩展，仅支持 `extension list` 中 `installType: "development"`、已启用且可禁用的未打包扩展。内部执行禁用→启用让 Chrome 从磁盘重读代码，等待完成才返回 `{id, reloaded:true, installType:"development"}`。
+- 带 id 重载期间目标扩展会短暂停用；重读的是脚本与页面，`manifest.json` 的变更不会生效，需要扩展自身调用 `chrome.runtime.reload()` 或在 `chrome://extensions` 手动重新加载。
+- `EXTENSION_NOT_FOUND`：id 不在已安装列表，先用 `extension list` 核对；`EXTENSION_RELOAD_UNSUPPORTED`：目标不是 development 未打包扩展、处于禁用状态或不可禁用，非开发扩展去扩展管理页手动重载，禁用扩展先 `extension enable`；`EXTENSION_RELOAD_FAILED`：禁用后重新启用失败，按 `suggestedAction` 检查，必要时用 `extension enable <extension-id>` 恢复。
+
 ## 参数形态与命令恢复
 
 - `screenshot` 的输出路径是位置参数：`screenshot [path]`，不是 `screenshot --path <path>`；误用 `--path` 时错误会直接给出正确形式。batch 步骤使用 `{"command":"screenshot","args":{"path":"C:\\tmp\\x.png"}}`；path 由 CLI 在收到截图后落盘，回执保留 path 并移除内联 base64，嵌套 batch 同样适用。

@@ -17,6 +17,11 @@ interface ExtensionEnabledResult {
   enabled: boolean
 }
 
+/** 重载 autobrowser 自身时的异步回执；带 extension-id 重载其他扩展则等待禁用→启用完成。 */
+export type ExtensionReloadResult =
+  | { reloading: true; reconnectExpected: true }
+  | { id: string; reloaded: true; installType: 'development' }
+
 interface ExtensionControlDependencies {
   info: () => Promise<ExtensionInfo>
   list: () => Promise<chrome.management.ExtensionInfo[]>
@@ -31,7 +36,8 @@ interface ExtensionControlDependencies {
 export interface ExtensionControlDomain {
   info: () => Promise<ExtensionInfo>
   list: () => Promise<chrome.management.ExtensionInfo[]>
-  reload: () => { reloading: true; reconnectExpected: true }
+  /** 不带 id 或 id 为自身时异步重载自身；其他 id 需为已启用的 development 未打包扩展 */
+  reload: (extensionId?: string) => ExtensionReloadResult | Promise<ExtensionReloadResult>
   reconnect: () => { reconnecting: true; reconnectExpected: true }
   setEnabled: (extensionId: string, enabled: boolean) => Promise<ExtensionEnabledResult>
 }
@@ -59,6 +65,61 @@ export function createExtensionControl({
     }, 50)
   }
 
+  async function reloadOtherExtension(extensionId: string): Promise<ExtensionReloadResult> {
+    const installed = (await list()).find((extension) => extension.id === extensionId)
+    if (!installed) {
+      throw createToolError('EXTENSION_NOT_FOUND', `extension not found: ${extensionId}`, {
+        suggestedAction: "Run 'autobrowser extension list' to get an installed extension id.",
+      })
+    }
+    if (installed.installType !== 'development') {
+      throw createToolError(
+        'EXTENSION_RELOAD_UNSUPPORTED',
+        `extension ${extensionId} is not a development-mode unpacked extension (installType: ${installed.installType})`,
+        {
+          suggestedAction:
+            'Reload store-installed or policy-managed extensions from chrome://extensions or edge://extensions.',
+        },
+      )
+    }
+    if (!installed.enabled) {
+      throw createToolError(
+        'EXTENSION_RELOAD_UNSUPPORTED',
+        `extension ${extensionId} is disabled`,
+        {
+          suggestedAction: `Run 'autobrowser extension enable ${extensionId}' before reloading it.`,
+        },
+      )
+    }
+    if (installed.mayDisable === false) {
+      throw createToolError(
+        'EXTENSION_RELOAD_UNSUPPORTED',
+        `extension ${extensionId} cannot be disabled by autobrowser`,
+        {
+          suggestedAction:
+            'Reload this extension from chrome://extensions or edge://extensions manually.',
+        },
+      )
+    }
+
+    // Chrome 没有重载其他扩展的 API：未打包扩展通过禁用→启用触发从磁盘重读代码。
+    // 重读的是脚本和页面，manifest.json 的变更不会生效（需扩展自身 reload 或扩展页手动重载）。
+    await applyEnabled(extensionId, false)
+    try {
+      await applyEnabled(extensionId, true)
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      throw createToolError(
+        'EXTENSION_RELOAD_FAILED',
+        `failed to re-enable extension ${extensionId} after disabling it: ${reason}`,
+        {
+          suggestedAction: `Check chrome://extensions; the extension may be left disabled. Run 'autobrowser extension enable ${extensionId}' to restore it.`,
+        },
+      )
+    }
+    return { id: extensionId, reloaded: true, installType: 'development' }
+  }
+
   return {
     async info() {
       return await info()
@@ -66,9 +127,12 @@ export function createExtensionControl({
     async list() {
       return await list()
     },
-    reload() {
-      defer('reload', reload)
-      return { reloading: true, reconnectExpected: true }
+    reload(extensionId) {
+      if (!extensionId || extensionId === selfId) {
+        defer('reload', reload)
+        return { reloading: true, reconnectExpected: true }
+      }
+      return reloadOtherExtension(extensionId)
     },
     reconnect() {
       defer('reconnect', reconnect)
