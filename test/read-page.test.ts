@@ -123,7 +123,7 @@ class FakePage {
     this.scrollTop = Math.min(Math.max(0, y), Math.max(0, this.scrollHeight - this.innerHeight))
   }
 
-  document = (): any => {
+  document = (): ReadPageScanEnvironment['document'] => {
     const visibleText = (): string => this.visibleText()
     const scrollHeight = (): number => this.scrollHeight
     const clientHeight = (): number => this.innerHeight
@@ -180,7 +180,7 @@ class FakePage {
     }
   }
 
-  window = (): any => {
+  window = (): ReadPageScanEnvironment['window'] => {
     const clientHeight = (): number => this.innerHeight
     const getScrollTop = (): number => this.scrollTop
     const scrollTo = (x: number, y: number): void => this.scrollTo(x, y)

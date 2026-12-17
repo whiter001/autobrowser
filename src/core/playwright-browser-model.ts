@@ -20,13 +20,19 @@ export type CDPMessage = {
   id?: number
   sessionId?: string
   method?: string
-  params?: any
-  result?: any
+  params?: unknown
+  result?: unknown
   error?: { code?: number; message: string }
 }
 
-type SendCommand = (method: string, params: any) => Promise<any>
+type SendCommand = (method: string, params: unknown) => Promise<unknown>
 type SendToCDPClient = (message: CDPMessage) => void
+
+/** Target.getTargetInfo 的返回结构；未知字段由调用方按原样透传。 */
+export type CDPTargetInfo = {
+  targetId: string
+  [key: string]: unknown
+}
 
 export type DebuggerSession = {
   tabId?: number
@@ -49,7 +55,7 @@ export type PlaywrightTab = {
 type TabSession = {
   tabId: number
   sessionId: string
-  targetInfo: any
+  targetInfo: CDPTargetInfo | undefined
   childSessions: Set<string>
 }
 
@@ -89,7 +95,7 @@ export class PlaywrightBrowserModel {
     this._detachTab(tabId)
   }
 
-  onDebuggerEvent(source: DebuggerSession, method: string, params: any): void {
+  onDebuggerEvent(source: DebuggerSession, method: string, params: unknown): void {
     if (source.tabId === undefined) return
     const tabSession = this._tabSessions.get(source.tabId)
     if (!tabSession) return
@@ -112,7 +118,7 @@ export class PlaywrightBrowserModel {
     await Promise.all(tabIds.map((tabId) => this._attachTab(tabId).catch(reportBridgeError)))
   }
 
-  async closeTarget(targetId: string | undefined): Promise<{ success: boolean }> {
+  async closeTarget(targetId: unknown): Promise<{ success: boolean }> {
     const tabSession = targetId
       ? this._findTabSession((session) => session.targetInfo?.targetId === targetId)
       : undefined
@@ -121,12 +127,12 @@ export class PlaywrightBrowserModel {
     return { success: true }
   }
 
-  getTargetInfo(sessionId: string | undefined): any {
+  getTargetInfo(sessionId: string | undefined): CDPTargetInfo | undefined {
     if (!sessionId) return undefined
     return this._findTabSession((session) => session.sessionId === sessionId)?.targetInfo
   }
 
-  async sendBrowserCommand(method: string, params: any): Promise<any> {
+  async sendBrowserCommand(method: string, params: unknown): Promise<unknown> {
     const tabSession = this._tabSessions.values().next().value
     if (!tabSession) throw new Error(`No attached tab to forward browser-level command: ${method}`)
     return await this._sendToExtension('chrome.debugger.sendCommand', [
@@ -136,7 +142,7 @@ export class PlaywrightBrowserModel {
     ])
   }
 
-  async sendCommand(sessionId: string, method: string, params: any): Promise<any> {
+  async sendCommand(sessionId: string, method: string, params: unknown): Promise<unknown> {
     let tabSession = this._findTabSession((session) => session.sessionId === sessionId)
     let cdpSessionId: string | undefined
     if (!tabSession) {
@@ -159,7 +165,7 @@ export class PlaywrightBrowserModel {
       { tabId },
       'Target.getTargetInfo',
     ])
-    const targetInfo = result?.targetInfo
+    const targetInfo = (result as { targetInfo?: CDPTargetInfo } | null | undefined)?.targetInfo
     const sessionId = `autobrowser-tab-${this._nextSessionId++}`
     const tabSession: TabSession = { tabId, sessionId, targetInfo, childSessions: new Set() }
     this._tabSessions.set(tabId, tabSession)

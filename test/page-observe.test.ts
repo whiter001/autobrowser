@@ -2170,6 +2170,58 @@ describe('executed observation expressions', () => {
   })
 })
 
+interface ProjectedSnapshotElement {
+  ref?: string
+  tag?: string
+  role?: string | null
+  name?: string
+  text?: string
+  value?: string | null
+  type?: string | null
+  checked?: boolean | null
+  disabled?: boolean
+  placeholder?: string | null
+  href?: string | null
+  x?: number
+  y?: number
+}
+
+interface ProjectedSnapshotFrame {
+  ref?: string
+  src?: string | null
+  x?: number
+  y?: number
+  width?: number
+  height?: number
+}
+
+interface ProjectedSnapshotHeading {
+  ref?: string | null
+  tag?: string
+  text?: string
+  id?: string | null
+  className?: string | null
+}
+
+interface ProjectedSnapshotResult {
+  pageEpoch?: number
+  title?: string
+  url?: string
+  text?: string
+  elements: ProjectedSnapshotElement[]
+  frames: ProjectedSnapshotFrame[]
+  headings: ProjectedSnapshotHeading[]
+  buttons?: unknown[]
+}
+
+interface ProjectedSnapshotDelta {
+  pageEpoch: number
+  elements: ProjectedSnapshotElement[]
+  full: boolean
+  unchangedCount: number
+  removedRefs: string[]
+}
+
 describe('snapshot concise projection', () => {
   function projectionDocument() {
     const button = new ObserveNode()
@@ -2193,7 +2245,7 @@ describe('snapshot concise projection', () => {
   test('concise normal snapshot keeps actionable fields and drops text, buttons and coordinates', async () => {
     const h = expressionHarness(projectionDocument())
 
-    const result = (await h.domain.snapshotTab(1, null)) as Record<string, any>
+    const result = (await h.domain.snapshotTab(1, null)) as ProjectedSnapshotResult
 
     expect(result).not.toHaveProperty('text')
     expect(result).not.toHaveProperty('buttons')
@@ -2243,7 +2295,9 @@ describe('snapshot concise projection', () => {
       changed: true,
       includeText: true,
     })) as Record<string, unknown>
-    const changed = (await h.domain.snapshotTab(1, null, { changed: true })) as Record<string, any>
+    const changed = (await h.domain.snapshotTab(1, null, {
+      changed: true,
+    })) as ProjectedSnapshotDelta
 
     expect(Object.keys(delta).sort()).toEqual([
       'elements',
@@ -2263,7 +2317,9 @@ describe('snapshot concise projection', () => {
     await h.domain.snapshotTab(1, null, { changed: true })
 
     doc.nodes[0]!.innerText = 'Save changes'
-    const delta = (await h.domain.snapshotTab(1, null, { changed: true })) as Record<string, any>
+    const delta = (await h.domain.snapshotTab(1, null, {
+      changed: true,
+    })) as ProjectedSnapshotDelta
 
     expect(delta.elements).toHaveLength(1)
     expect(delta.elements[0]).not.toHaveProperty('text')
@@ -2276,7 +2332,7 @@ describe('snapshot concise projection', () => {
 
     const result = (await h.domain.snapshotTab(1, null, {
       responseFormat: 'detailed',
-    })) as Record<string, any>
+    })) as ProjectedSnapshotResult
 
     expect(result.text).toBe('Full page text body')
     expect(result.buttons).toHaveLength(1)
@@ -2291,7 +2347,9 @@ describe('snapshot concise projection', () => {
     const h = expressionHarness(projectionDocument())
     await h.domain.snapshotTab(1, null)
 
-    const delta = (await h.domain.snapshotTab(1, null, { changed: true })) as Record<string, any>
+    const delta = (await h.domain.snapshotTab(1, null, {
+      changed: true,
+    })) as ProjectedSnapshotDelta
 
     expect(delta.full).toBe(false)
     expect(delta.elements).toHaveLength(0)

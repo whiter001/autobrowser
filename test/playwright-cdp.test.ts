@@ -1,8 +1,19 @@
 import { describe, expect, test } from 'bun:test'
 import { createPlaywrightCdpBridge } from '../extension/background/playwright-cdp.js'
 
-function responsePayloads(sent: string[]): any[] {
-  return sent.map((message) => JSON.parse(message))
+interface CdpResponsePayload {
+  type?: string
+  id?: string
+  runId?: string
+  ok?: boolean
+  result?: unknown
+  error?: string | { message?: string }
+  method?: string
+  params?: unknown
+}
+
+function responsePayloads(sent: string[]): CdpResponsePayload[] {
+  return sent.map((message) => JSON.parse(message) as CdpResponsePayload)
 }
 
 describe('Playwright CDP extension bridge', () => {

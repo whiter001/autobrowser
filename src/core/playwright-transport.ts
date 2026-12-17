@@ -5,7 +5,7 @@ import type { PlaywrightRunTransport } from './playwright-runner.js'
 
 interface PendingCdpRequest {
   runId: string
-  resolve: (value: any) => void
+  resolve: (value: unknown) => void
   reject: (error: Error) => void
 }
 
@@ -25,10 +25,13 @@ export function createPlaywrightTransportHub(
   getSocket: () => Bun.ServerWebSocket<ExtensionMetadata> | null,
 ) {
   const pending = new Map<string, PendingCdpRequest>()
-  const eventListeners = new Map<string, Set<(event: { method: string; params: any }) => void>>()
+  const eventListeners = new Map<
+    string,
+    Set<(event: { method: string; params: unknown }) => void>
+  >()
   const disconnectListeners = new Map<string, Set<() => void>>()
 
-  function request(runId: string, message: Record<string, unknown>): Promise<any> {
+  function request(runId: string, message: Record<string, unknown>): Promise<unknown> {
     const socket = getSocket()
     if (!socket || socket.readyState !== WebSocket.OPEN) {
       return Promise.reject(createExtensionDisconnectedError())

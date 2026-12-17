@@ -422,6 +422,10 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
 
   interface ExtensionMessage {
     type?: string
+    capabilities?: unknown
+    runId?: string
+    method?: string
+    params?: unknown
     tabs?: TabInfo[]
     activeTabId?: number
     targetTabId?: number | null
@@ -450,7 +454,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
     }
 
     if (message?.type === 'extension.hello') {
-      const capabilities = (message as any).capabilities
+      const capabilities = message.capabilities
       runtime.extensionCapabilities = {
         playwrightRun: isRecord(capabilities) && capabilities.playwrightRun === 1 ? 1 : undefined,
       }
@@ -490,7 +494,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
       return
     }
 
-    if (playwrightTransports.handleMessage(message as any)) return
+    if (playwrightTransports.handleMessage(message)) return
 
     if (typeof message?.id !== 'string') return
     const pending = pendingRequests.get(message.id)

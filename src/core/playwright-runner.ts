@@ -1,7 +1,9 @@
+import type { Page } from 'playwright-core'
 import type { ErrorWithCode, TabInfo } from './runtime-types.js'
 import {
   PlaywrightBrowserModel,
   type CDPMessage,
+  type Debuggee,
   type DebuggerSession,
   type PlaywrightTab,
 } from './playwright-browser-model.js'
@@ -9,8 +11,8 @@ import {
 export interface PlaywrightRunTransport {
   start: (tabId: number) => Promise<void>
   stop: () => Promise<void>
-  send: (method: string, params: unknown) => Promise<any>
-  onEvent: (listener: (event: { method: string; params: any }) => void) => () => void
+  send: (method: string, params: unknown) => Promise<unknown>
+  onEvent: (listener: (event: { method: string; params: unknown }) => void) => () => void
   onDisconnect: (listener: () => void) => () => void
   close: () => void
 }
@@ -52,14 +54,14 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, runId: str
   }
 }
 
-function compilePageFunction(source: string): (page: any) => Promise<unknown> {
+function compilePageFunction(source: string): (page: Page) => Promise<unknown> {
   try {
     // 与 pwcli run 对齐：文件内容是 async (page) => {}，并在持有真实 Page 的 relay 进程执行。
     // 间接 eval 是这里有意的不安全代码入口，同时避免源码捕获编译器的局部变量。
     // eslint-disable-next-line no-eval
-    const compiled = (0, eval)(`(${source}\n)`)
+    const compiled: unknown = (0, eval)(`(${source}\n)`)
     if (typeof compiled !== 'function') throw new Error('script did not evaluate to a function')
-    return compiled
+    return compiled as (page: Page) => Promise<unknown>
   } catch (error) {
     throw runError(
       `invalid Playwright script; expected an async (page) => { ... } function: ${error instanceof Error ? error.message : String(error)}`,
@@ -96,12 +98,12 @@ export async function runPlaywrightScript({
   const cdpPath = `/cdp/${crypto.randomUUID()}`
   const unsubscribeEvent = transport.onEvent(({ method, params }) => {
     if (method === 'chrome.debugger.onEvent') {
-      const [eventSource, cdpMethod, cdpParams] = params as [DebuggerSession, string, any]
+      const [eventSource, cdpMethod, cdpParams] = params as [DebuggerSession, string, unknown]
       model.onDebuggerEvent(eventSource, cdpMethod, cdpParams)
     } else if (method === 'chrome.debugger.onDetach') {
-      model.onDebuggerDetach(params[0])
+      model.onDebuggerDetach((params as [Debuggee])[0])
     } else if (method === 'chrome.tabs.onRemoved') {
-      model.onTabRemoved(params[0])
+      model.onTabRemoved((params as [number])[0])
     }
   })
   let rejectDisconnected!: (error: Error) => void
@@ -147,7 +149,9 @@ export async function runPlaywrightScript({
         await model.enableAutoAttach()
         result = {}
       } else if (method === 'Target.closeTarget') {
-        result = await model.closeTarget(params?.targetId)
+        const targetId =
+          params && typeof params === 'object' && 'targetId' in params ? params.targetId : undefined
+        result = await model.closeTarget(targetId)
       } else if (method === 'Target.getTargetInfo') {
         result = model.getTargetInfo(sessionId)
       } else if (sessionId) {
@@ -200,7 +204,7 @@ export async function runPlaywrightScript({
     const browser = await withTimeout(
       chromium.connectOverCDP(
         `ws://127.0.0.1:${bridgeServer.port}${cdpPath}?token=${encodeURIComponent(transportToken)}`,
-        { isLocal: true, timeout: 0, noDefaults: true } as any,
+        { isLocal: true, timeout: 0, noDefaults: true },
       ),
       remaining(),
       runId,

@@ -15,6 +15,21 @@ function isBatchStep(value: unknown): boolean {
   )
 }
 
+interface BatchStepRecord {
+  id?: string
+  label?: string | null
+  command?: string
+  args: Record<string, unknown>
+  skipRemainingOnFailure?: boolean
+  when?: {
+    step: string | number
+    path?: string
+    equals?: unknown
+    truthy?: boolean
+    exists?: boolean
+  }
+}
+
 describe('cli batch command', () => {
   for (const args of [null, [], undefined, {}]) {
     test(`validates nested snapshot args ${JSON.stringify(args)} through CLI main before dispatch`, async () => {
@@ -272,8 +287,8 @@ describe('cli batch command', () => {
 
     expect(result).toBe(0)
     expect(requestCalls).toHaveLength(1)
-    const steps = (requestCalls[0]?.steps ?? []) as Array<Record<string, any>>
-    const nested = steps[0]!.args.steps as Array<Record<string, any>>
+    const steps = (requestCalls[0]?.steps ?? []) as BatchStepRecord[]
+    const nested = steps[0]!.args.steps as BatchStepRecord[]
     expect(nested[0].args).toEqual({ selector: '#a', tabId: 't2', frame: '@f1' })
     // goto keeps ambient frame for a possible additional selector wait.
     expect(nested[1].args).toEqual({ url: 'https://a.example', tabId: 't9', frame: '@f1' })
@@ -379,8 +394,8 @@ describe('cli batch command', () => {
     } as never)
 
     expect(result).toBe(0)
-    const steps = (requestCalls[0]?.steps ?? []) as Array<Record<string, any>>
-    const nested = steps[0]!.args.steps as Array<Record<string, any>>
+    const steps = (requestCalls[0]?.steps ?? []) as BatchStepRecord[]
+    const nested = steps[0]!.args.steps as BatchStepRecord[]
     // 归一化不能吃掉嵌套步骤的元数据，否则 when 条件与剩余步骤跳过语义会失效
     expect(nested[0]).toEqual({
       command: 'snapshot',

@@ -10,7 +10,7 @@ interface CdpBridgeMessage {
   action?: string
   tabId?: number
   method?: string
-  params?: any
+  params?: unknown
 }
 
 interface PlaywrightCdpDependencies {

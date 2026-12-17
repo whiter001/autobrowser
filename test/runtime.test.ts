@@ -10,6 +10,21 @@ import {
   responseChunks,
 } from '../src/core/response-transfer.js'
 
+interface BatchStepRecord {
+  id?: string
+  label?: string | null
+  command?: string
+  args: Record<string, unknown>
+  skipRemainingOnFailure?: boolean
+  when?: {
+    step: string | number
+    path?: string
+    equals?: unknown
+    truthy?: boolean
+    exists?: boolean
+  }
+}
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -510,7 +525,7 @@ describe('runtime snapshot', () => {
 
     await runtime.persist()
     const persisted = JSON.parse(await readFile(runtimeStatePath, 'utf8'))
-    const batchSteps = persisted.snapshot.lastCommand.args.steps as Array<Record<string, any>>
+    const batchSteps = persisted.snapshot.lastCommand.args.steps as BatchStepRecord[]
     // 嵌套 batch 的命令名带空白时也要命中脱敏规则
     expect(batchSteps[0].args.headers).toBe('[redacted]')
     expect(batchSteps[1].args.source).toBe('[redacted]')

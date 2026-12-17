@@ -74,12 +74,32 @@ export function assertEvalResultWithinLimit(value: unknown, maxResultBytes?: num
 // 返回 { found, ... }；found:false + reason 由调用方转成带 selector 的 throw。
 // 用 tagName/type 而非 instanceof，避免跨 iframe realm 的实例判断失效。
 
+/** 页面内 fill 目标所需的最小 DOM 结构；只在编译期使用，不参与序列化。 */
+export interface FillValueTarget {
+  tagName?: string
+  type?: string
+  value?: string
+  checked?: boolean
+  isContentEditable?: boolean
+  textContent?: string | null
+  options?: ArrayLike<{ text: string; value: string }>
+  ownerDocument?: {
+    defaultView?: {
+      HTMLTextAreaElement?: { prototype: object }
+      HTMLSelectElement?: { prototype: object }
+      HTMLInputElement?: { prototype: object }
+    } | null
+  } | null
+  focus(): void
+  dispatchEvent(event: Event): boolean
+}
+
 /**
  * 按元素类型选择写入方式（select / checkbox / radio / contenteditable / 普通输入），
  * 返回是否真正写入以及失败原因。
  */
 export function applyFillValue(
-  node: any,
+  node: FillValueTarget,
   value: string,
 ): { found: boolean; reason?: string; checked?: boolean } {
   const tagName = typeof node?.tagName === 'string' ? node.tagName.toUpperCase() : ''

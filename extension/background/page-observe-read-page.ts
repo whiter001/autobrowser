@@ -27,10 +27,49 @@ import type { PageObserveDependencies } from './page-observe-context.js'
 import { getPageEpoch, withFrameSelectorOptions } from './targeting.js'
 import type { ErrorWithCode, FrameSelector, TabInput } from './types.js'
 
+/** 页内扫描读取的样式属性；只在编译期使用，不参与序列化。 */
+export interface ReadPageScanStyle {
+  overflowY?: string
+  overflow?: string
+  display?: string
+  visibility?: string
+  opacity?: string
+}
+
+/** 页内扫描读取的元素属性；只在编译期使用，不参与序列化。 */
+export interface ReadPageScanElement {
+  innerText?: string
+  scrollHeight?: number
+  clientHeight?: number
+  scrollTop?: number
+  getBoundingClientRect?: () => { width: number; height: number } | null
+}
+
+/** 页内扫描读取的文档属性；只在编译期使用，不参与序列化。 */
+export interface ReadPageScanDocument {
+  hidden?: boolean
+  visibilityState?: string
+  contentType?: string
+  body?: ReadPageScanElement | null
+  documentElement?: ReadPageScanElement | null
+  scrollingElement?: ReadPageScanElement | null
+  querySelectorAll?: (selector: string) => ArrayLike<ReadPageScanElement> | null
+  querySelector?: (selector: string) => ReadPageScanElement | null
+}
+
+/** 页内扫描读取的窗口属性；只在编译期使用，不参与序列化。 */
+export interface ReadPageScanWindow {
+  scrollY?: number
+  pageYOffset?: number
+  innerHeight?: number
+  scrollTo?: (x: number, y: number) => void
+  getComputedStyle?: (element: ReadPageScanElement) => ReadPageScanStyle
+}
+
 /** 页内扫描脚本的运行环境；测试可以注入轻量假 DOM。 */
 export interface ReadPageScanEnvironment {
-  document: any
-  window: any
+  document: ReadPageScanDocument
+  window: ReadPageScanWindow
   location: { href: string }
   now: () => number
   sleep: (ms: number) => Promise<void>
@@ -79,7 +118,7 @@ export async function scanPageText(
   const initialUrl = String(env.location?.href || '')
   const backgroundTab = doc?.hidden === true || doc?.visibilityState === 'hidden'
 
-  const readStyle = (element: any): any => {
+  const readStyle = (element: ReadPageScanElement): ReadPageScanStyle | null => {
     try {
       if (win && typeof win.getComputedStyle === 'function') return win.getComputedStyle(element)
     } catch {
@@ -92,10 +131,10 @@ export async function scanPageText(
   const rootScroller = doc?.scrollingElement || doc?.documentElement || null
   const rootScrollable =
     !!rootScroller && (rootScroller.scrollHeight || 0) > (rootScroller.clientHeight || 0) + 4
-  let container: any = null
+  let container: ReadPageScanElement | null = null
   if (!rootScrollable) {
     let bestScore = 0
-    const candidates = doc?.querySelectorAll ? (Array.from(doc.querySelectorAll('*')) as any[]) : []
+    const candidates = doc?.querySelectorAll ? Array.from(doc.querySelectorAll('*')!) : []
     for (const element of candidates) {
       const style = readStyle(element)
       if (!style) continue
