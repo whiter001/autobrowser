@@ -10,9 +10,12 @@ import {
   MAX_FILE_UPLOAD_BYTES,
 } from './file-transfer.js'
 import {
+  detachUpload,
   parseUploadContentRange,
   readWithIdleTimeout,
+  removeUploadFile,
   sha256File,
+  uploadTransferIdsForRequest,
   writeAllAt,
 } from './upload-common.js'
 
@@ -143,18 +146,14 @@ export class FileUploadStore {
   }
 
   async release(transferId: string): Promise<void> {
-    const upload = this.uploads.get(transferId)
+    const upload = detachUpload(this.uploads, transferId)
     if (!upload) return
-    upload.released = true
-    this.uploads.delete(transferId)
     this.reservedBytes -= upload.totalBytes
-    await rm(upload.tempPath, { force: true }).catch(() => {})
+    await removeUploadFile(upload.tempPath)
   }
 
   async releaseRequest(requestId: string): Promise<void> {
-    const transfers = [...this.uploads.entries()]
-      .filter(([, upload]) => upload.requestId === requestId)
-      .map(([transferId]) => transferId)
+    const transfers = uploadTransferIdsForRequest(this.uploads, requestId)
     await Promise.all(transfers.map((transferId) => this.release(transferId)))
   }
 

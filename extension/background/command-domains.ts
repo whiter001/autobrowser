@@ -1,3 +1,4 @@
+import type { ExtensionState, GetTargetTab, SendDebuggerCommand } from './types.js'
 import type { createDownloadsDomain } from './downloads.js'
 import type { createFileTransferDomain } from './file-transfer.js'
 import type { createInitScriptDomain } from './init-scripts.js'
@@ -21,3 +22,17 @@ export type InitScriptDomain = ReturnType<typeof createInitScriptDomain>
 export type TracingDomain = ReturnType<typeof createTracingDomain>
 export type VideoDomain = ReturnType<typeof createVideoDomain>
 export type WebMcpDomain = ReturnType<typeof createWebMcpDomain>
+
+/** 命令路由与命令处理器共用的领域依赖；两边只在此基础上追加各自独有的字段。 */
+export interface CommandDomainDependencies {
+  state: ExtensionState
+  pageInput: PageInputDomain
+  pageObserve: PageObserveDomain
+  webmcp: WebMcpDomain
+  downloads: DownloadsDomain
+  fileTransfer: FileTransferDomain
+  mediaDomain: MediaDomain
+  initScripts: InitScriptDomain
+  getTargetTab: GetTargetTab
+  sendDebuggerCommand: SendDebuggerCommand
+}

@@ -3,9 +3,12 @@ import path from 'node:path'
 import { getStateDir } from './protocol.js'
 import { MAX_RESPONSE_BYTES, ResponseTransferError } from './response-transfer.js'
 import {
+  detachUpload,
   parseUploadContentRange,
   readWithIdleTimeout,
+  removeUploadFile,
   sha256File,
+  uploadTransferIdsForRequest,
   writeAllAt,
 } from './upload-common.js'
 
@@ -125,18 +128,14 @@ export class ResponseUploadStore {
   }
 
   async release(transferId: string): Promise<void> {
-    const upload = this.uploads.get(transferId)
+    const upload = detachUpload(this.uploads, transferId)
     if (!upload) return
-    upload.released = true
-    this.uploads.delete(transferId)
     this.reservedBytes -= upload.totalBytes
-    await rm(upload.filePath, { force: true }).catch(() => {})
+    await removeUploadFile(upload.filePath)
   }
 
   async releaseRequest(requestId: string): Promise<void> {
-    const transfers = [...this.uploads.entries()]
-      .filter(([, upload]) => upload.requestId === requestId)
-      .map(([transferId]) => transferId)
+    const transfers = uploadTransferIdsForRequest(this.uploads, requestId)
     await Promise.all(transfers.map((transferId) => this.release(transferId)))
   }
 

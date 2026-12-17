@@ -13,24 +13,13 @@ import {
   readStringArg,
   readStringArrayArg,
 } from './command-router-context.js'
-import type {
-  DownloadsDomain,
-  FileTransferDomain,
-  InitScriptDomain,
-  MediaDomain,
-  PageInputDomain,
-  PageObserveDomain,
-  WebMcpDomain,
-} from './command-domains.js'
+import type { CommandDomainDependencies } from './command-domains.js'
 import type { CollectFeedOptions, FindSemanticTargetOptions } from './page-observe.js'
 import type {
   CommandArgs,
   ErrorWithCode,
-  ExtensionState,
   FrameSelector,
-  GetTargetTab,
   ScreenshotCaptureOptions,
-  SendDebuggerCommand,
   TabInput,
 } from './types.js'
 
@@ -44,17 +33,7 @@ interface CommandHandlerInput {
 type CommandHandler = (input: CommandHandlerInput) => Promise<unknown>
 type ScopeHandler = (scope: CommandRunScope) => Promise<unknown>
 
-interface CommandHandlerDependencies {
-  state: ExtensionState
-  pageInput: PageInputDomain
-  pageObserve: PageObserveDomain
-  webmcp: WebMcpDomain
-  downloads: DownloadsDomain
-  fileTransfer: FileTransferDomain
-  mediaDomain: MediaDomain
-  initScripts: InitScriptDomain
-  getTargetTab: GetTargetTab
-  sendDebuggerCommand: SendDebuggerCommand
+interface CommandHandlerDependencies extends CommandDomainDependencies {
   handleTabsCommand: ScopeHandler
   handleDiagnosticsCommand: ScopeHandler
   handleNetworkCommand: ScopeHandler

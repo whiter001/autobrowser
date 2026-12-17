@@ -518,6 +518,49 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     }
   }
 
+  /**
+   * 导航结果尾巴字段，固定键顺序 outcome → phase → committed → settled → settleReason；
+   * 未给出的可选字段不写入，保持各分支原有键集合。
+   */
+  function navigationTail(
+    outcome: 'dispatched' | 'partial' | 'completed',
+    phase: 'dispatch' | 'commit' | 'settle',
+    committed?: boolean,
+    settled?: boolean,
+    settleReason?: string,
+  ) {
+    return {
+      outcome,
+      phase,
+      ...(committed === undefined ? {} : { committed }),
+      ...(settled === undefined ? {} : { settled }),
+      ...(settleReason === undefined ? {} : { settleReason }),
+    }
+  }
+
+  /** 导航结果尾巴的 committed/settled/settleReason，固定顺序；settleReason 缺省时不写入。 */
+  function commitTail(committed: boolean, settled: boolean, settleReason?: string) {
+    return {
+      committed,
+      settled,
+      ...(settleReason === undefined ? {} : { settleReason }),
+    }
+  }
+
+  /** 导航结果里连续的观测字段组，固定键顺序 observedUrl → observedTitle → baselineEpoch → observedEpoch。 */
+  function navigationObservation(
+    tabId: number,
+    baselineEpoch: number,
+    observed: { url?: string; title?: string } | null,
+  ) {
+    return {
+      observedUrl: observed?.url || null,
+      observedTitle: observed?.title || null,
+      baselineEpoch,
+      observedEpoch: getPageEpoch(state, tabId),
+    }
+  }
+
   async function navigateTo(
     tabId: TabInput,
     url: string,
@@ -558,11 +601,13 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         url,
         requestedUrl: url,
         baselineEpoch,
-        outcome: 'partial',
-        phase: 'dispatch',
-        committed: false,
-        settled: false,
-        settleReason: 'relay deadline reached before navigation',
+        ...navigationTail(
+          'partial',
+          'dispatch',
+          false,
+          false,
+          'relay deadline reached before navigation',
+        ),
       }
     }
     const dispatch = await dispatchWithTabsApiFallback(
@@ -587,8 +632,7 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         tabId: tab.id,
         url,
         requestedUrl: url,
-        outcome: 'dispatched',
-        phase: 'dispatch',
+        ...navigationTail('dispatched', 'dispatch'),
       }
     }
 
@@ -610,15 +654,14 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         tabId: tab.id,
         url,
         requestedUrl: url,
-        observedUrl: observed?.url || null,
-        observedTitle: observed?.title || null,
-        baselineEpoch,
-        observedEpoch: getPageEpoch(state, tab.id),
-        outcome: 'partial',
-        phase: 'commit',
-        committed: false,
-        settled: false,
-        settleReason: commitDeadlineStop ? 'relay deadline reached' : 'navigation never committed',
+        ...navigationObservation(tab.id, baselineEpoch, observed),
+        ...navigationTail(
+          'partial',
+          'commit',
+          false,
+          false,
+          commitDeadlineStop ? 'relay deadline reached' : 'navigation never committed',
+        ),
       }
     }
     // hash 变化是合法的同文档导航，不能强制 reload；但必须让调用方知道没有发生整页加载，
@@ -639,13 +682,8 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         tabId: tab.id,
         url,
         requestedUrl: url,
-        observedUrl: observed?.url || null,
-        observedTitle: observed?.title || null,
-        baselineEpoch,
-        observedEpoch: getPageEpoch(state, tab.id),
-        outcome: 'completed',
-        phase: 'commit',
-        settled: true,
+        ...navigationObservation(tab.id, baselineEpoch, observed),
+        ...navigationTail('completed', 'commit', undefined, true),
       }
     }
     // 已提交的导航必须真正做一次 readyState/settle 探测：settle 拿自己的完整预算，
@@ -657,15 +695,8 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         tabId: tab.id,
         url,
         requestedUrl: url,
-        observedUrl: tab.url || null,
-        observedTitle: tab.title || null,
-        baselineEpoch,
-        observedEpoch: getPageEpoch(state, tab.id),
-        outcome: 'partial',
-        phase: 'settle',
-        committed: true,
-        settled: false,
-        settleReason: 'relay deadline reached',
+        ...navigationObservation(tab.id, baselineEpoch, tab),
+        ...navigationTail('partial', 'settle', true, false, 'relay deadline reached'),
       }
     }
     const { settle, settleDeadlineStop } = await awaitPageSettled(
@@ -686,14 +717,14 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       tabId: tab.id,
       url,
       requestedUrl: url,
-      observedUrl: observed?.url || null,
-      observedTitle: observed?.title || null,
-      baselineEpoch,
-      observedEpoch: getPageEpoch(state, tab.id),
-      outcome: settle.settled ? 'completed' : 'partial',
-      phase: 'settle',
-      settled: settle.settled,
-      ...(settle.settled ? {} : { settleReason: settle.settleReason || 'page did not settle' }),
+      ...navigationObservation(tab.id, baselineEpoch, observed),
+      ...navigationTail(
+        settle.settled ? 'completed' : 'partial',
+        'settle',
+        undefined,
+        settle.settled,
+        settle.settled ? undefined : settle.settleReason || 'page did not settle',
+      ),
     }
   }
 
@@ -811,9 +842,7 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         observedEpoch: getPageEpoch(state, tab.id),
         observedUrl: tab.url || null,
         observedTitle: tab.title || null,
-        committed: false,
-        settled: false,
-        settleReason: 'relay deadline reached before navigation',
+        ...commitTail(false, false, 'relay deadline reached before navigation'),
       }
     }
     const dispatch = await dispatchWithTabsApiFallback(
@@ -863,9 +892,11 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         outcome: 'partial',
         phase: 'commit',
         ...progress,
-        committed: false,
-        settled: false,
-        settleReason: commitDeadlineStop ? 'relay deadline reached' : 'navigation never committed',
+        ...commitTail(
+          false,
+          false,
+          commitDeadlineStop ? 'relay deadline reached' : 'navigation never committed',
+        ),
       }
     }
     if (waitUntil === 'commit') {
@@ -875,8 +906,7 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         outcome: 'completed',
         phase: 'commit',
         ...progress,
-        committed: true,
-        settled: true,
+        ...commitTail(true, true),
       }
     }
     // 已提交的刷新必须获得真实的 readyState/settle 探测机会：
@@ -887,9 +917,7 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         outcome: 'partial',
         phase: 'settle',
         ...progress,
-        committed: true,
-        settled: false,
-        settleReason: 'relay deadline reached',
+        ...commitTail(true, false, 'relay deadline reached'),
       }
     }
     const { settle, settleDeadlineStop } = await awaitPageSettled(
@@ -907,9 +935,11 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       outcome: settle.settled ? 'completed' : 'partial',
       phase: 'settle',
       ...progress,
-      committed: true,
-      settled: settle.settled,
-      ...(settle.settled ? {} : { settleReason: settle.settleReason || 'page did not settle' }),
+      ...commitTail(
+        true,
+        settle.settled,
+        settle.settled ? undefined : settle.settleReason || 'page did not settle',
+      ),
     }
   }
 

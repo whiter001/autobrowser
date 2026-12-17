@@ -27,27 +27,18 @@ import {
 } from '../../src/core/command-spec.js'
 import type { ExtensionControlDomain } from './extension-control.js'
 import type {
-  DownloadsDomain,
-  FileTransferDomain,
-  InitScriptDomain,
-  MediaDomain,
+  CommandDomainDependencies,
   NetworkDomain,
-  PageInputDomain,
-  PageObserveDomain,
   SessionDomain,
   TracingDomain,
   VideoDomain,
-  WebMcpDomain,
 } from './command-domains.js'
 import type {
   CommandArgs,
   CommandMessage,
   DialogState,
-  ExtensionState,
-  FrameSelector,
   ErrorWithCode,
-  GetTargetTab,
-  SendDebuggerCommand,
+  FrameSelector,
   TabInput,
   TabSummary,
 } from './types.js'
@@ -93,25 +84,15 @@ const DIALOG_BLOCKED_COMMANDS = new Set([
   'wait',
 ])
 
-interface CommandRouterDependencies {
-  state: ExtensionState
+interface CommandRouterDependencies extends CommandDomainDependencies {
   extensionControl: ExtensionControlDomain
-  pageInput: PageInputDomain
-  pageObserve: PageObserveDomain
   session: SessionDomain
   network: NetworkDomain
-  downloads: DownloadsDomain
-  fileTransfer: FileTransferDomain
-  mediaDomain: MediaDomain
-  initScripts: InitScriptDomain
   tracing: TracingDomain
   video: VideoDomain
-  webmcp: WebMcpDomain
   listTabs: () => Promise<TabSummary[]>
-  getTargetTab: GetTargetTab
   createTab?: (url: string) => Promise<chrome.tabs.Tab | undefined>
   commandQueueStorage?: CommandQueueStorage
-  sendDebuggerCommand: SendDebuggerCommand
 }
 
 interface CommandExecutionOptions {
@@ -183,26 +164,21 @@ function collectElementRefsFromResult(value: unknown): string[] {
 }
 
 /** 命令执行管线：校验、目标固定、对话框检查、队列、取消、meta 和动作日志。 */
-export function createCommandRouter({
-  state,
-  extensionControl,
-  pageInput,
-  pageObserve,
-  session,
-  network,
-  downloads,
-  fileTransfer,
-  mediaDomain,
-  initScripts,
-  tracing,
-  video,
-  webmcp,
-  listTabs,
-  getTargetTab,
-  createTab,
-  commandQueueStorage,
-  sendDebuggerCommand,
-}: CommandRouterDependencies) {
+export function createCommandRouter(dependencies: CommandRouterDependencies) {
+  const {
+    state,
+    extensionControl,
+    pageObserve,
+    session,
+    network,
+    tracing,
+    video,
+    listTabs,
+    getTargetTab,
+    createTab,
+    commandQueueStorage,
+    sendDebuggerCommand,
+  } = dependencies
   const commandQueue = createCommandQueue({ storage: commandQueueStorage })
   const workspaceManager = createWorkspaceManager({ state, getTargetTab, createTab, listTabs })
   const { handleBatchCommand } = createBatchCommandHandler(executeCommand)
@@ -227,17 +203,9 @@ export function createCommandRouter({
     cancelTrackedCommand,
     resolveCommandQueueKey,
   })
+  // 领域依赖整体透传，避免在路由与处理器之间逐个字段重列；handlers 只读取自己声明的字段。
   const commandHandlers = createCommandHandlers({
-    state,
-    pageInput,
-    pageObserve,
-    webmcp,
-    downloads,
-    fileTransfer,
-    mediaDomain,
-    initScripts,
-    getTargetTab,
-    sendDebuggerCommand,
+    ...dependencies,
     handleTabsCommand,
     handleDiagnosticsCommand,
     handleNetworkCommand,

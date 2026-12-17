@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import type { FileHandle } from 'node:fs/promises'
+import { rm, type FileHandle } from 'node:fs/promises'
 
 export async function readWithIdleTimeout(
   reader: ReadableStreamDefaultReader<Uint8Array>,
@@ -71,4 +71,34 @@ export async function writeAllAt(
     if (result.bytesWritten <= 0) throw new Error(noProgressMessage)
     written += result.bytesWritten
   }
+}
+
+/** 按 requestId 找出待释放的上传 transferId 列表。 */
+export function uploadTransferIdsForRequest(
+  uploads: Map<string, { requestId: string }>,
+  requestId: string,
+): string[] {
+  return [...uploads.entries()]
+    .filter(([, upload]) => upload.requestId === requestId)
+    .map(([transferId]) => transferId)
+}
+
+/**
+ * 标记 released 并从活跃表摘除；reservedBytes 的扣减仍由各 Store 在删除文件之前自行完成，
+ * 不能挪到 await 删除文件之后，否则并发 register 会看到未释放的预算。
+ */
+export function detachUpload<T extends { released: boolean; totalBytes: number }>(
+  uploads: Map<string, T>,
+  transferId: string,
+): T | undefined {
+  const upload = uploads.get(transferId)
+  if (!upload) return undefined
+  upload.released = true
+  uploads.delete(transferId)
+  return upload
+}
+
+/** 删除上传临时文件；文件不存在或删除失败都不影响释放结果。 */
+export function removeUploadFile(filePath: string): Promise<void> {
+  return rm(filePath, { force: true }).catch(() => {})
 }
