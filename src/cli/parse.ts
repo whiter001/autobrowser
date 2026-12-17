@@ -1265,3 +1265,18 @@ export function parseSearchArgs(rest: string[], defaultLimit = 20): SearchArgs {
 
   return { query: trimmedQuery, context, limit, ...(startLine !== undefined ? { startLine } : {}) }
 }
+
+/** goto/tab new/reload 共用的 --wait-until 合法取值表。 */
+export const WAIT_UNTIL_VALUES = [
+  'none',
+  'commit',
+  'domcontentloaded',
+  'interactive',
+  'load',
+  'networkidle',
+  'domquiet',
+] as const
+
+export function isValidWaitUntil(value: string | undefined): boolean {
+  return WAIT_UNTIL_VALUES.some((allowed) => allowed === value)
+}

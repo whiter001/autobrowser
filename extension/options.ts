@@ -5,13 +5,11 @@ import {
   STORAGE_KEY,
   formatDiagnostics,
   normalizeRelayPort,
+  renderDiagnosticsError,
   type DiagnosticsState,
   type StatusResponse,
+  type StorageResult,
 } from './shared.js'
-
-interface StorageResult {
-  [key: string]: unknown
-}
 
 async function loadDiagnostics(): Promise<void> {
   const diagnosticsEl = document.getElementById('diagnostics')
@@ -111,18 +109,8 @@ loadSettings().catch((error: Error) => {
   }
 })
 
-loadDiagnostics().catch((error: Error) => {
-  const diagnosticsEl = document.getElementById('diagnostics')
-  if (diagnosticsEl) {
-    diagnosticsEl.textContent = error.message
-  }
-})
+loadDiagnostics().catch(renderDiagnosticsError)
 
 setInterval(() => {
-  loadDiagnostics().catch((error: Error) => {
-    const diagnosticsEl = document.getElementById('diagnostics')
-    if (diagnosticsEl) {
-      diagnosticsEl.textContent = error.message
-    }
-  })
+  loadDiagnostics().catch(renderDiagnosticsError)
 }, 3000)

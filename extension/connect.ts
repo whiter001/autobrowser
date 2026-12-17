@@ -6,13 +6,11 @@ import {
   STORAGE_KEY,
   formatDiagnostics,
   normalizeRelayPort,
+  renderDiagnosticsError,
   type DiagnosticsState,
   type StatusResponse,
+  type StorageResult,
 } from './shared.js'
-
-interface StorageResult {
-  [key: string]: unknown
-}
 
 const AUTO_CLOSE_POLL_INTERVAL_MS = 500
 
@@ -164,12 +162,7 @@ async function connect(): Promise<void> {
   if (autoCloseEnabled && !autoCloseRequested) {
     stopAutoClosePolling()
     autoCloseTimer = window.setInterval(() => {
-      loadDiagnostics().catch((error: Error) => {
-        const diagnosticsEl = document.getElementById('diagnostics')
-        if (diagnosticsEl) {
-          diagnosticsEl.textContent = error.message
-        }
-      })
+      loadDiagnostics().catch(renderDiagnosticsError)
     }, AUTO_CLOSE_POLL_INTERVAL_MS)
   }
 }
@@ -177,12 +170,7 @@ async function connect(): Promise<void> {
 const refreshButton = document.getElementById('refresh')
 if (refreshButton) {
   refreshButton.addEventListener('click', () => {
-    loadDiagnostics().catch((error: Error) => {
-      const diagnosticsEl = document.getElementById('diagnostics')
-      if (diagnosticsEl) {
-        diagnosticsEl.textContent = error.message
-      }
-    })
+    loadDiagnostics().catch(renderDiagnosticsError)
   })
 }
 

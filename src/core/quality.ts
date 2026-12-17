@@ -10,6 +10,7 @@
  */
 
 import { createHash } from 'node:crypto'
+import { readDotPath } from './path.js'
 import { isRecord } from './record.js'
 
 /** 数据质量闸门失败时使用的错误码。 */
@@ -165,19 +166,10 @@ export function normalizeQualityPath(value: unknown, label: string): string {
  * 只读自有属性：原型链上的同名属性不算数据，避免路径意外读到继承来的字段。
  */
 export function readQualityPath(value: unknown, path: string): unknown {
-  let current = value
-  for (const part of path.split('.')) {
-    if (Array.isArray(current)) {
-      const index = Number(part)
-      if (!Number.isInteger(index) || index < 0) return undefined
-      current = current[index]
-      continue
-    }
-    if (!isRecord(current)) return undefined
-    if (!Object.prototype.hasOwnProperty.call(current, part)) return undefined
-    current = current[part]
-  }
-  return current
+  return readDotPath(value, path, {
+    segmentMode: 'preserve',
+    ownOnly: true,
+  })
 }
 
 /** null/undefined/空字符串都算缺失。 */

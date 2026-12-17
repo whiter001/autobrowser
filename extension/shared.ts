@@ -57,6 +57,18 @@ export interface StatusResponse {
   relayPort?: number
 }
 
+export interface StorageResult {
+  [key: string]: unknown
+}
+
+/** 页面诊断加载失败时把错误信息写进 #diagnostics；元素不存在则静默跳过。 */
+export function renderDiagnosticsError(error: Error): void {
+  const diagnosticsEl = document.getElementById('diagnostics')
+  if (diagnosticsEl) {
+    diagnosticsEl.textContent = error.message
+  }
+}
+
 export function normalizeRelayPort(value: unknown): number {
   const port = Number(value)
   return Number.isInteger(port) && port > 0 ? port : DEFAULT_RELAY_PORT

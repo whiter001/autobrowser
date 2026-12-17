@@ -148,6 +148,17 @@ function readStringField(
   return value
 }
 
+/** network requests 与 command 的 sort 字段共用同一合法性校验。 */
+function validateSortField(normalizedArgs: Record<string, unknown>, command: string): void {
+  const sort = readStringField(normalizedArgs, 'sort', command, { required: false })
+  if (sort !== undefined && sort !== 'oldest' && sort !== 'newest') {
+    throw createCommandArgsValidationError(command, 'sort must be oldest or newest', {
+      field: 'sort',
+      value: sort,
+    })
+  }
+}
+
 function readNumberField(
   args: Record<string, unknown>,
   key: string,
@@ -1345,13 +1356,7 @@ function validateCommandArgsShape(command: string, args: unknown): void {
         readBooleanField(normalizedArgs, 'allTabs', command)
         readBooleanField(normalizedArgs, 'allEpochs', command)
         readBooleanField(normalizedArgs, 'includeDetails', command)
-        const sort = readStringField(normalizedArgs, 'sort', command, { required: false })
-        if (sort !== undefined && sort !== 'oldest' && sort !== 'newest') {
-          throw createCommandArgsValidationError(command, 'sort must be oldest or newest', {
-            field: 'sort',
-            value: sort,
-          })
-        }
+        validateSortField(normalizedArgs, command)
       }
       return
     }
@@ -1465,13 +1470,7 @@ function validateCommandArgsShape(command: string, args: unknown): void {
       readStringField(normalizedArgs, 'queueKey', command, { required: false })
       readTabInputField(normalizedArgs, 'handle', command)
       {
-        const sort = readStringField(normalizedArgs, 'sort', command, { required: false })
-        if (sort !== undefined && sort !== 'oldest' && sort !== 'newest') {
-          throw createCommandArgsValidationError(command, 'sort must be oldest or newest', {
-            field: 'sort',
-            value: sort,
-          })
-        }
+        validateSortField(normalizedArgs, command)
         readStringField(normalizedArgs, 'forTab', command, { required: false })
         readStringField(normalizedArgs, 'forWorkspace', command, { required: false })
       }

@@ -10,6 +10,7 @@ import {
   parseSearchArgs,
   parseSnapshotArgs,
   parseWaitArgs,
+  isValidWaitUntil,
 } from '../parse.js'
 import { buildSnapshotJsonl } from '../snapshot-export.js'
 import { buildSnapshotFieldJsonl, type SnapshotFieldSelection } from '../snapshot-structure.js'
@@ -23,6 +24,7 @@ import {
   readAllowedArg,
   requestAndWrite,
   throwCommandError,
+  writeJsonlOutput,
 } from './shared.js'
 import type { CommandContext, CommandHandler, CommandRegistry } from './types.js'
 
@@ -547,21 +549,7 @@ async function handleSnapshot(rest: string[], context: CommandContext): Promise<
 
       const { content, recordCount } = buildSnapshotJsonl(snapshot)
       await writeFile(outputPath, content, 'utf8')
-
-      if (context.flags.json) {
-        context.writeResult({
-          ok: true,
-          result: {
-            path: outputPath,
-            format: 'jsonl',
-            recordCount,
-          },
-        })
-        return 0
-      }
-
-      process.stdout.write(`${outputPath}\n`)
-      return 0
+      return writeJsonlOutput(context, outputPath, recordCount)
     }
 
     case 'extract': {
@@ -592,21 +580,7 @@ async function handleSnapshot(rest: string[], context: CommandContext): Promise<
         parsedExtractArgs.selection,
       )
       await writeFile(resolvedOutputPath, content, 'utf8')
-
-      if (context.flags.json) {
-        context.writeResult({
-          ok: true,
-          result: {
-            path: resolvedOutputPath,
-            format: 'jsonl',
-            recordCount,
-          },
-        })
-        return 0
-      }
-
-      process.stdout.write(`${resolvedOutputPath}\n`)
-      return 0
+      return writeJsonlOutput(context, resolvedOutputPath, recordCount)
     }
     default: {
       // 表里声明了 action 但还没有实现分支：必须报错，不能静默当成普通 snapshot。
@@ -732,17 +706,7 @@ const handleReload: CommandHandler = async (rest, context) => {
     const value = rest[index]
     if (value === '--wait-until') {
       const waitUntil = rest[index + 1]
-      if (
-        ![
-          'none',
-          'commit',
-          'domcontentloaded',
-          'interactive',
-          'load',
-          'networkidle',
-          'domquiet',
-        ].includes(waitUntil || '')
-      ) {
+      if (!isValidWaitUntil(waitUntil)) {
         return throwCommandError(
           'reload --wait-until must be none|commit|domcontentloaded|interactive|load|networkidle|domquiet',
         )

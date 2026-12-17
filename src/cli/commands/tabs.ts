@@ -1,6 +1,6 @@
 import { isRecord, shouldOpenInNewTab, type CommandResponse } from '../client.js'
 import { CliUsageError } from '../cli-error.js'
-import { parseCommandListArgs, parseNumberArg } from '../parse.js'
+import { isValidWaitUntil, parseCommandListArgs, parseNumberArg } from '../parse.js'
 import { optionHintSuffix } from '../option-hints.js'
 import {
   helpRequested,
@@ -559,17 +559,7 @@ function parseGotoArgs(rest: string[]): GotoArgs {
 
     if (value === '--wait-until') {
       const waitUntil = rest[index + 1]
-      if (
-        ![
-          'none',
-          'commit',
-          'domcontentloaded',
-          'interactive',
-          'load',
-          'networkidle',
-          'domquiet',
-        ].includes(waitUntil || '')
-      ) {
+      if (!isValidWaitUntil(waitUntil)) {
         throw new Error(
           'invalid --wait-until (expected none|commit|domcontentloaded|interactive|load|networkidle|domquiet)',
         )

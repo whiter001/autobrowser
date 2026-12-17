@@ -283,8 +283,85 @@ function unauthorizedResponse(): Response {
   )
 }
 
+interface UploadRouteErrorLike extends Error {
+  code: string
+  httpStatus: number
+  receivedBytes?: number
+}
+
+interface UploadRouteProgress {
+  receivedBytes: number
+  totalBytes: number
+}
+
+interface UploadRouteHandler {
+  /** 路径命中时返回 transferId，否则返回 null。 */
+  match: (pathname: string) => string | null
+  handle: (request: Request, transferId: string) => Promise<Response>
+}
+
+/**
+ * responses 与 files 上传路由同构：GET 查偏移、POST 执行上传、其它方法 405，
+ * 异常统一包装成对应错误类并按 httpStatus 返回错误 JSON。
+ */
+function createUploadRouteHandler<Offset, Result extends UploadRouteProgress>(options: {
+  pathPattern: RegExp
+  offset: (transferId: string) => Offset
+  upload: (transferId: string, request: Request) => Promise<Result>
+  toError: (error: unknown) => UploadRouteErrorLike
+}): UploadRouteHandler {
+  return {
+    match(pathname) {
+      return options.pathPattern.exec(pathname)?.[1] ?? null
+    },
+    async handle(request, transferId) {
+      try {
+        if (request.method === 'GET') {
+          return jsonResponse({ ok: true, result: options.offset(transferId) })
+        }
+        if (request.method === 'POST') {
+          const result = await options.upload(transferId, request)
+          return jsonResponse(
+            { ok: true, result },
+            { status: result.receivedBytes === result.totalBytes ? 200 : 202 },
+          )
+        }
+        return textResponse('method not allowed', { status: 405 })
+      } catch (error) {
+        const uploadError = options.toError(error)
+        return jsonResponse(
+          {
+            ok: false,
+            error: { message: uploadError.message, code: uploadError.code },
+            receivedBytes: uploadError.receivedBytes,
+          },
+          { status: uploadError.httpStatus },
+        )
+      }
+    },
+  }
+}
+
 export async function startServers(options: ServerOptions = {}): Promise<StartServersResult> {
   const runtime = await createRuntime(options)
+  const uploadRoutes = [
+    createUploadRouteHandler({
+      pathPattern: /^\/responses\/([A-Za-z0-9_-]{16,128})$/,
+      offset: (transferId) => runtime.responseUploadOffset(transferId),
+      upload: (transferId, request) => runtime.uploadResponse(transferId, request),
+      toError: (error) =>
+        error instanceof ResponseUploadError
+          ? error
+          : new ResponseUploadError('Response upload failed', 500),
+    }),
+    createUploadRouteHandler({
+      pathPattern: /^\/files\/([A-Za-z0-9_-]{16,128})$/,
+      offset: (transferId) => runtime.fileUploadOffset(transferId),
+      upload: (transferId, request) => runtime.uploadFile(transferId, request),
+      toError: (error) =>
+        error instanceof FileUploadError ? error : new FileUploadError('File upload failed', 500),
+    }),
+  ]
   let shuttingDown = false
   let requestShutdown = () => {}
   let relayServer: Bun.Server<RelaySocketData> | null = null
@@ -316,68 +393,11 @@ export async function startServers(options: ServerOptions = {}): Promise<StartSe
       }
       const url = new URL(request.url)
 
-      const uploadMatch = /^\/responses\/([A-Za-z0-9_-]{16,128})$/.exec(url.pathname)
-      if (uploadMatch) {
+      for (const route of uploadRoutes) {
+        const transferId = route.match(url.pathname)
+        if (!transferId) continue
         if (readBearerToken(request) !== runtime.runtime.token) return unauthorizedResponse()
-        const transferId = uploadMatch[1]!
-        try {
-          if (request.method === 'GET') {
-            return jsonResponse({ ok: true, result: runtime.responseUploadOffset(transferId) })
-          }
-          if (request.method === 'POST') {
-            const result = await runtime.uploadResponse(transferId, request)
-            return jsonResponse(
-              { ok: true, result },
-              { status: result.receivedBytes === result.totalBytes ? 200 : 202 },
-            )
-          }
-          return textResponse('method not allowed', { status: 405 })
-        } catch (error) {
-          const uploadError =
-            error instanceof ResponseUploadError
-              ? error
-              : new ResponseUploadError('Response upload failed', 500)
-          return jsonResponse(
-            {
-              ok: false,
-              error: { message: uploadError.message, code: uploadError.code },
-              receivedBytes: uploadError.receivedBytes,
-            },
-            { status: uploadError.httpStatus },
-          )
-        }
-      }
-
-      const fileMatch = /^\/files\/([A-Za-z0-9_-]{16,128})$/.exec(url.pathname)
-      if (fileMatch) {
-        if (readBearerToken(request) !== runtime.runtime.token) return unauthorizedResponse()
-        const transferId = fileMatch[1]!
-        try {
-          if (request.method === 'GET') {
-            return jsonResponse({ ok: true, result: runtime.fileUploadOffset(transferId) })
-          }
-          if (request.method === 'POST') {
-            const result = await runtime.uploadFile(transferId, request)
-            return jsonResponse(
-              { ok: true, result },
-              { status: result.receivedBytes === result.totalBytes ? 200 : 202 },
-            )
-          }
-          return textResponse('method not allowed', { status: 405 })
-        } catch (error) {
-          const uploadError =
-            error instanceof FileUploadError
-              ? error
-              : new FileUploadError('File upload failed', 500)
-          return jsonResponse(
-            {
-              ok: false,
-              error: { message: uploadError.message, code: uploadError.code },
-              receivedBytes: uploadError.receivedBytes,
-            },
-            { status: uploadError.httpStatus },
-          )
-        }
+        return route.handle(request, transferId)
       }
 
       if (url.pathname === '/ws') {

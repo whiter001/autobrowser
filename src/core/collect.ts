@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { readDotPath } from './path.js'
 import { normalizeCollectExpect, type CollectExpect } from './quality.js'
 
 interface FeedCollectSpec {
@@ -65,22 +66,10 @@ export function isCollectRecord(value: unknown): value is Record<string, unknown
  * 取不到时返回 undefined 而不是抛错，让调用方用默认值兜底。
  */
 export function readJsonPath(value: unknown, path: string): unknown {
-  const parts = path
-    .split('.')
-    .map((part) => part.trim())
-    .filter(Boolean)
-  let current = value
-  for (const part of parts) {
-    if (Array.isArray(current)) {
-      const index = Number(part)
-      if (!Number.isInteger(index) || index < 0) return undefined
-      current = current[index]
-      continue
-    }
-    if (!isCollectRecord(current)) return undefined
-    current = current[part]
-  }
-  return current
+  return readDotPath(value, path, {
+    segmentMode: 'trim-and-drop-empty',
+    ownOnly: false,
+  })
 }
 
 /**

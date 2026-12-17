@@ -123,6 +123,31 @@ export async function requestAndWrite(context: CommandContext, command: string, 
 }
 
 /**
+ * jsonl 导出写完文件后的统一回执：JSON 模式输出结构化的 path/format/recordCount，
+ * 非 JSON 模式只把文件路径打到 stdout。
+ */
+export function writeJsonlOutput(
+  context: CommandContext,
+  filePath: string,
+  recordCount: number,
+): number {
+  if (context.flags.json) {
+    context.writeResult({
+      ok: true,
+      result: {
+        path: filePath,
+        format: 'jsonl',
+        recordCount,
+      },
+    })
+    return 0
+  }
+
+  process.stdout.write(`${filePath}\n`)
+  return 0
+}
+
+/**
  * 执行一个 action 命令并返回退出码。
  *
  * 扩展返回失败时退出码为 1：脚本靠退出码判断成败，失败不能被当成成功。

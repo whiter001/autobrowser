@@ -15,6 +15,7 @@ import {
   readAllowedArg,
   requestAndWrite,
   throwCommandError,
+  writeJsonlOutput,
 } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
@@ -602,21 +603,7 @@ async function handleNetwork(rest: string[], context: CommandContext): Promise<n
       : await mkdtemp(path.join(os.tmpdir(), 'autobrowser-network-'))
     const finalPath = outputPath || path.join(tempDir || '', `network-${Date.now()}.jsonl`)
     await writeFile(finalPath, content, 'utf8')
-
-    if (context.flags.json) {
-      context.writeResult({
-        ok: true,
-        result: {
-          path: finalPath,
-          format: 'jsonl',
-          recordCount,
-        },
-      })
-      return 0
-    }
-
-    process.stdout.write(`${finalPath}\n`)
-    return 0
+    return writeJsonlOutput(context, finalPath, recordCount)
   }
 
   if (action === 'request') {
