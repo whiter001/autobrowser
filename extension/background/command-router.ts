@@ -21,6 +21,11 @@ import { createSessionCommandHandler } from './command-router-session.js'
 import { createTabsCommandHandler } from './command-router-tabs.js'
 import { createWorkspaceManager } from './workspaces.js'
 import {
+  applyBatchStepOverrides,
+  isWorkspaceGlobalCommand,
+  isWorkspaceTargetCommand,
+} from './command-router-args.js'
+import {
   readNumberArg,
   readOptionalNumberArg,
   readStringArg,
@@ -411,23 +416,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     context?.throwIfCancelled()
     const workspace = readStringArg(args, 'workspace').trim() || null
     const autoAttachDisabled = args.autoAttach === false
-    if (command === 'batch' && Array.isArray(args.steps) && (workspace || autoAttachDisabled)) {
-      // 外层 workspace / --no-auto-attach 必须压过 step 自身的 args，否则步骤能绕开归属或重新开启自动认领
-      const stepOverrides: CommandArgs = {}
-      if (workspace) stepOverrides.workspace = workspace
-      if (autoAttachDisabled) stepOverrides.autoAttach = false
-      args = {
-        ...args,
-        steps: args.steps.map((step) => {
-          if (typeof step === 'string') return { command: step, args: { ...stepOverrides } }
-          if (!isRecord(step) || (step.args !== undefined && !isRecord(step.args))) return step
-          return {
-            ...step,
-            args: { ...(isRecord(step.args) ? step.args : {}), ...stepOverrides },
-          }
-        }),
-      }
-    }
+    args = applyBatchStepOverrides(command, args, workspace, autoAttachDisabled)
     const requestedTabId = readTabInputArg(args, 'tabId')
     const handle = readTabInputArg(args, 'handle')
     const explicitTabTarget = handle || requestedTabId
@@ -488,55 +477,46 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
       })
     }
 
+    /**
+     * 解析工作区命令的目标 tab。
+     * open 拿不到目标时新建页面而不是报错；其余命令直接复用工作区当前目标。
+     */
+    async function resolveWorkspaceTargetTabId(workspace: string): Promise<number | null> {
+      if (command === 'open') {
+        try {
+          return trackAutoAttachment(
+            await workspaceManager.resolveCommandTab(
+              workspace,
+              command,
+              // open 没有显式目标且工作区也没有当前目标时，新建页面比导航用户已有页面更安全；
+              // 已有工作区目标仍正常复用，显式 --tab 仍可按原规则认领指定页面。
+              explicitTabTarget ? args : { ...args, autoAttach: false },
+              explicitTabTarget,
+            ),
+          )
+        } catch (error) {
+          if ((error as ErrorWithCode).code !== 'WORKSPACE_TARGET_REQUIRED') throw error
+          const created = await workspaceManager.createWorkspaceTab(workspace, url)
+          const tab = isRecord(created.tab) ? created.tab : {}
+          if (typeof tab.id !== 'number') throw new Error('workspace open created no target tab')
+          return tab.id
+        }
+      }
+      return trackAutoAttachment(
+        await workspaceManager.resolveCommandTab(workspace, command, args, explicitTabTarget),
+      )
+    }
+
     try {
       validateCommandArgs(command, args)
 
       if (workspace) {
-        const workspaceGlobalCommand = [
-          'workspace',
-          'status',
-          'extension',
-          'tab.list',
-          'tab.new',
-          'tab.attach',
-          'tab.detach',
-        ].includes(command)
-        const workspaceTargetCommand =
-          tabTargetable ||
-          command === 'open' ||
-          ['tab.select', 'tab.close'].includes(command) ||
-          (command === 'target' && action === 'set') ||
-          (command === 'command' && action === 'reset')
         if (
-          !workspaceGlobalCommand &&
-          workspaceTargetCommand &&
+          !isWorkspaceGlobalCommand(command) &&
+          isWorkspaceTargetCommand(command, action, tabTargetable) &&
           !(command === 'window' && action === 'new')
         ) {
-          if (command === 'open') {
-            try {
-              pinnedTabId = trackAutoAttachment(
-                await workspaceManager.resolveCommandTab(
-                  workspace,
-                  command,
-                  // open 没有显式目标且工作区也没有当前目标时，新建页面比导航用户已有页面更安全；
-                  // 已有工作区目标仍正常复用，显式 --tab 仍可按原规则认领指定页面。
-                  explicitTabTarget ? args : { ...args, autoAttach: false },
-                  explicitTabTarget,
-                ),
-              )
-            } catch (error) {
-              if ((error as ErrorWithCode).code !== 'WORKSPACE_TARGET_REQUIRED') throw error
-              const created = await workspaceManager.createWorkspaceTab(workspace, url)
-              const tab = isRecord(created.tab) ? created.tab : {}
-              if (typeof tab.id !== 'number')
-                throw new Error('workspace open created no target tab')
-              pinnedTabId = tab.id
-            }
-          } else {
-            pinnedTabId = trackAutoAttachment(
-              await workspaceManager.resolveCommandTab(workspace, command, args, explicitTabTarget),
-            )
-          }
+          pinnedTabId = await resolveWorkspaceTargetTabId(workspace)
         }
       } else {
         pinnedTabId =
@@ -576,6 +556,64 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     }
     // 供 actionLog 使用：记录本次实际执行解析出的 frame，中途抛错则保持 raw 值
     let executedFrameSelector: FrameSelector = frameSelector
+
+    /** 观察类命令按配置自动附带一次 snapshot；失败时把错误挂在结果上，不影响主结果。 */
+    async function withAutoSnapshot(
+      result: unknown,
+      executionFrame: FrameSelector,
+    ): Promise<unknown> {
+      if (
+        !(state.session.autoSnapshot && AUTO_SNAPSHOT_COMMANDS.has(command) && isRecord(result))
+      ) {
+        return result
+      }
+      const actionResult = result
+      try {
+        const snapshot = await pageObserve.snapshotTab(tabId, executionFrame)
+        if (typeof pinnedTabId === 'number') {
+          indexResultElementRefs(pinnedTabId, executionFrame, snapshot)
+        }
+        return {
+          ...result,
+          snapshot,
+        }
+      } catch (error) {
+        return {
+          ...actionResult,
+          snapshotError: error instanceof Error ? error.message : String(error),
+        }
+      }
+    }
+
+    /** 给结果附加命令 meta；diagnose 的报告已在诊断域内限长，不再附加通用 meta。 */
+    async function attachCommandMetaResult(
+      result: unknown,
+      routedFrameSelector: FrameSelector,
+    ): Promise<unknown> {
+      // diagnose 的报告已在诊断域内整体限长；不能再附加未经裁剪的通用 meta（尤其 workspace）。
+      if (command === 'diagnose') return result
+      const metaFrame =
+        command === 'frame' && typeof tabId === 'number'
+          ? resolveEffectiveFrameSelector(state, { id: tabId }, null)
+          : routedFrameSelector
+      const meta = await buildCommandMeta(command, args, tabId, metaFrame, {
+        pinnedTabId,
+        targetTabIdBeforeCommand,
+        autoAttached: autoAttachedTabId !== null,
+      })
+      const withMeta = attachCommandMeta(result, meta)
+      if (workspace && isRecord(withMeta) && isRecord(withMeta.meta)) {
+        return {
+          ...withMeta,
+          meta: {
+            ...withMeta.meta,
+            workspace,
+            ...(autoAttachedTabId !== null ? { autoAttached: true, autoAttachedTabId } : {}),
+          },
+        }
+      }
+      return withMeta
+    }
 
     async function runWithMeta() {
       context?.throwIfCancelled()
@@ -634,47 +672,8 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
         indexResultElementRefs(pinnedTabId, executionFrame, result)
       }
 
-      if (state.session.autoSnapshot && AUTO_SNAPSHOT_COMMANDS.has(command) && isRecord(result)) {
-        const actionResult = result
-        try {
-          const snapshot = await pageObserve.snapshotTab(tabId, executionFrame)
-          if (typeof pinnedTabId === 'number') {
-            indexResultElementRefs(pinnedTabId, executionFrame, snapshot)
-          }
-          result = {
-            ...result,
-            snapshot,
-          }
-        } catch (error) {
-          result = {
-            ...actionResult,
-            snapshotError: error instanceof Error ? error.message : String(error),
-          }
-        }
-      }
-      // diagnose 的报告已在诊断域内整体限长；不能再附加未经裁剪的通用 meta（尤其 workspace）。
-      if (command === 'diagnose') return result
-      const metaFrame =
-        command === 'frame' && typeof tabId === 'number'
-          ? resolveEffectiveFrameSelector(state, { id: tabId }, null)
-          : routedFrameSelector
-      const meta = await buildCommandMeta(command, args, tabId, metaFrame, {
-        pinnedTabId,
-        targetTabIdBeforeCommand,
-        autoAttached: autoAttachedTabId !== null,
-      })
-      const withMeta = attachCommandMeta(result, meta)
-      if (workspace && isRecord(withMeta) && isRecord(withMeta.meta)) {
-        return {
-          ...withMeta,
-          meta: {
-            ...withMeta.meta,
-            workspace,
-            ...(autoAttachedTabId !== null ? { autoAttached: true, autoAttachedTabId } : {}),
-          },
-        }
-      }
-      return withMeta
+      result = await withAutoSnapshot(result, executionFrame)
+      return await attachCommandMetaResult(result, routedFrameSelector)
     }
 
     const runsInQueue = !options.skipQueue && !controlCommand && !networkControl
