@@ -1,3 +1,5 @@
+import { createCodedError } from './errors.js'
+
 /** console/errors/network requests 等列表共用的分页状态。 */
 interface PaginationState {
   currentPage: number
@@ -54,8 +56,7 @@ function fingerprint(value: unknown): string {
 }
 
 function paginationError(code: 'INVALID_CURSOR' | 'STALE_CURSOR', message: string): Error {
-  return Object.assign(new Error(message), {
-    code,
+  return createCodedError(message, code, {
     suggestedAction:
       'Restart the list query without cursor, then continue with the returned nextCursor.',
   })

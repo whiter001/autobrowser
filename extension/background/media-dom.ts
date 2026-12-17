@@ -160,7 +160,7 @@ function mediaHasFetchableSource(video: Element, baseURI: string): boolean {
  * 作用域内没有直接 DOM 源的视频（blob: 或无 src）。
  * 探测只对这个集合验证成员资格；元素定位使用稳定 token，不使用下标。
  */
-export function mediaProbeTargets(
+function mediaProbeTargets(
   doc: Document,
   view: Window,
   roots: Element[],

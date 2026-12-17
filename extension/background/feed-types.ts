@@ -27,7 +27,7 @@ export interface FeedDomDocument {
 }
 
 /** 必选 getAttribute 的节点表面，保证直接调用 getAttribute 时的运行时不变量。 */
-export type FeedDomElement = Omit<FeedDomNode, 'getAttribute'> & {
+type FeedDomElement = Omit<FeedDomNode, 'getAttribute'> & {
   getAttribute(name: string): string | null
 }
 

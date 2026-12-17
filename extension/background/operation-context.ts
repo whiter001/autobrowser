@@ -1,3 +1,5 @@
+import { createCodedError } from './errors.js'
+
 export interface OperationContext {
   readonly cancelled: boolean
   readonly signal: AbortSignal
@@ -6,9 +8,7 @@ export interface OperationContext {
 }
 
 export function createCancellationError(id: string, reason: string): Error & { code?: string } {
-  const error = new Error(`command ${id} cancelled: ${reason}`) as Error & { code?: string }
-  error.code = 'COMMAND_CANCELLED'
-  return error
+  return createCodedError(`command ${id} cancelled: ${reason}`, 'COMMAND_CANCELLED')
 }
 
 /** 队列只触发一次取消；具体命令通过 signal 注册真正可中止的底层操作。 */
@@ -51,11 +51,10 @@ export function withHardDeadline<T>(promise: Promise<T>, ms: number, label: stri
   let timer: ReturnType<typeof setTimeout> | null = null
   const deadline = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      const error = new Error(`${label} got no CDP response within ${boundedMs}ms`) as Error & {
-        code?: string
-        suggestedAction?: string
-      }
-      error.code = CDP_DEADLINE_EXCEEDED
+      const error = createCodedError(
+        `${label} got no CDP response within ${boundedMs}ms`,
+        CDP_DEADLINE_EXCEEDED,
+      )
       error.suggestedAction =
         'Inspect command status and the current page before retrying. The browser operation may still complete late; do not blindly replay clicks, navigation, or other side-effecting commands.'
       reject(error)

@@ -1,15 +1,18 @@
 import { isAgentElementRef } from '../../src/core/agent-selectors.js'
-import type { ErrorWithCode } from './types.js'
+import { createCodedError } from './errors.js'
 
 /** 裸选择器未匹配与快照引用失效是不同故障，修复动作必须分别给出。 */
 export function createElementNotFoundError(selector: string): Error {
   const isRef = isAgentElementRef(selector)
-  return Object.assign(new Error(`element not found: ${selector}`), {
-    code: isRef ? 'STALE_REFERENCE' : 'ELEMENT_NOT_FOUND',
-    suggestedAction: isRef
-      ? `The snapshot reference ${selector} no longer resolves. Run 'snapshot' to get fresh element references.`
-      : `No element matched selector ${selector}. Check the selector, confirm the element is in the selected frame, or use 'wait ${selector} --timeout-ms <ms>' if it has not rendered yet.`,
-  })
+  return createCodedError(
+    `element not found: ${selector}`,
+    isRef ? 'STALE_REFERENCE' : 'ELEMENT_NOT_FOUND',
+    {
+      suggestedAction: isRef
+        ? `The snapshot reference ${selector} no longer resolves. Run 'snapshot' to get fresh element references.`
+        : `No element matched selector ${selector}. Check the selector, confirm the element is in the selected frame, or use 'wait ${selector} --timeout-ms <ms>' if it has not rendered yet.`,
+    },
+  )
 }
 
 /**
@@ -17,10 +20,10 @@ export function createElementNotFoundError(selector: string): Error {
  * 但里面没有真实页面内容，继续跑脚本只会把导航失败伪装成空结果。
  */
 export function createNavigationFailedError(url: string): Error {
-  const error = Object.assign(
-    new Error(`target tab is showing a browser error page (${url}); navigation did not complete`),
+  const error = createCodedError(
+    `target tab is showing a browser error page (${url}); navigation did not complete`,
+    'NAVIGATION_FAILED',
     {
-      code: 'NAVIGATION_FAILED',
       details: { url },
       suggestedAction: `Re-navigate to the intended URL (for example 'goto <url>' or 'reload'), confirm the result with 'get url', then run eval again.`,
     },
@@ -56,13 +59,15 @@ export function assertEvalResultWithinLimit(value: unknown, maxResultBytes?: num
   const bytes = measureEvalResultBytes(value)
   if (bytes === null || bytes <= maxResultBytes) return
 
-  const error = new Error(
+  const error = createCodedError(
     `eval result is ${bytes} bytes, exceeding the ${maxResultBytes}-byte limit`,
-  ) as ErrorWithCode
-  error.code = 'EVAL_RESULT_TOO_LARGE'
-  error.details = { bytes, maxResultBytes }
-  error.suggestedAction =
-    'Reduce the returned value (return only the fields you need, aggregate in the page, or paginate the data) or raise --max-result-bytes. Results above 256KiB are sent through the shared response upload deadline, so oversized payloads risk a transfer timeout.'
+    'EVAL_RESULT_TOO_LARGE',
+    {
+      details: { bytes, maxResultBytes },
+      suggestedAction:
+        'Reduce the returned value (return only the fields you need, aggregate in the page, or paginate the data) or raise --max-result-bytes. Results above 256KiB are sent through the shared response upload deadline, so oversized payloads risk a transfer timeout.',
+    },
+  )
   throw error
 }
 
@@ -75,7 +80,7 @@ export function assertEvalResultWithinLimit(value: unknown, maxResultBytes?: num
 // 用 tagName/type 而非 instanceof，避免跨 iframe realm 的实例判断失效。
 
 /** 页面内 fill 目标所需的最小 DOM 结构；只在编译期使用，不参与序列化。 */
-export interface FillValueTarget {
+interface FillValueTarget {
   tagName?: string
   type?: string
   value?: string

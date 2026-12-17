@@ -35,6 +35,8 @@ import {
   summarizeNetworkRequest,
   upsertNetworkRequest,
 } from './network-records.js'
+import { storageLocalGetOrEmpty, storageLocalSetIfAvailable } from './chrome.js'
+import { createCodedError } from './errors.js'
 
 interface NetworkDomainDependencies {
   state: ExtensionState
@@ -256,15 +258,8 @@ export function createNetworkDomain({
   getTargetTab,
   sendRawDebuggerCommand,
   sendDebuggerCommand,
-  storageLocalGet = async (key) =>
-    typeof chrome === 'undefined' || !chrome.storage?.local
-      ? {}
-      : await chrome.storage.local.get(key),
-  storageLocalSet = async (items) => {
-    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-      await chrome.storage.local.set(items)
-    }
-  },
+  storageLocalGet = storageLocalGetOrEmpty,
+  storageLocalSet = storageLocalSetIfAvailable,
 }: NetworkDomainDependencies) {
   const captureController = createHarCaptureController({ state, storageLocalGet, storageLocalSet })
   // 不同 tab 的命令队列彼此独立，HAR start 需要在这里全局串行，避免检查后互相覆盖。
@@ -980,10 +975,13 @@ export function createNetworkDomain({
     const record = getNetworkRequestById(state, String(requestId || ''), tabId)
     if (!record) {
       if (/^r\d+$/i.test(requestId)) {
-        throw Object.assign(new Error(`network request ref is stale or unknown: ${requestId}`), {
-          code: 'STALE_REQUEST_REF',
-          suggestedAction: 'Run network requests again and use a ref from the current result.',
-        })
+        throw createCodedError(
+          `network request ref is stale or unknown: ${requestId}`,
+          'STALE_REQUEST_REF',
+          {
+            suggestedAction: 'Run network requests again and use a ref from the current result.',
+          },
+        )
       }
       throw new Error(`network request not found: ${requestId}`)
     }
@@ -1020,14 +1018,12 @@ export function createNetworkDomain({
       const activeCapture = captureController.getCapture()
       if (state.network.harRecording && activeCapture) {
         const activeCaptureId = captureController.getCaptureId(activeCapture)
-        throw Object.assign(
-          new Error(
-            activeCaptureId
-              ? `HAR capture is already active (captureId: ${activeCaptureId})`
-              : 'HAR capture is already active',
-          ),
+        throw createCodedError(
+          activeCaptureId
+            ? `HAR capture is already active (captureId: ${activeCaptureId})`
+            : 'HAR capture is already active',
+          'HAR_CAPTURE_BUSY',
           {
-            code: 'HAR_CAPTURE_BUSY',
             details: {
               captureId: activeCaptureId,
               captureTabId: activeCapture.tabId ?? null,

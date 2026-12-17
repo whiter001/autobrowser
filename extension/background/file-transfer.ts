@@ -1,5 +1,6 @@
 import { suggestedDownloadFilename } from '../../src/core/download-filename.js'
 import type { CommandExecutionContext } from './command-queue.js'
+import { createCodedError } from './errors.js'
 import type { ExtensionState } from './types.js'
 import {
   createFileUploadRegistry,
@@ -56,7 +57,7 @@ function transferError(
   details: Record<string, unknown>,
   suggestedAction: string,
 ): Error {
-  return Object.assign(new Error(message), { code, details, suggestedAction, retryable: false })
+  return createCodedError(message, code, { details, suggestedAction, retryable: false })
 }
 
 function toHex(buffer: ArrayBuffer): string {

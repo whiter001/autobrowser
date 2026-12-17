@@ -1,4 +1,9 @@
-import { clearSelectedFrame, getPageEpoch, invalidatePageRefs } from './targeting.js'
+import {
+  clearSelectedFrame,
+  getPageEpoch,
+  invalidatePageRefs,
+  MAIN_FRAME_SELECTOR_ALIASES,
+} from './targeting.js'
 import type { CommandExecutionContext } from './command-queue.js'
 import { isDeadlineExceeded, withHardDeadline } from './operation-context.js'
 import type { TabInput } from './types.js'
@@ -945,7 +950,7 @@ export function createNavigationCommands(pageContext: PageInputContext) {
 
   async function switchToFrame(tabId: TabInput, selector: string) {
     const tab = await getTargetTab(tabId)
-    if (['top', 'main', 'default'].includes(selector)) {
+    if (MAIN_FRAME_SELECTOR_ALIASES.includes(selector)) {
       clearSelectedFrame(state, tab.id)
       return {
         found: true,

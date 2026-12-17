@@ -12,26 +12,9 @@ export type {
   CollectFeedOptions,
   FeedCollectionItem,
   FeedCollectionResult,
-  FeedDedupeStrategy,
 } from './page-observe-feed.js'
-export type {
-  FindSemanticTargetOptions,
-  SemanticTargetMatch,
-  SemanticTargetResult,
-} from './page-observe-find.js'
-export type {
-  ReadPageFeatureDependencies,
-  ReadPageScanEnvironment,
-  ReadPageScanOptions,
-  ReadPageScanResult,
-} from './page-observe-read-page.js'
-export type {
-  SearchMatchLine,
-  SearchPageTextOptions,
-  SearchPageTextResult,
-  SearchWindow,
-} from './page-observe-search.js'
-export type { SnapshotTabOptions } from './page-observe-snapshot.js'
+export type { FindSemanticTargetOptions } from './page-observe-find.js'
+export type { ReadPageScanEnvironment } from './page-observe-read-page.js'
 
 /**
  * 组合各观察子域（screenshot/snapshot/find/search/feed/readPage/wait）。

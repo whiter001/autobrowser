@@ -16,6 +16,7 @@ import type {
   TabInput,
   TabSummary,
 } from './types.js'
+import { createCodedError } from './errors.js'
 
 interface TabSummarySource {
   id?: number
@@ -130,8 +131,7 @@ export function resolveTabInput(state: ExtensionState, tabId: TabInput): number 
 /** 失效 tab 句柄/已关闭 tabId 的统一错误：机器可读 code + 可执行的下一步建议，
  *  CLI 错误序列化会自动透出 code/suggestedAction */
 export function createStaleTabHandleError(tabId: TabInput): ErrorWithCode {
-  const error = new Error(`tab not found: ${tabId}`) as ErrorWithCode
-  error.code = 'STALE_TAB_HANDLE'
+  const error = createCodedError(`tab not found: ${tabId}`, 'STALE_TAB_HANDLE')
   error.suggestedAction = 'Run tab list to see open tabs and refresh handles.'
   return error
 }
@@ -205,11 +205,14 @@ export function clearRemovedPageEpoch(state: ExtensionState, tabId: number): voi
 /** 元素引用来源记录的硬上限：超出后按插入顺序淘汰，防止长会话无限增长 */
 const ELEMENT_REF_FRAME_LIMIT = 4096
 
+/** 主框架别名：top/main/default 指同一个框架。各调用点的大小写口径不同，列表本身统一维护。 */
+export const MAIN_FRAME_SELECTOR_ALIASES: readonly string[] = ['top', 'main', 'default']
+
 /** top/main/default 等别名统一成 null（主框架），空值也视为未指定 */
 function normalizeFrameSelectorValue(selector: string | null | undefined): string | null {
   const trimmed = typeof selector === 'string' ? selector.trim() : ''
   if (!trimmed) return null
-  return ['top', 'main', 'default'].includes(trimmed.toLowerCase()) ? null : trimmed
+  return MAIN_FRAME_SELECTOR_ALIASES.includes(trimmed.toLowerCase()) ? null : trimmed
 }
 
 function elementRefFrameKey(tabId: number, ref: string): string {
@@ -303,10 +306,10 @@ function createStaleRefError(
   currentPageEpoch: number,
 ): ErrorWithCode {
   const normalizedSelector = String(selector || '').trim()
-  const error = new Error(
+  const error = createCodedError(
     `${refType} ref ${normalizedSelector} is stale for page epoch ${expectedPageEpoch}; current page epoch is ${currentPageEpoch}`,
-  ) as ErrorWithCode
-  error.code = refType === 'frame' ? 'STALE_FRAME_REF' : 'STALE_ELEMENT_REF'
+    refType === 'frame' ? 'STALE_FRAME_REF' : 'STALE_ELEMENT_REF',
+  )
   error.suggestedAction = 'run snapshot again'
   error.ref = normalizedSelector
   error.expectedPageEpoch = expectedPageEpoch ?? undefined
@@ -383,7 +386,7 @@ export function resolveEffectiveFrameSelector(
     return null
   }
 
-  return ['top', 'main', 'default'].includes(selector.toLowerCase()) ? null : selector
+  return MAIN_FRAME_SELECTOR_ALIASES.includes(selector.toLowerCase()) ? null : selector
 }
 
 /**

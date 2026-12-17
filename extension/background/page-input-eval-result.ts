@@ -1,4 +1,4 @@
-import type { ErrorWithCode } from './types.js'
+import { createCodedError } from './errors.js'
 
 /** eval 分页缺省值：只在显式传 offset/limit 时启用，缺省 limit 足够覆盖常见整页正文。 */
 const DEFAULT_EVAL_PAGE_LIMIT = 10_000
@@ -27,18 +27,20 @@ export function isEvalPaginationRequested(request: EvalPaginationRequest | undef
 }
 
 function createPaginationTypeError(value: unknown, offset: number, limit: number): Error {
-  const error = new Error(
+  const error = createCodedError(
     'eval --offset/--limit only support string or array results; return a string or array to paginate',
-  ) as ErrorWithCode
-  error.code = 'INVALID_COMMAND_ARGS'
-  error.details = {
-    field: 'offset/limit',
-    resultType: value === null ? 'null' : typeof value,
-    offset,
-    limit,
-  }
-  error.suggestedAction =
-    'Return a string or array from the script (for example JSON.stringify or Array.from) and paginate that, or drop --offset/--limit to get the raw value.'
+    'INVALID_COMMAND_ARGS',
+    {
+      details: {
+        field: 'offset/limit',
+        resultType: value === null ? 'null' : typeof value,
+        offset,
+        limit,
+      },
+      suggestedAction:
+        'Return a string or array from the script (for example JSON.stringify or Array.from) and paginate that, or drop --offset/--limit to get the raw value.',
+    },
+  )
   return error
 }
 

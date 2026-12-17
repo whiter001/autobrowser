@@ -13,7 +13,7 @@ import {
 import { writeJsonFile } from '../../core/protocol.js'
 import { stripBom } from '../../core/text.js'
 import { CliUsageError } from '../cli-error.js'
-import { isHelpToken } from '../help.js'
+import { helpRequested, helpRequestedIn } from './shared.js'
 import { COMMAND_ACTIONS } from './actions.js'
 import type { CommandContext, CommandRegistry } from './types.js'
 
@@ -558,10 +558,7 @@ async function executeRecipe(
 }
 
 async function handleRecipe(rest: string[], context: CommandContext): Promise<number | void> {
-  if (isHelpToken(rest[0])) {
-    context.writeHelp(['recipe'])
-    return 0
-  }
+  if (helpRequested(rest[0], context, ['recipe'])) return 0
   const action = rest[0]
   if (!action || !(RECIPE_ACTIONS as readonly string[]).includes(action)) {
     throw usageError(
@@ -570,10 +567,7 @@ async function handleRecipe(rest: string[], context: CommandContext): Promise<nu
     )
   }
   // 二级帮助必须在解析位置参数前截住，否则 `recipe run --help` 会被当成缺 name。
-  if (rest.slice(1).some((value) => isHelpToken(value))) {
-    context.writeHelp(['recipe', action])
-    return 0
-  }
+  if (helpRequestedIn(rest.slice(1), context, ['recipe', action])) return 0
 
   const actionRest = rest.slice(1)
   switch (action) {

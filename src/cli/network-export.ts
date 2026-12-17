@@ -1,5 +1,5 @@
 import { isRecord } from './client.js'
-import { normalizePageEpoch, toRecord } from './export-common.js'
+import { normalizePageEpoch, toRecord, buildJsonlContent } from './export-common.js'
 
 interface NetworkRequestsJsonlExportResult {
   content: string
@@ -133,8 +133,5 @@ export function buildNetworkRequestsJsonl(
     })
   }
 
-  return {
-    content: `${records.map((record) => JSON.stringify(record)).join('\n')}\n`,
-    recordCount: records.length,
-  }
+  return buildJsonlContent(records)
 }

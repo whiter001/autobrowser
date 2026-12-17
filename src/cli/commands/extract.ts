@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { CliUsageError } from '../cli-error.js'
 import {
@@ -18,6 +18,7 @@ import {
   QUALITY_GATE_FAILED,
 } from '../../core/quality.js'
 import { stripBom } from '../../core/text.js'
+import { writeFileAtomically } from '../../core/protocol.js'
 import { isHelpToken } from '../help.js'
 import { parseOrThrow, throwCommandError } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'
@@ -114,23 +115,9 @@ async function readExtractSpec(specPath: string): Promise<ExtractSpec> {
 }
 
 async function writeJsonlFile(filePath: string, items: Record<string, unknown>[]): Promise<void> {
-  await mkdir(path.dirname(filePath), { recursive: true })
   const content = items.map((item) => JSON.stringify(item)).join('\n')
   const body = content ? `${content}\n` : ''
-  if (process.platform === 'win32') {
-    // 与 writeJsonFile 一致：Windows 上 rename 覆盖可能间歇性 EPERM/EBUSY。
-    await writeFile(filePath, body, 'utf8')
-    return
-  }
-  const tempPath = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`
-  try {
-    await writeFile(tempPath, body, 'utf8')
-    await rename(tempPath, filePath)
-  } catch (error) {
-    // rename 失败时清掉临时文件，避免输出目录里堆积 .tmp 残渣。
-    await rm(tempPath, { force: true }).catch(() => {})
-    throw error
-  }
+  await writeFileAtomically(filePath, body)
 }
 
 async function handleExtract(rest: string[], context: CommandContext): Promise<number | void> {

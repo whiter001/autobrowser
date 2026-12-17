@@ -1,4 +1,5 @@
 import { getPageEpoch } from './targeting.js'
+import { createCodedError } from './errors.js'
 import { paginateList } from './pagination.js'
 import {
   readNumberArg,
@@ -178,12 +179,7 @@ export function createDiagnosticsCommandHandler({
       commandQueue.list().find((candidate) => candidate.id === commandId) ??
       commandQueue.failures().find((candidate) => candidate.id === commandId)
     if (!entry) {
-      const error = new Error(`command not found: ${commandId}`) as Error & {
-        code?: string
-        details?: unknown
-        suggestedAction?: string
-      }
-      error.code = DIAGNOSE_COMMAND_NOT_FOUND
+      const error = createCodedError(`command not found: ${commandId}`, DIAGNOSE_COMMAND_NOT_FOUND)
       error.details = { commandId, evicted: commandQueue.wasEvicted(commandId) }
       error.suggestedAction = DIAGNOSE_COMMAND_NOT_FOUND_ACTION
       throw error

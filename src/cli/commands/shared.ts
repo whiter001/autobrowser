@@ -16,6 +16,18 @@ export function helpRequested(
   return true
 }
 
+/** 列表里出现帮助 token 时输出帮助并返回 true；只输出一次。 */
+export function helpRequestedIn(
+  values: string[],
+  context: CommandContext,
+  helpPath: string[],
+): boolean {
+  const hit = values.find((value) => isHelpToken(value))
+  if (hit === undefined) return false
+  context.writeHelp(helpPath)
+  return true
+}
+
 export function readRequiredArg(
   value: string | undefined,
   context: CommandContext,

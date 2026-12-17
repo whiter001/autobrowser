@@ -1,3 +1,4 @@
+import { createCodedError } from './errors.js'
 import type { ErrorWithCode } from './types.js'
 
 // 点击送达验证用到的页面脚本与错误工厂。
@@ -277,11 +278,10 @@ function createDeliveryError(
   delivery: ClickDeliverySummary,
   suggestedAction: string,
 ): ErrorWithCode {
-  return Object.assign(new Error(message), {
-    code,
+  return createCodedError(message, code, {
     details: { selector, delivery },
     suggestedAction,
-  }) as ErrorWithCode
+  })
 }
 
 const READINESS_HINTS: Record<string, string> = {

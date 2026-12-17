@@ -8,6 +8,7 @@ import {
   PAGE_CONTEXT_VISIBILITY_HELPERS_SOURCE,
 } from './page-observe-helpers.js'
 import { getPageEpoch, withFrameSelectorOptions } from './targeting.js'
+import { createCodedError } from './errors.js'
 import type { FrameSelector, TabInput } from './types.js'
 
 const FEED_MAX_ITEMS = 200
@@ -191,7 +192,7 @@ export function isFeedAvatarMarker(value: string): boolean {
 /**
  * 判断一张图片是否属于头像：URL 特征 → 图片自身语义 → 祖先容器语义。
  */
-export function isFeedAvatarImage(image: FeedDomNode): boolean {
+function isFeedAvatarImage(image: FeedDomNode): boolean {
   const source = String(image?.currentSrc || image?.src || image?.getAttribute?.('src') || '')
   if (isFeedAvatarUrl(source)) {
     return true
@@ -610,10 +611,10 @@ ${PAGE_CONTEXT_VISIBILITY_HELPERS_SOURCE}
 
     // 长滚动可能跨越导航；旧 document 的卡片不能作为新 epoch 的采集结果交付。
     if (getPageEpoch(state, tab.id) !== pageEpoch) {
-      const error = new Error(
+      const error = createCodedError(
         `feed collection became stale: expected page epoch ${pageEpoch}, current page epoch ${getPageEpoch(state, tab.id)}`,
-      ) as Error & { code?: string; suggestedAction?: string }
-      error.code = 'STALE_FEED_STATE'
+        'STALE_FEED_STATE',
+      )
       error.suggestedAction =
         'Run feed collect again on the current page without navigating during collection.'
       throw error

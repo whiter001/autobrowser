@@ -24,11 +24,12 @@ import {
   type PdfBrowserApi,
 } from './page-observe-pdf.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
+import { createCodedError } from './errors.js'
 import { getPageEpoch, withFrameSelectorOptions } from './targeting.js'
 import type { ErrorWithCode, FrameSelector, TabInput } from './types.js'
 
 /** 页内扫描读取的样式属性；只在编译期使用，不参与序列化。 */
-export interface ReadPageScanStyle {
+interface ReadPageScanStyle {
   overflowY?: string
   overflow?: string
   display?: string
@@ -37,7 +38,7 @@ export interface ReadPageScanStyle {
 }
 
 /** 页内扫描读取的元素属性；只在编译期使用，不参与序列化。 */
-export interface ReadPageScanElement {
+interface ReadPageScanElement {
   innerText?: string
   scrollHeight?: number
   clientHeight?: number
@@ -46,7 +47,7 @@ export interface ReadPageScanElement {
 }
 
 /** 页内扫描读取的文档属性；只在编译期使用，不参与序列化。 */
-export interface ReadPageScanDocument {
+interface ReadPageScanDocument {
   hidden?: boolean
   visibilityState?: string
   contentType?: string
@@ -58,7 +59,7 @@ export interface ReadPageScanDocument {
 }
 
 /** 页内扫描读取的窗口属性；只在编译期使用，不参与序列化。 */
-export interface ReadPageScanWindow {
+interface ReadPageScanWindow {
   scrollY?: number
   pageYOffset?: number
   innerHeight?: number
@@ -392,8 +393,10 @@ function frameKeyOf(frameSelector: FrameSelector): string {
 }
 
 function createStaleCursorError(reason: string): ErrorWithCode {
-  const error = new Error(`read_page cursor is no longer usable: ${reason}`) as ErrorWithCode
-  error.code = READ_PAGE_STALE_CURSOR_CODE
+  const error = createCodedError(
+    `read_page cursor is no longer usable: ${reason}`,
+    READ_PAGE_STALE_CURSOR_CODE,
+  )
   error.suggestedAction =
     'Run read_page again without --cursor to capture the current page; the previous capture no longer matches this tab.'
   return error
@@ -405,10 +408,10 @@ function createStaleCursorError(reason: string): ErrorWithCode {
  * 返回空分片会让调用方拿到永远前进不了的游标，属于静默失败，必须显式报错。
  */
 function createReadPageMaxCharsError(maxChars: number): ErrorWithCode {
-  const error = new Error(
+  const error = createCodedError(
     `read_page cannot return a complete character with --max-chars ${maxChars}: the next character needs more than one UTF-16 unit`,
-  ) as ErrorWithCode
-  error.code = 'INVALID_COMMAND_ARGS'
+    'INVALID_COMMAND_ARGS',
+  )
   error.details = { field: 'maxChars', value: maxChars }
   error.suggestedAction =
     'Use --max-chars 2 or more so surrogate pairs (for example emoji) fit in one slice, then continue with the returned nextCursor.'

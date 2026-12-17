@@ -57,6 +57,20 @@ export function storageLocalSet(items: Record<string, unknown>): Promise<void> {
 }
 
 /**
+ * 无 chrome 环境（如 Node 单测）时安全降级为空结果；其余走 Promise 版 storage API。
+ */
+export async function storageLocalGetOrEmpty(key: string): Promise<Record<string, unknown>> {
+  if (typeof chrome === 'undefined' || !chrome.storage?.local) return {}
+  return await chrome.storage.local.get(key)
+}
+
+/** 无 chrome 环境时静默跳过写入。 */
+export async function storageLocalSetIfAvailable(items: Record<string, unknown>): Promise<void> {
+  if (typeof chrome === 'undefined' || !chrome.storage?.local) return
+  await chrome.storage.local.set(items)
+}
+
+/**
  * chrome.tabs.get 的 Promise 封装。
  */
 export function tabsGet(tabId: number): Promise<TabWithId> {

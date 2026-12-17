@@ -89,7 +89,7 @@ const STALE_TEMP_FILE_MAX_AGE_MS = 5_000
 
 /**
  * 清理状态目录中由崩溃中断（如 SIGKILL）残留的临时文件。
- * writeJsonFile 先写 .tmp 再原子 rename；进程在两者之间被杀会留下 .tmp 残渣。
+ * writeFileAtomically（writeJsonFile 等）先写 .tmp 再原子 rename；进程在两者之间被杀会留下 .tmp 残渣。
  * 带年龄守卫：只删除超过 maxAgeMs 未修改的文件，避免误删正在进行的并发写入。
  * @param homeDir 可选的家目录路径
  * @param maxAgeMs 文件保留最大年龄，默认 5 秒
@@ -166,34 +166,43 @@ export async function readJsonFile<T>(
 
 /**
  * 将对象转换并写入为缩进后的 JSON 文件，并设置严格的权限 (0o600)。
- * 先写同目录临时文件再原子 rename，避免进程中途被杀留下截断的状态文件。
+ * 经 writeFileAtomically 先写同目录临时文件再原子 rename，避免进程中途被杀留下截断的状态文件。
  */
 export async function writeJsonFile(filePath: string, value: unknown): Promise<void> {
-  await mkdir(path.dirname(filePath), { recursive: true })
   const content = `${JSON.stringify(value, null, 2)}\n`
+  await writeFileAtomically(filePath, content, { mode: 0o600 })
+}
+
+/**
+ * 原子写文件：先写同目录临时文件再 rename，避免进程中途被杀留下截断的文件。
+ * Windows 上 rename 覆盖可能间歇性 EPERM/EBUSY，直接覆盖不会留下文件缺失窗口。
+ * mode 传入时在 rename 之前收紧临时文件权限，避免目标文件出现权限窗口期。
+ */
+export async function writeFileAtomically(
+  filePath: string,
+  content: string,
+  options: { mode?: number } = {},
+): Promise<void> {
+  await mkdir(path.dirname(filePath), { recursive: true })
   if (process.platform === 'win32') {
-    // Bun/Windows 的 rename/copy 覆盖会间歇性 EPERM/EBUSY。直接覆盖不会留下文件缺失窗口；
-    // 进程中断造成截断时由 readJsonFile 的损坏回退处理。
     await writeFile(filePath, content, 'utf8')
     return
   }
-  // 临时文件名带进程号和随机后缀，避免并发写同一路径时互相覆盖
   const tempPath = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`
-  await writeFile(tempPath, content, 'utf8')
   try {
-    // 本地状态文件可能包含连接 token；权限收紧失败时直接报错，避免留下可被其他用户读取的凭据。
-    // 必须在 rename 之前收紧临时文件权限，避免目标文件出现权限窗口期。
-    try {
-      await chmod(tempPath, 0o600)
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      throw new Error(`failed to set private file permissions for ${filePath}: ${message}`, {
-        cause: error,
-      })
+    await writeFile(tempPath, content, 'utf8')
+    if (options.mode !== undefined) {
+      try {
+        await chmod(tempPath, options.mode)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        throw new Error(`failed to set private file permissions for ${filePath}: ${message}`, {
+          cause: error,
+        })
+      }
     }
     await rename(tempPath, filePath)
   } catch (error) {
-    // rename 失败时清理临时文件，避免在状态目录里堆积 .tmp 垃圾
     await rm(tempPath, { force: true }).catch(() => {})
     throw error
   }

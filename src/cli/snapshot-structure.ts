@@ -1,4 +1,4 @@
-import { normalizePageEpoch, toRecord } from './export-common.js'
+import { normalizePageEpoch, toRecord, buildJsonlContent } from './export-common.js'
 
 interface SnapshotFieldJsonlExportResult {
   content: string
@@ -290,8 +290,5 @@ export function buildSnapshotFieldJsonl(
   appendElementFields(records, pageEpoch, snapshot.headings, 'headings', selection)
   appendElementFields(records, pageEpoch, snapshot.buttons, 'buttons', selection)
 
-  return {
-    content: `${records.map((record) => JSON.stringify(record)).join('\n')}\n`,
-    recordCount: records.length,
-  }
+  return buildJsonlContent(records)
 }

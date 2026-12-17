@@ -1,4 +1,5 @@
 import type { CommandExecutionContext } from './command-queue.js'
+import { createCodedError } from './errors.js'
 import type {
   ErrorWithCode,
   FrameSelector,
@@ -61,11 +62,10 @@ function webmcpError(
   suggestedAction?: string,
   details?: unknown,
 ): ErrorWithCode {
-  const error = new Error(message) as ErrorWithCode
-  error.code = code
-  if (suggestedAction) error.suggestedAction = suggestedAction
-  if (details !== undefined) error.details = details
-  return error
+  return createCodedError(message, code, {
+    ...(suggestedAction ? { suggestedAction } : {}),
+    ...(details !== undefined ? { details } : {}),
+  })
 }
 
 function flattenFrames(node: FrameTreeNode, parentId: string | null = null): WebMcpFrame[] {

@@ -1,4 +1,4 @@
-import { normalizePageEpoch, toRecord } from './export-common.js'
+import { normalizePageEpoch, toRecord, buildJsonlContent } from './export-common.js'
 
 interface SnapshotJsonlExportResult {
   content: string
@@ -93,8 +93,5 @@ export function buildSnapshotJsonl(snapshot: Record<string, unknown>): SnapshotJ
   appendSnapshotGroupRecords(records, 'heading', snapshot.headings, pageEpoch)
   appendSnapshotGroupRecords(records, 'button', snapshot.buttons, pageEpoch)
 
-  return {
-    content: `${records.map((record) => JSON.stringify(record)).join('\n')}\n`,
-    recordCount: records.length,
-  }
+  return buildJsonlContent(records)
 }

@@ -4,6 +4,7 @@ import {
   resolveElementRefFrameForRefs,
   resolveTabInput,
 } from './targeting.js'
+import { createCodedError } from './errors.js'
 import { isAgentElementRef } from '../../src/core/agent-selectors.js'
 import { isRecord } from '../../src/core/record.js'
 import {
@@ -242,13 +243,15 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     if (typeof tabId !== 'number') return frameSelector
     const resolution = resolveElementRefFrameForRefs(state, tabId, collectElementRefsFromArgs(args))
     if (resolution.kind === 'conflict') {
-      const error = new Error(
+      const error = createCodedError(
         'element refs in this command were observed in different frames; one command cannot act across frames',
-      ) as ErrorWithCode
-      error.code = 'INVALID_COMMAND_ARGS'
-      error.suggestedAction =
-        'Run the action one frame at a time, pass an explicit --frame for each step, then snapshot again before retrying.'
-      error.details = { field: 'frame', reason: 'element refs resolve to different frames' }
+        'INVALID_COMMAND_ARGS',
+        {
+          suggestedAction:
+            'Run the action one frame at a time, pass an explicit --frame for each step, then snapshot again before retrying.',
+          details: { field: 'frame', reason: 'element refs resolve to different frames' },
+        },
+      )
       throw error
     }
     return resolution.kind === 'frame' ? (resolution.frame ?? 'top') : frameSelector
@@ -301,18 +304,19 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
   }
 
   function createDialogBlockedError(dialog: DialogState): ErrorWithCode {
-    const error = new Error(
+    return createCodedError(
       `page has an open ${dialog.type} dialog: ${dialog.message || '(no message)'}`,
-    ) as ErrorWithCode
-    error.code = 'MODAL_OPEN'
-    error.suggestedAction =
-      "Handle the dialog first: run 'dialog accept' to accept it, 'dialog dismiss' to dismiss it, or run 'dialog status' to inspect it."
-    error.details = {
-      type: dialog.type,
-      message: dialog.message,
-      defaultPrompt: dialog.defaultPrompt,
-    }
-    return error
+      'MODAL_OPEN',
+      {
+        suggestedAction:
+          "Handle the dialog first: run 'dialog accept' to accept it, 'dialog dismiss' to dismiss it, or run 'dialog status' to inspect it.",
+        details: {
+          type: dialog.type,
+          message: dialog.message,
+          defaultPrompt: dialog.defaultPrompt,
+        },
+      },
+    )
   }
 
   async function assertNoOpenDialog(command: string, tabTarget: TabInput): Promise<void> {

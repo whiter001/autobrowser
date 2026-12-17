@@ -1,4 +1,5 @@
 import { createToolError } from '../../src/core/tool-error.js'
+import { createCodedError } from './errors.js'
 import type {
   ErrorWithCode,
   EvaluateInTabContextOptions,
@@ -45,10 +46,10 @@ function isEvaluationContextDestroyedError(error: unknown): boolean {
 }
 
 function createEvaluationContextDestroyedError(): ErrorWithCode {
-  const error = new Error(
+  const error = createCodedError(
     'page evaluation context was destroyed by navigation or tab closure',
-  ) as ErrorWithCode
-  error.code = 'EVAL_CONTEXT_DESTROYED'
+    'EVAL_CONTEXT_DESTROYED',
+  )
   error.suggestedAction =
     "The page navigated or the tab closed, so this eval's execution context no longer exists. Run 'get url' and wait for the new page ('wait --load ...' or 'wait <selector>'), then rerun eval. Do not replay a script that may have side effects before the navigation."
   return error
@@ -58,8 +59,10 @@ function createPageEvaluationExceptionError(
   description: string,
   exceptionDetails?: { stackTrace?: { callFrames?: unknown[] } },
 ): ErrorWithCode {
-  const error = new Error(`page evaluation failed: ${description}`) as ErrorWithCode
-  error.code = 'PAGE_EVALUATION_EXCEPTION'
+  const error = createCodedError(
+    `page evaluation failed: ${description}`,
+    'PAGE_EVALUATION_EXCEPTION',
+  )
   // 解析失败发生在任何执行之前，没有运行期调用栈；有栈说明脚本已经开始执行。
   // eval 的求值路径回退用这个区分"可以换求值方式"和"绝不能重放"。
   error.hasRuntimeStack = Boolean(exceptionDetails?.stackTrace?.callFrames?.length)

@@ -6,6 +6,7 @@ import {
   type MediaScopeRoot,
 } from './media-dom.js'
 import { getPageEpoch } from './targeting.js'
+import { createCodedError } from './errors.js'
 import type {
   EvaluateInTabContext,
   EvaluateInTabContextOptions,
@@ -721,9 +722,7 @@ export function createMediaDomain({ state, evaluateInTabContext }: MediaDomainDe
     const check = () => {
       context?.throwIfCancelled()
       if (getPageEpoch(state, tabId) !== epoch) {
-        throw Object.assign(new Error('page changed during media probe'), {
-          code: 'STALE_MEDIA_STATE',
-        })
+        throw createCodedError('page changed during media probe', 'STALE_MEDIA_STATE')
       }
     }
     const before = new Set(collectNetworkCandidates(state, tabId).map((item) => item.url))
@@ -782,9 +781,10 @@ export function createMediaDomain({ state, evaluateInTabContext }: MediaDomainDe
     const assertFresh = () => {
       context?.throwIfCancelled()
       if (getPageEpoch(state, tabId) !== pageEpoch) {
-        throw Object.assign(new Error('page changed during media collection; collect again'), {
-          code: 'STALE_MEDIA_STATE',
-        })
+        throw createCodedError(
+          'page changed during media collection; collect again',
+          'STALE_MEDIA_STATE',
+        )
       }
     }
     assertFresh()

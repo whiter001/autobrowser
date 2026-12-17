@@ -10,6 +10,7 @@ import {
   PDFJS_WORKER_FILENAME,
   READ_PAGE_PDF_MAX_BYTES,
 } from '../../src/core/pdfjs-assets.js'
+import { createCodedError } from './errors.js'
 
 /** PDF 视图器在页面里暴露的最小接口；只用到取文本必需的部分。 */
 interface PdfViewerLike {
@@ -620,10 +621,10 @@ export function createPdfFeature({ browser }: PdfFeatureDependencies) {
       const src = request.frameSrc ?? ''
       const matches = frames.filter((frame) => frame.url === src)
       if (matches.length > 1) {
-        const error = new Error(
+        const error = createCodedError(
           `cannot locate the PDF frame: ${matches.length} frames share the URL ${src}`,
-        ) as Error & { code?: string; suggestedAction?: string; details?: unknown }
-        error.code = READ_PAGE_AMBIGUOUS_FRAME_CODE
+          READ_PAGE_AMBIGUOUS_FRAME_CODE,
+        )
         error.details = { url: src, frameIds: matches.map((frame) => frame.frameId) }
         error.suggestedAction =
           'Point --frame at a unique frame (or use the top-level PDF), then run read_page again; autobrowser will not guess between same-URL frames.'
@@ -643,10 +644,10 @@ export function createPdfFeature({ browser }: PdfFeatureDependencies) {
           frameUrl: viewerFrames[0]!.url,
         }
       }
-      const error = new Error(
+      const error = createCodedError(
         `cannot locate the PDF frame for ${src || '(unknown src)'}: no matching frame in the tab`,
-      ) as Error & { code?: string; suggestedAction?: string; details?: unknown }
-      error.code = READ_PAGE_PDF_UNAVAILABLE_CODE
+        READ_PAGE_PDF_UNAVAILABLE_CODE,
+      )
       error.details = { url: src || null }
       error.suggestedAction =
         'Open the PDF in a top-level tab, or point --frame at the frame that shows the PDF, then run read_page again.'
@@ -767,12 +768,10 @@ export function createPdfFeature({ browser }: PdfFeatureDependencies) {
       })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      const failure = new Error(`failed to reach the PDF viewer: ${message}`) as Error & {
-        code?: string
-        suggestedAction?: string
-        details?: unknown
-      }
-      failure.code = READ_PAGE_PDF_UNAVAILABLE_CODE
+      const failure = createCodedError(
+        `failed to reach the PDF viewer: ${message}`,
+        READ_PAGE_PDF_UNAVAILABLE_CODE,
+      )
       failure.details = { tabId: request.tabId }
       failure.suggestedAction =
         'Open the PDF directly in a top-level tab and run read_page again; autobrowser will not fall back to reading the viewer DOM as if it were the PDF.'

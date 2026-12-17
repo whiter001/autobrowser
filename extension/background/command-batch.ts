@@ -4,10 +4,10 @@ import {
   type BatchStepCondition as SharedBatchStepCondition,
 } from '../../src/core/batch.js'
 import { isRecord } from '../../src/core/record.js'
-import { serializeCommandFailure, type SerializedCommandError } from './errors.js'
+import { createCodedError, serializeCommandFailure, type SerializedCommandError } from './errors.js'
 import type { CommandExecutionContext } from './command-queue.js'
 import { readBooleanArg, readNumberArg } from './command-router-context.js'
-import type { CommandArgs, ErrorWithCode } from './types.js'
+import type { CommandArgs } from './types.js'
 
 /** batch 步骤的条件：引用前置步骤的结果，再按 path/谓词匹配 */
 type BatchStepCondition = SharedBatchStepCondition
@@ -396,15 +396,17 @@ export function createBatchCommandHandler(executeCommand: BatchCommandExecutor) 
             retried,
             options,
           )
-          const batchError = new Error(
+          const batchError = createCodedError(
             `batch step ${index + 1} failed: ${step.command}`,
-          ) as ErrorWithCode
-          batchError.code = 'BATCH_STEP_FAILED'
-          batchError.details = {
-            steps: results,
-            failedStep: stepExecution.result,
-            summary,
-          }
+            'BATCH_STEP_FAILED',
+            {
+              details: {
+                steps: results,
+                failedStep: stepExecution.result,
+                summary,
+              },
+            },
+          )
           throw batchError
         }
 

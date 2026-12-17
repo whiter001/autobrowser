@@ -1,4 +1,5 @@
 import { tabsQuery, tabsRemove, windowsCreate } from './chrome.js'
+import { createCodedError } from './errors.js'
 import { isRecord } from '../../src/core/record.js'
 import { createToolError } from '../../src/core/tool-error.js'
 import { getPageEpoch, rememberTargetTab } from './targeting.js'
@@ -106,9 +107,9 @@ export function createCommandHandlers({
   ) {
     const action = readStringArg(args, 'action', 'locate').trim()
     if (!VALID_FIND_ACTIONS.includes(action as (typeof VALID_FIND_ACTIONS)[number])) {
-      const err = new Error(`unsupported find action: ${action}`) as ErrorWithCode
-      err.code = 'INVALID_ACTION'
-      err.suggestedAction = `Supported actions are: ${VALID_FIND_ACTIONS.join(', ')}.`
+      const err = createCodedError(`unsupported find action: ${action}`, 'INVALID_ACTION', {
+        suggestedAction: `Supported actions are: ${VALID_FIND_ACTIONS.join(', ')}.`,
+      })
       throw err
     }
     const actionValue = readStringArg(args, 'value')
@@ -773,9 +774,7 @@ export function createCommandHandlers({
       : undefined
     const mediaEpoch = readOptionalNumberArg(args, 'mediaEpoch')
     if (mediaEpoch !== undefined && mediaEpoch !== getPageEpoch(state, tabId)) {
-      throw Object.assign(new Error('media epoch changed; collect again'), {
-        code: 'STALE_MEDIA_STATE',
-      })
+      throw createCodedError('media epoch changed; collect again', 'STALE_MEDIA_STATE')
     }
     const result = await mediaDomain.list(
       tabId,

@@ -1,5 +1,6 @@
 import { getDevicePreset } from '../../src/core/devices.js'
 import { withFrameSelectorOptions } from './targeting.js'
+import { createCodedError } from './errors.js'
 import type {
   EmulationOverrides,
   EvaluateInTabContext,
@@ -456,9 +457,7 @@ export function createSessionDomain({
     const tab = await getTargetTab(tabId)
     const preset = name ? getDevicePreset(name) : null
     if (name && !preset) {
-      const error = new Error(`unknown device preset: ${name}`) as Error & { code?: string }
-      error.code = 'INVALID_DEVICE_PRESET'
-      throw error
+      throw createCodedError(`unknown device preset: ${name}`, 'INVALID_DEVICE_PRESET')
     }
     if (preset) {
       await sendDebuggerCommand(tab.id, 'Emulation.setDeviceMetricsOverride', {
