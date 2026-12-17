@@ -39,6 +39,13 @@
 - 纯视频推文的 `play()` 可能抛 `AbortError: ... video-only background media was paused to save power`，属于瞬时状态，**重试即可**（实测第 2~3 次成功）：每次间隔 ~2s，给 3~8 次；重试期间保持 `v.muted = true`，否则可能被自动播放策略拒绝。页面刚 reload 完时还可能报 `no target video`（video 节点尚未插入），同样靠重试解决。
 - `media list` 对 blob/MSE 视频打印 `no verified DOM source` 属正常：blob 本来就没有可信 DOM 源，`observedSources` 是未验证候选、不能下载，走上面的 HAR 路径。对纯视频推文返回 0 张图也属正常（该推文确实没有图）。
 
+## YouTube SABR 流与 UMP 分帧（实测结论）
+
+- YouTube WEB 播放器的 `videoplayback` 是 POST + `sabr=1`，响应 `Content-Type: application/vnd.yt-ump`；同页 `streamingData.formats[].url` 直链即使存在也会 403，`autobrowser download` 与 `network route` 都不适用于这类流。页面内 patch `window.fetch` 克隆响应取 `arrayBuffer()` 即可拿到 UMP 字节（CSP 不拦 localhost 回传）。
+- UMP 是顶层 `type varint + size varint + payload` 的 part 流，**varint 是 UMP 专有编码，不是 protobuf/LEB128**：首字节高 1 个数决定长度（0 个 → 1 字节；`10xxxxxx` → 2 字节，值 `(b0&0x3f)|(b1<<6)`；`110xxxxx` → 3 字节，`(b0&0x1f)|(b1<<5)|(b2<<13)`；`1110xxxx` → 4 字节，低 4 位加后续 3 字节分别左移 4/12/20；`11110xxx` → 5 字节，后 4 字节小端 u32）。误用 LEB128 会把 2 字节 `B5 53`（UMP 值 5365）读成 10677，随后在 MEDIA 后失去同步。
+- 关键 part：20 `MEDIA_HEADER`（`MediaHeader` protobuf，含 `headerId`/视频 id/`itag` 等）；21 `MEDIA`（payload 开头是一个 UMP varint `headerId`，紧随的是不透明媒体字节，**内部不再有 part 头**；`size` 包含该 `headerId` varint）；22 `MEDIA_END`（通常 1 字节 `headerId`）。
+- 同一响应的 part 连续排列，`MEDIA_HEADER` 后的 `MEDIA` 按 payload 里的 `headerId` 归属；同一 `headerId` 的媒体字节按顺序拼接即得到 WebM 分片（首片从 EBML `1A 45 DF A3` 开始，后续片以 `1F 43 B6 75` Segment 开头），再按 `itag` 分轨（如 251=Opus 音频、243=VP9 视频）与 init 片段一起封装。2026-12-17 实测 `watch?v=fKXGv7gpxPk` 的 7 个响应可从首字节连续解析到末尾，无 partial part。
+
 ## HLS 与传输边界
 
 - HLS：`download <master.m3u8> <output.mp4> --quality best|worst|720|720p --concurrency 4`。自动下载最佳音视频轨并本地合并，FFmpeg/FFprobe 只读本地文件，不直接访问 CDN；本机需安装这两个工具。
