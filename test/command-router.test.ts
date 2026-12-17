@@ -5,8 +5,26 @@ import {
   invalidatePageRefs,
   recordElementRefFrame,
 } from '../extension/background/targeting.js'
-import type { DialogState, ExtensionState } from '../extension/background/types.js'
-import { stub } from './test-doubles.js'
+import type {
+  DownloadsDomain,
+  FileTransferDomain,
+  InitScriptDomain,
+  MediaDomain,
+  NetworkDomain,
+  PageInputDomain,
+  PageObserveDomain,
+  SessionDomain,
+  TracingDomain,
+  VideoDomain,
+  WebMcpDomain,
+} from '../extension/background/command-domains.js'
+import type {
+  DialogState,
+  ExtensionState,
+  SendDebuggerCommand,
+  TabInput,
+} from '../extension/background/types.js'
+import { stub, stubDomain } from './test-doubles.js'
 
 /** 路由测试只构造了部分 state；targeting helper 只需要 targeting，用共享替身补齐类型并保留同一引用。 */
 function asExtensionState(state: {
@@ -15,6 +33,10 @@ function asExtensionState(state: {
   return stub<ExtensionState>({
     targeting: stub<ExtensionState['targeting']>(state.targeting),
   })
+}
+
+function asTabInput(value: unknown): TabInput {
+  return value as TabInput
 }
 
 // tab-target 命令的元数据：mock getTargetTab 返回 { id: 1 }，无 url/title
@@ -139,389 +161,401 @@ export function createMinimalRouter(overrides?: {
   const addScriptCalls: Array<{ source: string; options?: Record<string, unknown> }> = []
   const extensionEnabledCalls: Array<{ extensionId: string; enabled: boolean }> = []
 
-  const state = {
-    targeting: {
+  const state = stub<ExtensionState>({
+    targeting: stub<ExtensionState['targeting']>({
       targetTabId: null as number | null,
       tabIdsByHandle: new Map<string, number>(),
       tabHandles: new Map<number, string>(),
       selectedFrames: new Map<number, string>(),
       pageEpochs: new Map<number, number>(),
-    },
-    session: {
+    }),
+    session: stub<ExtensionState['session']>({
       dialogs: new Map<number, DialogState>(),
-      lastDialog: null as Record<string, unknown> | null,
-      consoleMessages: [] as unknown[],
-      pageErrors: [] as unknown[],
-      emulation: new Map<number, Record<string, unknown>>(),
-      actionLog: [] as Array<Record<string, unknown>>,
+      lastDialog: null,
+      consoleMessages: [],
+      pageErrors: [],
+      emulation: new Map(),
+      actionLog: [],
       autoSnapshot: false,
-    },
-  }
+    }),
+  })
 
-  const router = createCommandRouter({
-    state,
-    extensionControl: {
-      info: async () => ({
-        extensionId: 'test-extension',
-        version: '0.1.3',
-        buildTime: null,
-        commit: null,
-        userAgent: 'test-browser',
-      }),
-      list: async () => [],
-      reload: (extensionId?: string) =>
-        extensionId
-          ? { id: extensionId, reloaded: true as const, installType: 'development' as const }
-          : { reloading: true as const, reconnectExpected: true as const },
-      reconnect: () => ({ reconnecting: true, reconnectExpected: true }),
-      setEnabled: async (extensionId: string, enabled: boolean) => {
-        extensionEnabledCalls.push({ extensionId, enabled })
-        return { id: extensionId, enabled }
+  const router = createCommandRouter(
+    stub<Parameters<typeof createCommandRouter>[0]>({
+      state,
+      extensionControl: {
+        info: async () => ({
+          extensionId: 'test-extension',
+          version: '0.1.3',
+          buildTime: null,
+          commit: null,
+          userAgent: 'test-browser',
+        }),
+        list: async () => [],
+        reload: (extensionId?: string) =>
+          extensionId
+            ? { id: extensionId, reloaded: true as const, installType: 'development' as const }
+            : { reloading: true as const, reconnectExpected: true as const },
+        reconnect: () => ({ reconnecting: true, reconnectExpected: true }),
+        setEnabled: async (extensionId: string, enabled: boolean) => {
+          extensionEnabledCalls.push({ extensionId, enabled })
+          return { id: extensionId, enabled }
+        },
       },
-    },
-    pageInput: {
-      navigateTo:
-        overrides?.navigateTo ??
-        (async (tabId: unknown, url: string) => {
-          navigateCalls.push({ tabId, url })
-          if (url.startsWith('chrome://')) {
-            const error = new Error('cannot access chrome:// and edge:// urls') as Error & {
-              code?: string
+      pageInput: stubDomain<PageInputDomain>({
+        navigateTo:
+          overrides?.navigateTo ??
+          (async (tabId: unknown, url: string) => {
+            navigateCalls.push({ tabId, url })
+            if (url.startsWith('chrome://')) {
+              const error = new Error('cannot access chrome:// and edge:// urls') as Error & {
+                code?: string
+              }
+              error.code = 'EXTENSION_COMMAND_ERROR'
+              throw error
             }
-            error.code = 'EXTENSION_COMMAND_ERROR'
+            return { navigated: true, url }
+          }),
+        evaluateScript: async (
+          tabId: unknown,
+          script: unknown,
+          _frame: unknown,
+          _timeout: unknown,
+          _element: unknown,
+          maxResultBytes?: number,
+          options?: unknown,
+        ) => {
+          evalCalls.push({ tabId, script, maxResultBytes, options })
+          if (overrides?.evaluateScript) return overrides.evaluateScript(tabId, script)
+          return undefined
+        },
+        generateLocator: async (...args: unknown[]) => {
+          elementToolCalls.push({ method: 'locator', args })
+        },
+        highlightElement: async (...args: unknown[]) => {
+          elementToolCalls.push({ method: 'highlight', args })
+        },
+        clickSelector: async (_tabId: unknown, selector: unknown, frame?: unknown) => {
+          clickCalls.push({ tabId: _tabId, selector })
+          if (overrides?.clickSelector) return overrides.clickSelector(_tabId, selector, frame)
+          // 模拟元素缺失时带引导字段的错误，验证 batch 错误序列化不丢字段
+          if (selector === '#missing') {
+            const error = new Error(`element not found: ${selector}`) as Error & {
+              code?: string
+              suggestedAction?: string
+              ref?: string
+            }
+            error.code = 'ELEMENT_NOT_FOUND'
+            error.suggestedAction = 'check the selector and selected frame'
+            error.ref = String(selector)
             throw error
           }
-          return { navigated: true, url }
-        }),
-      evaluateScript: async (
-        tabId: unknown,
-        script: unknown,
-        _frame: unknown,
-        _timeout: unknown,
-        _element: unknown,
-        maxResultBytes?: number,
-        options?: unknown,
-      ) => {
-        evalCalls.push({ tabId, script, maxResultBytes, options })
-        if (overrides?.evaluateScript) return overrides.evaluateScript(tabId, script)
-        return undefined
-      },
-      generateLocator: async (...args: unknown[]) => {
-        elementToolCalls.push({ method: 'locator', args })
-      },
-      highlightElement: async (...args: unknown[]) => {
-        elementToolCalls.push({ method: 'highlight', args })
-      },
-      clickSelector: async (_tabId: unknown, selector: unknown, frame?: unknown) => {
-        clickCalls.push({ tabId: _tabId, selector })
-        if (overrides?.clickSelector) return overrides.clickSelector(_tabId, selector, frame)
-        // 模拟元素缺失时带引导字段的错误，验证 batch 错误序列化不丢字段
-        if (selector === '#missing') {
-          const error = new Error(`element not found: ${selector}`) as Error & {
-            code?: string
-            suggestedAction?: string
-            ref?: string
+          return { found: true, selector }
+        },
+        doubleClickSelector: async () => undefined,
+        fillSelector: async () => undefined,
+        fillFields: async (_tabId: unknown, fields: unknown) => {
+          fillFieldsCalls.push({ tabId: _tabId, fields })
+          if (overrides?.fillFields) return overrides.fillFields(_tabId, fields)
+          return {
+            results: (fields as Array<{ selector: string }>).map((field) => ({
+              selector: field.selector,
+              ok: true,
+            })),
+            succeeded: Array.isArray(fields) ? fields.length : 0,
+            failed: 0,
           }
-          error.code = 'ELEMENT_NOT_FOUND'
-          error.suggestedAction = 'check the selector and selected frame'
-          error.ref = String(selector)
-          throw error
-        }
-        return { found: true, selector }
-      },
-      doubleClickSelector: async () => undefined,
-      fillSelector: async () => undefined,
-      fillFields: async (_tabId: unknown, fields: unknown) => {
-        fillFieldsCalls.push({ tabId: _tabId, fields })
-        if (overrides?.fillFields) return overrides.fillFields(_tabId, fields)
-        return {
-          results: (fields as Array<{ selector: string }>).map((field) => ({
-            selector: field.selector,
-            ok: true,
-          })),
-          succeeded: Array.isArray(fields) ? fields.length : 0,
-          failed: 0,
-        }
-      },
-      typeIntoSelector: async (
-        _tabId: unknown,
-        selector: unknown,
-        value: unknown,
-        _frame: unknown,
-        submit?: unknown,
-      ) => {
-        typeCalls.push({ tabId: _tabId, selector, value, submit })
-        if (overrides?.typeIntoSelector) return overrides.typeIntoSelector(_tabId, selector)
-        return { found: true, selector, typed: true, ...(submit ? { submitted: true } : {}) }
-      },
-      hoverElement: async () => undefined,
-      pressKey: async () => undefined,
-      insertTextSequentially: async () => undefined,
-      insertTextOnce: async () => undefined,
-      keyDownOnly: async () => undefined,
-      keyUpOnly: async () => undefined,
-      focusElement: async () => undefined,
-      selectOption: async () => undefined,
-      checkElement: async () => undefined,
-      scrollElement: async () => undefined,
-      scrollIntoViewSelector: async () => undefined,
-      dragElement: async () => undefined,
-      dropData: async (...args: unknown[]) => {
-        dropCalls.push({ args })
-      },
-      mouseMove: async (...args: unknown[]) => {
-        mouseCalls.push({ method: 'move', args })
-      },
-      mouseButton: async (...args: unknown[]) => {
-        mouseCalls.push({ method: 'button', args })
-      },
-      mouseWheel: async (...args: unknown[]) => {
-        mouseCalls.push({ method: 'wheel', args })
-      },
-      uploadFiles: async () => undefined,
-      navigateBack: async () => undefined,
-      navigateForward: async () => undefined,
-      reloadPage: async () => undefined,
-      switchToFrame: async (tabId: number, selector: string) => {
-        if (['top', 'main', 'default'].includes(selector))
-          state.targeting.selectedFrames.delete(tabId)
-        else state.targeting.selectedFrames.set(tabId, selector)
-        return { found: true }
-      },
-      checkIsState: async () => undefined,
-      getAttribute: async () => ({ value: undefined }),
-    } as never,
-    pageObserve: {
-      snapshotTab: async (tabId: unknown, frameSelector: unknown, options?: unknown) => {
-        snapshotCalls.push({ tabId, frameSelector, options })
-        if (overrides?.snapshotTab) return overrides.snapshotTab(tabId, frameSelector, options)
-        return { snapshotId: `snapshot-${snapshotCalls.length}` }
-      },
-      collectFeed: async (tabId: unknown, options: unknown, frameSelector: unknown) => {
-        feedCalls.push({ tabId, options, frameSelector })
-        return {
-          pageEpoch: 1,
-          selector: 'article',
-          limit: 30,
-          dedupe: 'url',
-          maxScrolls: 20,
-          pauseMs: 900,
-          stallRounds: 3,
-          scrolls: 0,
-          stopReason: 'stalled',
-          count: 0,
-          items: [],
-        }
-      },
-      captureScreenshot: async (tabId: unknown, options: unknown) => {
-        screenshotCalls.push({ tabId, options })
-        return { captured: true }
-      },
-      findSemanticTarget:
-        overrides?.findSemanticTarget ??
-        (async () => ({ match: null, reason: 'not used in test' })),
-      searchPageText: async (tabId: unknown, options: unknown, frameSelector: unknown) => {
-        searchCalls.push({ tabId, options, frameSelector })
-        return {
-          pageEpoch: 1,
-          query: '',
-          regex: false,
-          pattern: '',
-          context: 3,
-          limit: 20,
-          readyState: 'complete',
-          totalMatches: 0,
-          returned: 0,
-          truncated: false,
-          windows: [],
-        }
-      },
-      waitWithTimeout: async (_tabId: unknown, ms: number) => {
-        waitTimeoutCalls.push(ms)
-      },
-      waitForSelectorState: async (
-        _tabId: unknown,
-        selector: unknown,
-        state: unknown,
-        timeout: unknown,
-        frame: unknown,
-      ) => {
-        waitSelectorCalls.push({ selector, state, timeout })
-        await overrides?.waitSelector?.(_tabId, frame)
-        return {
-          waited: true,
-          condition: 'selector-stable',
-          selector,
-          state,
-        }
-      },
-      waitForUrl: async (_tabId: unknown, url: unknown, timeout: unknown) => {
-        waitUrlCalls.push({ url, timeout })
-        return { waited: true, condition: 'url', url }
-      },
-      waitForText: async (
-        _tabId: unknown,
-        text: unknown,
-        _timeout: unknown,
-        _frame: unknown,
-        gone?: unknown,
-      ) => {
-        waitTextCalls.push({ text, gone })
-        return { waited: true, condition: gone ? 'text-gone' : 'text', text }
-      },
-      waitForLoadEvent: async () => undefined,
-      waitForNetworkIdle: async () => undefined,
-      waitForExpression: async () => undefined,
-    } as never,
-    session: {
-      getDialogStatus: () => ({}),
-      getDialogAutoAccept: () => true,
-      setDialogAutoAccept: (enabled: boolean) => ({ autoAccept: enabled }),
-      handleDialog: async () => undefined,
-      cookiesGet: async (tabId: unknown, filters: unknown) => {
-        cookieGetCalls.push({ tabId, filters })
-      },
-      cookiesSet: async () => undefined,
-      cookiesClear: async () => undefined,
-      cookiesDelete: async (_tabId: unknown, name: string) => ({ deleted: 1, name }),
-      storageGet: async () => undefined,
-      storageSet: async () => undefined,
-      storageDelete: async (_tabId: unknown, key: string, _frame: unknown, session: boolean) => ({
-        key,
-        deleted: true,
-        session,
+        },
+        typeIntoSelector: async (
+          _tabId: unknown,
+          selector: unknown,
+          value: unknown,
+          _frame: unknown,
+          submit?: unknown,
+        ) => {
+          typeCalls.push({ tabId: _tabId, selector, value, submit })
+          if (overrides?.typeIntoSelector) return overrides.typeIntoSelector(_tabId, selector)
+          return { found: true, selector, typed: true, ...(submit ? { submitted: true } : {}) }
+        },
+        hoverElement: async () => undefined,
+        pressKey: async () => undefined,
+        insertTextSequentially: async () => undefined,
+        insertTextOnce: async () => undefined,
+        keyDownOnly: async () => undefined,
+        keyUpOnly: async () => undefined,
+        focusElement: async () => undefined,
+        selectOption: async () => undefined,
+        checkElement: async () => undefined,
+        scrollElement: async () => undefined,
+        scrollIntoViewSelector: async () => undefined,
+        dragElement: async () => undefined,
+        dropData: async (...args: unknown[]) => {
+          dropCalls.push({ args })
+        },
+        mouseMove: async (...args: unknown[]) => {
+          mouseCalls.push({ method: 'move', args })
+        },
+        mouseButton: async (...args: unknown[]) => {
+          mouseCalls.push({ method: 'button', args })
+        },
+        mouseWheel: async (...args: unknown[]) => {
+          mouseCalls.push({ method: 'wheel', args })
+        },
+        uploadFiles: async () => undefined,
+        navigateBack: async () => undefined,
+        navigateForward: async () => undefined,
+        reloadPage: async () => undefined,
+        switchToFrame: async (tabId: number, selector: string) => {
+          if (['top', 'main', 'default'].includes(selector))
+            state.targeting.selectedFrames.delete(tabId)
+          else state.targeting.selectedFrames.set(tabId, selector)
+          return { found: true }
+        },
+        checkIsState: async () => undefined,
+        getAttribute: async () => ({ value: undefined }),
       }),
-      storageClear: async () => undefined,
-      setViewport: async () => undefined,
-      setOffline: async () => undefined,
-      setHeaders: async () => undefined,
-      setGeo: async () => undefined,
-      setMedia: async () => undefined,
-      setPermission: async (_tabId: unknown, name: string, reset: boolean) => ({
-        permission: name,
-        setting: reset ? 'default' : 'granted',
+      pageObserve: stubDomain<PageObserveDomain>({
+        snapshotTab: async (tabId: unknown, frameSelector: unknown, options?: unknown) => {
+          snapshotCalls.push({ tabId, frameSelector, options })
+          if (overrides?.snapshotTab) return overrides.snapshotTab(tabId, frameSelector, options)
+          return { snapshotId: `snapshot-${snapshotCalls.length}` }
+        },
+        collectFeed: async (tabId: unknown, options: unknown, frameSelector: unknown) => {
+          feedCalls.push({ tabId, options, frameSelector })
+          return {
+            pageEpoch: 1,
+            selector: 'article',
+            limit: 30,
+            dedupe: 'url',
+            maxScrolls: 20,
+            pauseMs: 900,
+            stallRounds: 3,
+            scrolls: 0,
+            stopReason: 'stalled',
+            count: 0,
+            items: [],
+          }
+        },
+        captureScreenshot: async (tabId: unknown, options: unknown) => {
+          screenshotCalls.push({ tabId, options })
+          return { captured: true }
+        },
+        findSemanticTarget:
+          overrides?.findSemanticTarget ??
+          (async () => ({ match: null, reason: 'not used in test' })),
+        searchPageText: async (tabId: unknown, options: unknown, frameSelector: unknown) => {
+          searchCalls.push({ tabId, options, frameSelector })
+          return {
+            pageEpoch: 1,
+            query: '',
+            regex: false,
+            pattern: '',
+            context: 3,
+            limit: 20,
+            readyState: 'complete',
+            totalMatches: 0,
+            returned: 0,
+            truncated: false,
+            windows: [],
+          }
+        },
+        waitWithTimeout: async (_tabId: unknown, ms: number) => {
+          waitTimeoutCalls.push(ms)
+        },
+        waitForSelectorState: async (
+          _tabId: unknown,
+          selector: unknown,
+          state: unknown,
+          timeout: unknown,
+          frame: unknown,
+        ) => {
+          waitSelectorCalls.push({ selector, state, timeout })
+          await overrides?.waitSelector?.(_tabId, frame)
+          return {
+            waited: true,
+            condition: 'selector-stable',
+            selector,
+            state,
+          }
+        },
+        waitForUrl: async (_tabId: unknown, url: unknown, timeout: unknown) => {
+          waitUrlCalls.push({ url, timeout })
+          return { waited: true, condition: 'url', url }
+        },
+        waitForText: async (
+          _tabId: unknown,
+          text: unknown,
+          _timeout: unknown,
+          _frame: unknown,
+          gone?: unknown,
+        ) => {
+          waitTextCalls.push({ text, gone })
+          return { waited: true, condition: gone ? 'text-gone' : 'text', text }
+        },
+        waitForLoadEvent: async () => undefined,
+        waitForNetworkIdle: async () => undefined,
+        waitForExpression: async () => undefined,
       }),
-      setUserAgent: async (_tabId: unknown, userAgent: string | null) => ({ userAgent }),
-      setTimezone: async (_tabId: unknown, timezone: string | null) => ({ timezone }),
-      setLocale: async (_tabId: unknown, locale: string | null) => ({ locale }),
-      generatePdf: async () => undefined,
-      clipboardRead: async () => undefined,
-      clipboardWrite: async () => undefined,
-      saveState: async () => undefined,
-      loadState: async () => undefined,
-      loadStateByName: async () => undefined,
-    } as never,
-    network: {
-      routeRequest: async (_tabId: unknown, url: string, options: unknown) => ({
-        route: { id: 'route_1', pattern: url, ...(options as Record<string, unknown>) },
-        routes: [],
+      session: stubDomain<SessionDomain>({
+        getDialogStatus: () => ({}),
+        getDialogAutoAccept: () => true,
+        setDialogAutoAccept: (enabled: boolean) => ({ autoAccept: enabled }),
+        handleDialog: async () => undefined,
+        cookiesGet: async (tabId: unknown, filters: unknown) => {
+          cookieGetCalls.push({ tabId, filters })
+        },
+        cookiesSet: async () => undefined,
+        cookiesClear: async () => undefined,
+        cookiesDelete: async (_tabId: unknown, name: string) => ({ deleted: 1, name }),
+        storageGet: async () => undefined,
+        storageSet: async () => undefined,
+        storageDelete: async (_tabId: unknown, key: string, _frame: unknown, session: boolean) => ({
+          key,
+          deleted: true,
+          session,
+        }),
+        storageClear: async () => undefined,
+        setViewport: async () => undefined,
+        setOffline: async () => undefined,
+        setHeaders: async () => undefined,
+        setGeo: async () => undefined,
+        setMedia: async () => undefined,
+        setPermission: async (_tabId: unknown, name: string, reset: boolean) => ({
+          permission: name,
+          setting: reset ? 'default' : 'granted',
+        }),
+        setUserAgent: async (_tabId: unknown, userAgent: string | null) => ({ userAgent }),
+        setTimezone: async (_tabId: unknown, timezone: string | null) => ({ timezone }),
+        setLocale: async (_tabId: unknown, locale: string | null) => ({ locale }),
+        generatePdf: async () => undefined,
+        clipboardRead: async () => undefined,
+        clipboardWrite: async () => undefined,
+        saveState: async () => undefined,
+        loadState: async () => undefined,
+        loadStateByName: async () => undefined,
       }),
-      unrouteRequest: async () => undefined,
-      listRoutes: () => ({ routes: [{ id: 'route_1', pattern: '**/api/*', abort: true }] }),
-      listRequests: (args: Record<string, unknown>) => {
-        listRequestsCalls.push(args)
-        return {}
+      network: stubDomain<NetworkDomain>({
+        routeRequest: async (_tabId: unknown, url: string, options: unknown) => ({
+          route: { id: 'route_1', pattern: url, ...(options as Record<string, unknown>) },
+          routes: [],
+        }),
+        unrouteRequest: async () => undefined,
+        listRoutes: () => ({ routes: [{ id: 'route_1', pattern: '**/api/*', abort: true }] }),
+        listRequests: (args: Record<string, unknown>) => {
+          listRequestsCalls.push(args)
+          return {}
+        },
+        getRequestDetail: overrides?.getRequestDetail ?? (() => ({})),
+        startHar: async () => undefined,
+        stopHar: overrides?.stopHar ?? (() => undefined),
+      }),
+      downloads: stubDomain<DownloadsDomain>({
+        listDownloads: (...args: unknown[]) => {
+          downloadsCalls.push({ method: 'list', args })
+          return {
+            downloads: [],
+            total: 0,
+            pagination: singlePageInfo(0),
+          }
+        },
+        clearDownloads: () => {
+          downloadsCalls.push({ method: 'clear', args: [] })
+          return { cleared: 0 }
+        },
+      }),
+      mediaDomain: {
+        list: stub<MediaDomain['list']>(overrides?.mediaList ?? (async () => ({ media: [] }))),
       },
-      getRequestDetail: overrides?.getRequestDetail ?? (() => ({})),
-      startHar: async () => undefined,
-      stopHar: overrides?.stopHar ?? (() => undefined),
-    } as never,
-    downloads: {
-      listDownloads: (...args: unknown[]) => {
-        downloadsCalls.push({ method: 'list', args })
-        return {
-          downloads: [],
-          total: 0,
-          pagination: singlePageInfo(0),
-        }
-      },
-      clearDownloads: () => {
-        downloadsCalls.push({ method: 'clear', args: [] })
-        return { cleared: 0 }
-      },
-    } as never,
-    mediaDomain: { list: overrides?.mediaList ?? (async () => ({ media: [] })) },
-    fileTransfer: { download: overrides?.download ?? (async () => ({})) },
-    initScripts: {
-      addScript: async (source: string, options?: Record<string, unknown>) => {
-        addScriptCalls.push({ source, options })
-        return {
-          script: { id: 'script_1', preview: source },
-          scripts: [{ id: 'script_1', preview: source }],
-        }
-      },
-      listScripts: () => ({ scripts: [{ id: 'script_1', preview: 'window.x = 1' }] }),
-      removeScript: async (id: string) => ({ removed: id, scripts: [] }),
-      removeAllScripts: async () => ({ removed: ['script_1'], scripts: [] }),
-    } as never,
-    tracing: {
-      start: async (tabId: unknown) => {
-        tracingCalls.push({ action: 'start', tabId })
-        return { recording: true }
-      },
-      status: async (tabId: unknown) => {
-        tracingCalls.push({ action: 'status', tabId })
-        return { recording: false }
-      },
-      stop: async (tabId: unknown) => {
-        tracingCalls.push({ action: 'stop', tabId })
-        return { recording: false, data: '{"events":[]}', base64Encoded: false }
-      },
-    },
-    video: {
-      start: async (...args: unknown[]) => {
-        videoCalls.push({ action: 'start', args })
-        return { recording: true }
-      },
-      status: async (...args: unknown[]) => {
-        videoCalls.push({ action: 'status', args })
-        return { recording: true }
-      },
-      stop: async (...args: unknown[]) => {
-        videoCalls.push({ action: 'stop', args })
-        return { recording: false, data: 'VklERU8=', chapters: [] }
-      },
-      chapter: async (...args: unknown[]) => {
-        videoCalls.push({ action: 'chapter', args })
-        return { added: true }
-      },
-      showActions: async (...args: unknown[]) => {
-        videoCalls.push({ action: 'show-actions', args })
-        return { showActions: true }
-      },
-      hideActions: async (...args: unknown[]) => {
-        videoCalls.push({ action: 'hide-actions', args })
-        return { showActions: false }
-      },
-      handleAction: async (...args: unknown[]) => {
-        videoCalls.push({ action: 'handle-action', args })
-      },
-    },
-    webmcp: {
-      list: async (...args: unknown[]) => {
-        webmcpCalls.push({ action: 'list', args })
-        return { tools: [], untrusted: true }
-      },
-      call: async (...args: unknown[]) => {
-        webmcpCalls.push({ action: 'call', args })
-        return { result: {}, untrusted: true }
-      },
-    },
-    listTabs: (overrides?.listTabs ?? (async () => [])) as never,
-    getTargetTab: (overrides?.getTargetTab ?? (async () => ({ id: 1 }))) as never,
-    createTab: overrides?.createTab,
-    commandQueueStorage: overrides?.commandQueueStorage,
-    sendDebuggerCommand: async (
-      tabId: number,
-      method: string,
-      params?: Record<string, unknown>,
-    ) => {
-      cdpCalls.push({ tabId, method, params })
-      if (overrides?.sendDebuggerCommand)
-        return await overrides.sendDebuggerCommand(tabId, method, params)
-      return { answered: true }
-    },
-  } as never)
+      fileTransfer: stub<FileTransferDomain>({
+        download: stub<FileTransferDomain['download']>(overrides?.download ?? (async () => ({}))),
+      }),
+      initScripts: stubDomain<InitScriptDomain>({
+        addScript: async (source: string, options?: Record<string, unknown>) => {
+          addScriptCalls.push({ source, options })
+          return {
+            script: { id: 'script_1', preview: source },
+            scripts: [{ id: 'script_1', preview: source }],
+          }
+        },
+        listScripts: () => ({ scripts: [{ id: 'script_1', preview: 'window.x = 1' }] }),
+        removeScript: async (id: string) => ({ removed: id, scripts: [] }),
+        removeAllScripts: async () => ({ removed: ['script_1'], scripts: [] }),
+      }),
+      tracing: stubDomain<TracingDomain>({
+        start: async (tabId: unknown) => {
+          tracingCalls.push({ action: 'start', tabId })
+          return { recording: true }
+        },
+        status: async (tabId: unknown) => {
+          tracingCalls.push({ action: 'status', tabId })
+          return { recording: false }
+        },
+        stop: async (tabId: unknown) => {
+          tracingCalls.push({ action: 'stop', tabId })
+          return { recording: false, data: '{"events":[]}', base64Encoded: false }
+        },
+      }),
+      video: stubDomain<VideoDomain>({
+        start: async (...args: unknown[]) => {
+          videoCalls.push({ action: 'start', args })
+          return { recording: true }
+        },
+        status: async (...args: unknown[]) => {
+          videoCalls.push({ action: 'status', args })
+          return { recording: true }
+        },
+        stop: async (...args: unknown[]) => {
+          videoCalls.push({ action: 'stop', args })
+          return { recording: false, data: 'VklERU8=', chapters: [] }
+        },
+        chapter: async (...args: unknown[]) => {
+          videoCalls.push({ action: 'chapter', args })
+          return { added: true }
+        },
+        showActions: async (...args: unknown[]) => {
+          videoCalls.push({ action: 'show-actions', args })
+          return { showActions: true }
+        },
+        hideActions: async (...args: unknown[]) => {
+          videoCalls.push({ action: 'hide-actions', args })
+          return { showActions: false }
+        },
+        handleAction: async (...args: unknown[]) => {
+          videoCalls.push({ action: 'handle-action', args })
+        },
+      }),
+      webmcp: stubDomain<WebMcpDomain>({
+        list: async (...args: unknown[]) => {
+          webmcpCalls.push({ action: 'list', args })
+          return { tools: [], untrusted: true }
+        },
+        call: async (...args: unknown[]) => {
+          webmcpCalls.push({ action: 'call', args })
+          return { result: {}, untrusted: true }
+        },
+      }),
+      listTabs: stub<Parameters<typeof createCommandRouter>[0]['listTabs']>(
+        overrides?.listTabs ?? (async () => []),
+      ),
+      getTargetTab: stub<Parameters<typeof createCommandRouter>[0]['getTargetTab']>(
+        overrides?.getTargetTab ?? (async () => ({ id: 1 })),
+      ),
+      createTab: overrides?.createTab
+        ? stub<NonNullable<Parameters<typeof createCommandRouter>[0]['createTab']>>(
+            overrides.createTab,
+          )
+        : undefined,
+      commandQueueStorage: overrides?.commandQueueStorage,
+      sendDebuggerCommand: stub<SendDebuggerCommand>(
+        async (tabId: number, method: string, params?: Record<string, unknown>) => {
+          cdpCalls.push({ tabId, method, params })
+          if (overrides?.sendDebuggerCommand)
+            return await overrides.sendDebuggerCommand(tabId, method, params)
+          return { answered: true }
+        },
+      ),
+    }),
+  )
 
   return {
     router,
@@ -2466,7 +2500,7 @@ describe('command target pinning', () => {
     // 真正判定"已失效"的是浏览器侧的 tab 存在性校验，这里用同一个契约模拟。
     const { router, state, clickCalls } = createMinimalRouter({
       clickSelector: async (tabId?: unknown) => {
-        if (tabId === 99) throw createStaleTabHandleError(tabId as never)
+        if (tabId === 99) throw createStaleTabHandleError(asTabInput(tabId))
         return { clicked: true }
       },
     })

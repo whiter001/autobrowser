@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createTracingDomain } from '../extension/background/tracing.js'
+import type { SendDebuggerCommand } from '../extension/background/types.js'
+import { stub, stubTab } from './test-doubles.js'
 
 function createHarness(
   chunks: Array<{ data: string; eof?: boolean; base64Encoded?: boolean }>,
@@ -10,20 +12,18 @@ function createHarness(
   let domain: ReturnType<typeof createTracingDomain>
   domain = createTracingDomain(
     {
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendDebuggerCommand: async (
-        _tab: number,
-        method: string,
-        params?: Record<string, unknown>,
-      ) => {
-        calls.push({ method, params })
-        if (method === 'Tracing.end')
-          domain.handleEvent({ tabId: 1 }, 'Tracing.tracingComplete', {
-            stream: 'trace-stream',
-          })
-        if (method === 'IO.read') return (pendingChunks.shift() || { data: '', eof: true }) as never
-        return undefined as never
-      },
+      getTargetTab: async () => stubTab(1),
+      sendDebuggerCommand: stub<SendDebuggerCommand>(
+        async (_tab: number, method: string, params?: Record<string, unknown>) => {
+          calls.push({ method, params })
+          if (method === 'Tracing.end')
+            domain.handleEvent({ tabId: 1 }, 'Tracing.tracingComplete', {
+              stream: 'trace-stream',
+            })
+          if (method === 'IO.read') return pendingChunks.shift() || { data: '', eof: true }
+          return undefined
+        },
+      ),
     },
     maxBytes,
   )
@@ -77,12 +77,12 @@ describe('CDP tracing', () => {
     const calls: Array<string> = []
     let domain: ReturnType<typeof createTracingDomain>
     domain = createTracingDomain({
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendDebuggerCommand: async (_tab: number, method: string) => {
+      getTargetTab: async () => stubTab(1),
+      sendDebuggerCommand: stub<SendDebuggerCommand>(async (_tab: number, method: string) => {
         calls.push(method)
         if (method === 'Tracing.end') domain.handleDetach(1)
-        return chunks.shift() as never
-      },
+        return chunks.shift()
+      }),
     })
     await domain.start(1)
     await expect(domain.stop(1)).rejects.toMatchObject({ code: 'TRACING_DETACHED' })

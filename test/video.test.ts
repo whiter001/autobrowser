@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { createVideoDomain } from '../extension/background/video.js'
+import { stub, stubTab } from './test-doubles.js'
 
 function createVideoHarness(bytes = 4) {
   const messages: Array<Record<string, unknown>> = []
@@ -8,11 +9,13 @@ function createVideoHarness(bytes = 4) {
     | ((result: { tabId: number; data: string; bytes: number; mimeType: string }) => void)
     | undefined
   const domain = createVideoDomain({
-    getTargetTab: async () => ({ id: 1 }) as never,
-    evaluateInTabContext: async (_tab: unknown, source: string, options: unknown) => {
-      expressions.push({ source, options })
-      return { value: undefined } as never
-    },
+    getTargetTab: async () => stubTab(1),
+    evaluateInTabContext: stub<Parameters<typeof createVideoDomain>[0]['evaluateInTabContext']>(
+      async (_tab: unknown, source: string, options: unknown) => {
+        expressions.push({ source, options })
+        return { value: undefined }
+      },
+    ),
     browser: {
       getMediaStreamId: async () => 'stream-id',
       ensureOffscreen: async () => {},

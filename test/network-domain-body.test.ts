@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import { createNetworkDomain } from '../extension/background/network.js'
 import { createExtensionState } from '../extension/background/state.js'
+import { stubDebuggerCommand, stubTab } from './test-doubles.js'
 
 describe('network body scheduler', () => {
   function harness() {
@@ -14,8 +15,8 @@ describe('network body scheduler', () => {
     const stored: Record<string, unknown> = {}
     const network = createNetworkDomain({
       state,
-      getTargetTab: async (tabId) => ({ id: Number(tabId || 1) }) as never,
-      sendDebuggerCommand: async () => ({}) as never,
+      getTargetTab: async (tabId) => stubTab(Number(tabId || 1)),
+      sendDebuggerCommand: stubDebuggerCommand({}),
       sendRawDebuggerCommand: async <TResult = unknown>(
         tabId: number,
         method: string,

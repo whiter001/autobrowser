@@ -4,6 +4,21 @@ import { createExtensionState } from '../extension/background/state.js'
 import { createDebuggerCommandSender } from '../extension/background/debugger-command.js'
 import { createPageEvaluation } from '../extension/background/page-evaluation.js'
 import { createOperationContext } from '../extension/background/operation-context.js'
+import type { PageInputDependencies } from '../extension/background/page-input-context.js'
+import type {
+  EvaluateInTabContext,
+  GetFrameExecutionContext,
+  ResolveElementSelectorForTab,
+  ResolveFrameTarget,
+  SendDebuggerCommand,
+} from '../extension/background/types.js'
+import {
+  stub,
+  stubDebuggerCommand,
+  stubGetFrameExecutionContext,
+  stubResolveFrameTarget,
+  stubTab,
+} from './test-doubles.js'
 
 function inputGate() {
   let release!: () => void
@@ -19,7 +34,7 @@ function createProductionDispatchInput(stage: string, cancel: () => void = () =>
   const calls: Array<{ method: string; params: Record<string, unknown> }> = []
   let lookups = 0
   let attaches = 0
-  const getFrameExecutionContext = async () => {
+  const getFrameExecutionContext = stub<GetFrameExecutionContext>(async () => {
     lookups++
     if ((stage === 'frame' && lookups === 1) || (stage === 'retry-frame' && lookups === 2)) {
       entered.release()
@@ -31,7 +46,7 @@ function createProductionDispatchInput(stage: string, cancel: () => void = () =>
       worldFromCache: true,
       worldCacheKey: '1:f',
     }
-  }
+  })
   const ensureDebuggerAttached = async () => {
     attaches++
     if ((stage === 'attach' && attaches === 1) || (stage === 'retry-attach' && attaches === 2)) {
@@ -61,7 +76,7 @@ function createProductionDispatchInput(stage: string, cancel: () => void = () =>
   }
   const { sendDebuggerCommand } = createDebuggerCommandSender({
     ensureDebuggerAttached,
-    sendRawDebuggerCommand: sendRawDebuggerCommand as never,
+    sendRawDebuggerCommand: stub<SendDebuggerCommand>(sendRawDebuggerCommand),
   })
   const production: Pick<
     Parameters<typeof createPageInputDomain>[0],
@@ -69,18 +84,19 @@ function createProductionDispatchInput(stage: string, cancel: () => void = () =>
   > = {
     sendDebuggerCommand,
     ...createPageEvaluation({
-      getFrameExecutionContext: getFrameExecutionContext as never,
+      getFrameExecutionContext,
       sendDebuggerCommand,
       clearWorldContext: () => {},
     }),
   }
   const pageInput = createPageInputDomain({
     state: createExtensionState(1),
-    getTargetTab: async () => ({ id: 1 }) as never,
-    resolveElementSelectorForTab: async (_tab, selector) =>
-      ({ tab: { id: 1 }, resolvedSelector: selector }) as never,
-    resolveFrameTarget: async () => ({}) as never,
-    getFrameExecutionContext: getFrameExecutionContext as never,
+    getTargetTab: async () => stubTab(1),
+    resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+      async (_tab: unknown, selector: string) => ({ tab: { id: 1 }, resolvedSelector: selector }),
+    ),
+    resolveFrameTarget: stubResolveFrameTarget({}),
+    getFrameExecutionContext,
     ...production,
   })
   return { pageInput, calls, entered, gate, production, lookups: () => lookups }
@@ -158,18 +174,16 @@ describe('production evaluate and debugger dispatch cancellation gates', () => {
   test('distinguishes invalid CSS selectors from JavaScript syntax errors', async () => {
     const evaluateWithException = async (description: string) => {
       const { evaluateInTabContext } = createPageEvaluation({
-        getFrameExecutionContext: async () =>
-          ({
-            tab: { id: 1 },
-            executionContextId: 1,
-            worldFromCache: false,
-            worldCacheKey: null,
-          }) as never,
-        sendDebuggerCommand: async () =>
-          ({
-            result: {},
-            exceptionDetails: { exception: { description } },
-          }) as never,
+        getFrameExecutionContext: stubGetFrameExecutionContext({
+          tab: stubTab(1),
+          executionContextId: 1,
+          worldFromCache: false,
+          worldCacheKey: null,
+        }),
+        sendDebuggerCommand: stub<SendDebuggerCommand>(async () => ({
+          result: {},
+          exceptionDetails: { exception: { description } },
+        })),
         clearWorldContext: () => {},
       })
       return evaluateInTabContext(1, 'document.querySelectorAll("invalid")')
@@ -194,16 +208,15 @@ describe('production evaluate and debugger dispatch cancellation gates', () => {
   test('maps navigation-destroyed evaluation contexts to a dedicated error', async () => {
     const evaluateWithTransportError = async (message: string) => {
       const { evaluateInTabContext } = createPageEvaluation({
-        getFrameExecutionContext: async () =>
-          ({
-            tab: { id: 1 },
-            executionContextId: null,
-            worldFromCache: false,
-            worldCacheKey: null,
-          }) as never,
-        sendDebuggerCommand: async () => {
+        getFrameExecutionContext: stubGetFrameExecutionContext({
+          tab: stubTab(1),
+          executionContextId: null,
+          worldFromCache: false,
+          worldCacheKey: null,
+        }),
+        sendDebuggerCommand: stub<SendDebuggerCommand>(async () => {
           throw new Error(message)
-        },
+        }),
         clearWorldContext: () => {},
       })
       return evaluateInTabContext(1, '1 + 1')
@@ -228,23 +241,25 @@ describe('production evaluate and debugger dispatch cancellation gates', () => {
     const cleared: string[] = []
     let lookups = 0
     const { evaluateInTabContext } = createPageEvaluation({
-      getFrameExecutionContext: async () => {
+      getFrameExecutionContext: stub<GetFrameExecutionContext>(async () => {
         lookups++
         return {
           tab: { id: 1 },
           executionContextId: lookups,
           worldFromCache: lookups === 1,
           worldCacheKey: '1:frame',
-        } as never
-      },
-      sendDebuggerCommand: async (_tabId, _method, params) => {
-        calls.push({
-          expression: String((params as { expression?: string }).expression),
-          contextId: (params as { contextId?: number }).contextId,
-        })
-        if (calls.length === 1) throw new Error('Cannot find context with specified id')
-        return { result: { value: 42 } } as never
-      },
+        }
+      }),
+      sendDebuggerCommand: stub<SendDebuggerCommand>(
+        async (_tabId: number, _method: string, params: Record<string, unknown>) => {
+          calls.push({
+            expression: String((params as { expression?: string }).expression),
+            contextId: (params as { contextId?: number }).contextId,
+          })
+          if (calls.length === 1) throw new Error('Cannot find context with specified id')
+          return { result: { value: 42 } }
+        },
+      ),
       clearWorldContext: (key) => cleared.push(key),
     })
 
@@ -258,17 +273,16 @@ describe('production evaluate and debugger dispatch cancellation gates', () => {
   test('maps a repeated stale isolated world failure after the retry', async () => {
     let calls = 0
     const { evaluateInTabContext } = createPageEvaluation({
-      getFrameExecutionContext: async () =>
-        ({
-          tab: { id: 1 },
-          executionContextId: 1,
-          worldFromCache: true,
-          worldCacheKey: '1:frame',
-        }) as never,
-      sendDebuggerCommand: async () => {
+      getFrameExecutionContext: stubGetFrameExecutionContext({
+        tab: stubTab(1),
+        executionContextId: 1,
+        worldFromCache: true,
+        worldCacheKey: '1:frame',
+      }),
+      sendDebuggerCommand: stub<SendDebuggerCommand>(async () => {
         calls++
         throw new Error('Cannot find context with specified id')
-      },
+      }),
       clearWorldContext: () => {},
     })
 
@@ -281,18 +295,17 @@ describe('production evaluate and debugger dispatch cancellation gates', () => {
   test('a hung Runtime.evaluate returns EVALUATION_TIMEOUT and terminates exactly once', async () => {
     const calls: string[] = []
     const { evaluateInTabContext } = createPageEvaluation({
-      getFrameExecutionContext: async () =>
-        ({
-          tab: { id: 1 },
-          executionContextId: 1,
-          worldFromCache: false,
-          worldCacheKey: null,
-        }) as never,
-      sendDebuggerCommand: async (_tabId, method) => {
+      getFrameExecutionContext: stubGetFrameExecutionContext({
+        tab: stubTab(1),
+        executionContextId: 1,
+        worldFromCache: false,
+        worldCacheKey: null,
+      }),
+      sendDebuggerCommand: stub<SendDebuggerCommand>(async (_tabId: number, method: string) => {
         calls.push(method)
         // evaluate 与 terminateExecution 都永不回执：看门狗不能等 terminate 完成
         return await new Promise<never>(() => {})
-      },
+      }),
       clearWorldContext: () => {},
     })
 
@@ -315,17 +328,16 @@ describe('production evaluate and debugger dispatch cancellation gates', () => {
   test('a hung evaluate without terminateOnTimeout rejects but never terminates page JS', async () => {
     const calls: string[] = []
     const { evaluateInTabContext } = createPageEvaluation({
-      getFrameExecutionContext: async () =>
-        ({
-          tab: { id: 1 },
-          executionContextId: 1,
-          worldFromCache: false,
-          worldCacheKey: null,
-        }) as never,
-      sendDebuggerCommand: async (_tabId, method) => {
+      getFrameExecutionContext: stubGetFrameExecutionContext({
+        tab: stubTab(1),
+        executionContextId: 1,
+        worldFromCache: false,
+        worldCacheKey: null,
+      }),
+      sendDebuggerCommand: stub<SendDebuggerCommand>(async (_tabId: number, method: string) => {
         calls.push(method)
         return await new Promise<never>(() => {})
-      },
+      }),
       clearWorldContext: () => {},
     })
 
@@ -342,17 +354,16 @@ describe('production evaluate and debugger dispatch cancellation gates', () => {
   test('a normally completed eval never sends Runtime.terminateExecution', async () => {
     const calls: string[] = []
     const { evaluateInTabContext } = createPageEvaluation({
-      getFrameExecutionContext: async () =>
-        ({
-          tab: { id: 1 },
-          executionContextId: 1,
-          worldFromCache: false,
-          worldCacheKey: null,
-        }) as never,
-      sendDebuggerCommand: async (_tabId, method) => {
+      getFrameExecutionContext: stubGetFrameExecutionContext({
+        tab: stubTab(1),
+        executionContextId: 1,
+        worldFromCache: false,
+        worldCacheKey: null,
+      }),
+      sendDebuggerCommand: stub<SendDebuggerCommand>(async (_tabId: number, method: string) => {
         calls.push(method)
-        return { result: { value: 42 } } as never
-      },
+        return { result: { value: 42 } }
+      }),
       clearWorldContext: () => {},
     })
 
@@ -365,17 +376,16 @@ describe('production evaluate and debugger dispatch cancellation gates', () => {
   test('a non-timeout eval failure never sends Runtime.terminateExecution', async () => {
     const calls: string[] = []
     const { evaluateInTabContext } = createPageEvaluation({
-      getFrameExecutionContext: async () =>
-        ({
-          tab: { id: 1 },
-          executionContextId: 1,
-          worldFromCache: false,
-          worldCacheKey: null,
-        }) as never,
-      sendDebuggerCommand: async (_tabId, method) => {
+      getFrameExecutionContext: stubGetFrameExecutionContext({
+        tab: stubTab(1),
+        executionContextId: 1,
+        worldFromCache: false,
+        worldCacheKey: null,
+      }),
+      sendDebuggerCommand: stub<SendDebuggerCommand>(async (_tabId: number, method: string) => {
         calls.push(method)
         throw new Error('boom')
-      },
+      }),
       clearWorldContext: () => {},
     })
 
@@ -388,22 +398,22 @@ describe('production evaluate and debugger dispatch cancellation gates', () => {
     let evaluations = 0
     let lookups = 0
     const { evaluateInTabContext } = createPageEvaluation({
-      getFrameExecutionContext: async () => {
+      getFrameExecutionContext: stub<GetFrameExecutionContext>(async () => {
         lookups++
         return {
           tab: { id: 1 },
           executionContextId: lookups,
           worldFromCache: true,
           worldCacheKey: '1:frame',
-        } as never
-      },
-      sendDebuggerCommand: async (_tabId, method) => {
+        }
+      }),
+      sendDebuggerCommand: stub<SendDebuggerCommand>(async (_tabId: number, method: string) => {
         calls.push(method)
         if (method === 'Runtime.terminateExecution') return await new Promise<never>(() => {})
         evaluations++
         if (evaluations === 1) throw new Error('Cannot find context with specified id')
         return await new Promise<never>(() => {})
-      },
+      }),
       clearWorldContext: () => {},
     })
 
@@ -449,8 +459,13 @@ return eval(${JSON.stringify(script)}) })()`
   const runInPageScope = (expression: string) => globalThis.eval(expression)
   // 编译检查桩：compiles=false 模拟脚本含顶层 await/return，classic script 编译不过
   const compileMock = (compiles: boolean) => ({
-    getFrameExecutionContext: async () => ({ tab: { id: 1 }, executionContextId: null }),
-    sendDebuggerCommand: async () => (compiles ? {} : { exceptionDetails: {} }),
+    getFrameExecutionContext: stubGetFrameExecutionContext({
+      tab: stubTab(1),
+      executionContextId: null,
+    }),
+    sendDebuggerCommand: stub<SendDebuggerCommand>(async () =>
+      compiles ? {} : { exceptionDetails: {} },
+    ),
   })
   // 解析失败没有运行期调用栈（hasRuntimeStack=false），运行期异常有栈（=true）
   const parseError = (message: string) =>
@@ -467,26 +482,28 @@ return eval(${JSON.stringify(script)}) })()`
     evaluate: (callIndex: number) => unknown,
     compilesAsClassic: boolean,
   ) => ({
-    evaluateInTabContext: async (
-      _tabId: unknown,
-      expression: string,
-      options?: Record<string, unknown>,
-    ) => {
-      calls.push({ expression, options })
-      return await evaluate(calls.length - 1)
-    },
+    evaluateInTabContext: stub<EvaluateInTabContext>(
+      async (_tabId: unknown, expression: string, options?: Record<string, unknown>) => {
+        calls.push({ expression, options })
+        return await evaluate(calls.length - 1)
+      },
+    ),
     ...compileMock(compilesAsClassic),
   })
 
   test('returns the completion value of a simple expression through the isolated wrapper', async () => {
     let expression = ''
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      evaluateInTabContext: async (_tabId: unknown, source: string) => {
-        expression = source
-        return { value: runInPageScope(source) } as never
-      },
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, source: string) => {
+            expression = source
+            return { value: runInPageScope(source) }
+          },
+        ),
+      }),
+    )
 
     await expect(pageInput.evaluateScript(1, '6 * 7', null)).resolves.toBe(42)
     expect(expression.endsWith(isolated('6 * 7'))).toBe(true)
@@ -494,13 +511,17 @@ return eval(${JSON.stringify(script)}) })()`
 
   test('reruns a top-level const script without leaking declarations into the page global', async () => {
     let expression = ''
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      evaluateInTabContext: async (_tabId: unknown, source: string) => {
-        expression = source
-        return { value: runInPageScope(source) } as never
-      },
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, source: string) => {
+            expression = source
+            return { value: runInPageScope(source) }
+          },
+        ),
+      }),
+    )
     const script =
       'const collected = [1, 2, 3]; var total = collected.length; function pick() { return total }; pick()'
 
@@ -515,17 +536,19 @@ return eval(${JSON.stringify(script)}) })()`
   test('retries an illegal top-level return as an async IIFE', async () => {
     const calls: Array<{ expression: string; options?: Record<string, unknown> }> = []
     const script = 'return { ok: true }'
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      ...evalHarness(
-        calls,
-        (callIndex) => {
-          if (callIndex <= 1) throw parseError('Illegal return statement')
-          return { value: { ok: true } }
-        },
-        false,
-      ),
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        ...evalHarness(
+          calls,
+          (callIndex) => {
+            if (callIndex <= 1) throw parseError('Illegal return statement')
+            return { value: { ok: true } }
+          },
+          false,
+        ),
+      }),
+    )
 
     await expect(pageInput.evaluateScript(1, script, null)).resolves.toEqual({ ok: true })
     // direct eval → replMode（同样不接受顶层 return）→ async IIFE
@@ -538,18 +561,20 @@ return eval(${JSON.stringify(script)}) })()`
   test('falls back to async IIFE when a script mixes top-level await and return', async () => {
     const calls: Array<{ expression: string; options?: Record<string, unknown> }> = []
     const script = 'const result = await Promise.resolve(42);\nreturn result'
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      ...evalHarness(
-        calls,
-        (callIndex) => {
-          if (callIndex === 0) throw parseError('await is only valid in async functions')
-          if (callIndex === 1) throw parseError('Illegal return statement')
-          return { value: 42 }
-        },
-        false,
-      ),
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        ...evalHarness(
+          calls,
+          (callIndex) => {
+            if (callIndex === 0) throw parseError('await is only valid in async functions')
+            if (callIndex === 1) throw parseError('Illegal return statement')
+            return { value: 42 }
+          },
+          false,
+        ),
+      }),
+    )
 
     await expect(pageInput.evaluateScript(1, script, null)).resolves.toBe(42)
     expect(calls).toHaveLength(3)
@@ -559,17 +584,19 @@ return eval(${JSON.stringify(script)}) })()`
   test('retries top-level await as a replMode evaluation that keeps the completion value', async () => {
     const calls: Array<{ expression: string; options?: Record<string, unknown> }> = []
     const script = 'const result = await Promise.resolve(42);\nresult'
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      ...evalHarness(
-        calls,
-        (callIndex) => {
-          if (callIndex === 0) throw parseError('await is only valid in async functions')
-          return { value: 42 }
-        },
-        false,
-      ),
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        ...evalHarness(
+          calls,
+          (callIndex) => {
+            if (callIndex === 0) throw parseError('await is only valid in async functions')
+            return { value: 42 }
+          },
+          false,
+        ),
+      }),
+    )
 
     await expect(pageInput.evaluateScript(1, script, null)).resolves.toBe(42)
     expect(calls).toHaveLength(2)
@@ -583,17 +610,19 @@ return eval(${JSON.stringify(script)}) })()`
   test('falls back to replMode when a nested top-level await breaks the direct eval parse', async () => {
     const calls: Array<{ expression: string; options?: Record<string, unknown> }> = []
     const script = 'const body = await (await fetch("/api")).text();\nbody'
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      ...evalHarness(
-        calls,
-        (callIndex) => {
-          if (callIndex === 0) throw parseError('missing ) after argument list')
-          return { value: 'ok' }
-        },
-        false,
-      ),
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        ...evalHarness(
+          calls,
+          (callIndex) => {
+            if (callIndex === 0) throw parseError('missing ) after argument list')
+            return { value: 'ok' }
+          },
+          false,
+        ),
+      }),
+    )
 
     await expect(pageInput.evaluateScript(1, script, null)).resolves.toBe('ok')
     expect(calls).toHaveLength(2)
@@ -605,18 +634,20 @@ return eval(${JSON.stringify(script)}) })()`
     const calls: Array<{ expression: string; options?: Record<string, unknown> }> = []
     const script =
       'const r = await Promise.resolve(1);\nthrow new SyntaxError("Illegal return statement")'
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      ...evalHarness(
-        calls,
-        (callIndex) => {
-          if (callIndex === 0) throw parseError('await is only valid in async functions')
-          // replMode 编译通过，但脚本运行期抛出与解析器同款的 SyntaxError
-          throw runtimeError('Illegal return statement')
-        },
-        false,
-      ),
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        ...evalHarness(
+          calls,
+          (callIndex) => {
+            if (callIndex === 0) throw parseError('await is only valid in async functions')
+            // replMode 编译通过，但脚本运行期抛出与解析器同款的 SyntaxError
+            throw runtimeError('Illegal return statement')
+          },
+          false,
+        ),
+      }),
+    )
 
     await expect(pageInput.evaluateScript(1, script, null)).rejects.toThrow(
       'Illegal return statement',
@@ -628,21 +659,24 @@ return eval(${JSON.stringify(script)}) })()`
 
   test('uses executionContextId for the compile check in an isolated world', async () => {
     const compileParams: Array<Record<string, unknown>> = []
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      evaluateInTabContext: async () => {
-        throw parseError('await is only valid in async functions')
-      },
-      getFrameExecutionContext: async () => ({ tab: { id: 1 }, executionContextId: 9 }),
-      sendDebuggerCommand: async (
-        _tabId: unknown,
-        _method: string,
-        params: Record<string, unknown>,
-      ) => {
-        compileParams.push(params)
-        return { exceptionDetails: {} }
-      },
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => {
+          throw parseError('await is only valid in async functions')
+        }),
+        getFrameExecutionContext: stubGetFrameExecutionContext({
+          tab: stubTab(1),
+          executionContextId: 9,
+        }),
+        sendDebuggerCommand: stub<SendDebuggerCommand>(
+          async (_tabId: unknown, _method: string, params: Record<string, unknown>) => {
+            compileParams.push(params)
+            return { exceptionDetails: {} }
+          },
+        ),
+      }),
+    )
 
     await expect(pageInput.evaluateScript(1, 'await Promise.resolve(1)', null)).rejects.toThrow()
     // Runtime.compileScript 的上下文参数是 executionContextId，不是 Runtime.evaluate 的 contextId
@@ -653,16 +687,20 @@ return eval(${JSON.stringify(script)}) })()`
 
   test('does not retry scripts after a runtime SyntaxError', async () => {
     const expressions: string[] = []
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        expressions.push(expression)
-        throw new Error(
-          'page evaluation failed: SyntaxError: Unexpected token i in JSON at position 0',
-        )
-      },
-      ...compileMock(true),
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            expressions.push(expression)
+            throw new Error(
+              'page evaluation failed: SyntaxError: Unexpected token i in JSON at position 0',
+            )
+          },
+        ),
+        ...compileMock(true),
+      }),
+    )
 
     await expect(pageInput.evaluateScript(1, 'JSON.parse("{")', null)).rejects.toThrow(
       'Unexpected token i in JSON',
@@ -673,15 +711,19 @@ return eval(${JSON.stringify(script)}) })()`
 
   test('does not retry a script that throws a parser-looking SyntaxError at runtime', async () => {
     const expressions: string[] = []
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        expressions.push(expression)
-        // 脚本运行期主动抛出与解析器同款的 SyntaxError 文案
-        throw new Error('page evaluation failed: SyntaxError: missing ) after argument list')
-      },
-      ...compileMock(true),
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            expressions.push(expression)
+            // 脚本运行期主动抛出与解析器同款的 SyntaxError 文案
+            throw new Error('page evaluation failed: SyntaxError: missing ) after argument list')
+          },
+        ),
+        ...compileMock(true),
+      }),
+    )
 
     // 脚本能编译成 classic script，说明 direct eval 的失败发生在运行期，脚本已执行过
     await expect(
@@ -692,18 +734,22 @@ return eval(${JSON.stringify(script)}) })()`
 
   test('does not retry when the compile check itself fails', async () => {
     const expressions: string[] = []
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        expressions.push(expression)
-        throw new Error(
-          'page evaluation failed: SyntaxError: await is only valid in async functions and the top level bodies of modules',
-        )
-      },
-      getFrameExecutionContext: async () => {
-        throw new Error('tab is gone')
-      },
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            expressions.push(expression)
+            throw new Error(
+              'page evaluation failed: SyntaxError: await is only valid in async functions and the top level bodies of modules',
+            )
+          },
+        ),
+        getFrameExecutionContext: async () => {
+          throw new Error('tab is gone')
+        },
+      }),
+    )
 
     await expect(pageInput.evaluateScript(1, 'await Promise.resolve(1)', null)).rejects.toThrow(
       'await is only valid in async functions',
@@ -713,14 +759,18 @@ return eval(${JSON.stringify(script)}) })()`
 
   test('does not retry scripts after other evaluation errors', async () => {
     const expressions: string[] = []
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        expressions.push(expression)
-        throw new Error('page evaluation failed: ReferenceError: missing is not defined')
-      },
-      ...compileMock(true),
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            expressions.push(expression)
+            throw new Error('page evaluation failed: ReferenceError: missing is not defined')
+          },
+        ),
+        ...compileMock(true),
+      }),
+    )
 
     await expect(pageInput.evaluateScript(1, 'missing', null)).rejects.toThrow(
       'missing is not defined',
@@ -730,10 +780,12 @@ return eval(${JSON.stringify(script)}) })()`
   })
 
   test('enforces an opt-in UTF-8 result size limit without truncating', async () => {
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      evaluateInTabContext: async () => ({ value: '你好' }),
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({ value: '你好' })),
+      }),
+    )
 
     await expect(
       pageInput.evaluateScript(1, '"你好"', null, undefined, undefined, 8),
@@ -751,22 +803,28 @@ return eval(${JSON.stringify(script)}) })()`
 
   test('does not impose a result size limit by default', async () => {
     const value = 'x'.repeat(1024 * 1024)
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      evaluateInTabContext: async () => ({ value }),
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({ value })),
+      }),
+    )
 
     await expect(pageInput.evaluateScript(1, 'largeResult', null)).resolves.toBe(value)
   })
 
   test('exposes injected args to the direct eval path', async () => {
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      evaluateInTabContext: async (_tabId: unknown, source: string) => {
-        const value = runInPageScope(source)
-        return { value } as never
-      },
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, source: string) => {
+            const value = runInPageScope(source)
+            return { value }
+          },
+        ),
+      }),
+    )
 
     await expect(
       pageInput.evaluateScript(1, 'args.keyword', null, undefined, undefined, undefined, {
@@ -778,18 +836,20 @@ return eval(${JSON.stringify(script)}) })()`
   test('injects args into all three eval paths without changing the script', async () => {
     const calls: Array<{ expression: string; options?: Record<string, unknown> }> = []
     const script = 'const result = await Promise.resolve(args.keyword);\nreturn result'
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      ...evalHarness(
-        calls,
-        (callIndex) => {
-          if (callIndex === 0) throw parseError('await is only valid in async functions')
-          if (callIndex === 1) throw parseError('Illegal return statement')
-          return { value: 'shoes' }
-        },
-        false,
-      ),
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        ...evalHarness(
+          calls,
+          (callIndex) => {
+            if (callIndex === 0) throw parseError('await is only valid in async functions')
+            if (callIndex === 1) throw parseError('Illegal return statement')
+            return { value: 'shoes' }
+          },
+          false,
+        ),
+      }),
+    )
 
     await expect(
       pageInput.evaluateScript(1, script, null, undefined, undefined, undefined, {
@@ -808,14 +868,20 @@ return eval(${JSON.stringify(script)}) })()`
 
   test('passes args as the second element-function parameter', async () => {
     const expressions: string[] = []
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      resolveElementSelectorForTab: async () => ({ resolvedSelector: '#item' }),
-      evaluateInTabContext: async (_tabId: unknown, source: string) => {
-        expressions.push(source)
-        return { value: 'shoes' } as never
-      },
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(async () => ({
+          resolvedSelector: '#item',
+        })),
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, source: string) => {
+            expressions.push(source)
+            return { value: 'shoes' }
+          },
+        ),
+      }),
+    )
 
     await expect(
       pageInput.evaluateScript(
@@ -836,10 +902,12 @@ return eval(${JSON.stringify(script)}) })()`
 
   test('paginates strings by Unicode code point instead of UTF-16 units', async () => {
     const value = 'a😀b🇨🇳c'
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      evaluateInTabContext: async () => ({ value }),
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({ value })),
+      }),
+    )
 
     await expect(
       pageInput.evaluateScript(1, 'text', null, undefined, undefined, undefined, {
@@ -853,10 +921,12 @@ return eval(${JSON.stringify(script)}) })()`
   })
 
   test('paginates arrays by element and returns an empty page past the end', async () => {
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      evaluateInTabContext: async () => ({ value: [1, 2, 3] }),
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({ value: [1, 2, 3] })),
+      }),
+    )
 
     await expect(
       pageInput.evaluateScript(1, 'list', null, undefined, undefined, undefined, { offset: 1 }),
@@ -890,10 +960,12 @@ return eval(${JSON.stringify(script)}) })()`
   })
 
   test('keeps the raw result when pagination is not requested', async () => {
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      evaluateInTabContext: async () => ({ value: 'plain' }),
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({ value: 'plain' })),
+      }),
+    )
 
     await expect(
       pageInput.evaluateScript(1, 'text', null, undefined, undefined, undefined, {
@@ -903,10 +975,12 @@ return eval(${JSON.stringify(script)}) })()`
   })
 
   test('rejects pagination for non-string, non-array results', async () => {
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      evaluateInTabContext: async () => ({ value: 42 }),
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({ value: 42 })),
+      }),
+    )
 
     await expect(
       pageInput.evaluateScript(1, '6 * 7', null, undefined, undefined, undefined, { limit: 5 }),
@@ -915,10 +989,12 @@ return eval(${JSON.stringify(script)}) })()`
 
   test('measures the paginated result against maxResultBytes', async () => {
     const value = '😀'.repeat(1000)
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      evaluateInTabContext: async () => ({ value }),
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({ value })),
+      }),
+    )
 
     // 原值 4000 字节，分页后只回 5 个 code point，应该能通过 512 字节上限
     await expect(
@@ -931,13 +1007,17 @@ return eval(${JSON.stringify(script)}) })()`
 
   test('refuses to run scripts on a browser error page', async () => {
     const expressions: string[] = []
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'chrome-error://chromewebdata/' }) as never,
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        expressions.push(expression)
-        return { value: 1 }
-      },
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'chrome-error://chromewebdata/' }),
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            expressions.push(expression)
+            return { value: 1 }
+          },
+        ),
+      }),
+    )
 
     await expect(pageInput.evaluateScript(1, 'document.title', null)).rejects.toMatchObject({
       code: 'NAVIGATION_FAILED',
@@ -955,13 +1035,17 @@ return eval(${JSON.stringify(script)}) })()`
       value: { href: 'chrome-error://chromewebdata/' },
     })
     const expressions: string[] = []
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'http://127.0.0.1:1/' }) as never,
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        expressions.push(expression)
-        return { value: runInPageScope(expression) }
-      },
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'http://127.0.0.1:1/' }),
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            expressions.push(expression)
+            return { value: runInPageScope(expression) }
+          },
+        ),
+      }),
+    )
 
     try {
       await expect(
@@ -988,21 +1072,26 @@ function createCancellableContext() {
 }
 
 function createPageInput(evaluateValue: unknown) {
-  return createPageInputDomain({
-    state: createExtensionState(1),
-    getTargetTab: async () => ({ id: 1 }) as never,
-    resolveElementSelectorForTab: async (tabId: unknown, selector: unknown) =>
-      ({ tab: { id: 1 }, resolvedSelector: selector }) as never,
-    resolveFrameTarget: async () => ({}) as never,
-    getFrameExecutionContext: async () => ({}) as never,
-    evaluateInTabContext: async () =>
-      ({
+  return createPageInputDomain(
+    stub<PageInputDependencies>({
+      state: createExtensionState(1),
+      getTargetTab: async () => stubTab(1),
+      resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+        async (tabId: unknown, selector: unknown) => ({
+          tab: { id: 1 },
+          resolvedSelector: selector,
+        }),
+      ),
+      resolveFrameTarget: stubResolveFrameTarget({}),
+      getFrameExecutionContext: stubGetFrameExecutionContext({}),
+      evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({
         tab: { id: 1 },
         response: { result: undefined },
         value: evaluateValue,
-      }) as never,
-    sendDebuggerCommand: async () => undefined as never,
-  } as never)
+      })),
+      sendDebuggerCommand: stubDebuggerCommand(undefined),
+    }),
+  )
 }
 
 function expectElementNotFound(promise: Promise<unknown>, selector: string) {
@@ -1082,30 +1171,35 @@ describe('page input type with submit', () => {
       locationIndex += 1
       return value
     }
-    return createPageInputDomain({
-      state: createExtensionState(1),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async (_tabId: unknown, selector: unknown) =>
-        ({ tab: { id: 1 }, resolvedSelector: selector }) as never,
-      resolveFrameTarget: async () => ({}) as never,
-      getFrameExecutionContext: async () => ({}) as never,
-      evaluateInTabContext: async (_tabId: unknown, expression: string) =>
-        ({
-          tab: { id: 1 },
-          response: { result: undefined },
-          value: expression.includes('location.href')
-            ? nextLocation()
-            : { found: true, focused: true },
-        }) as never,
-      sendDebuggerCommand: async (
-        _tabId: unknown,
-        method: string,
-        params?: Record<string, unknown>,
-      ) => {
-        debuggerCalls.push({ method, params })
-        return undefined as never
-      },
-    } as never)
+    return createPageInputDomain(
+      stub<PageInputDependencies>({
+        state: createExtensionState(1),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+          async (_tabId: unknown, selector: unknown) => ({
+            tab: { id: 1 },
+            resolvedSelector: selector,
+          }),
+        ),
+        resolveFrameTarget: stubResolveFrameTarget({}),
+        getFrameExecutionContext: stubGetFrameExecutionContext({}),
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => ({
+            tab: { id: 1 },
+            response: { result: undefined },
+            value: expression.includes('location.href')
+              ? nextLocation()
+              : { found: true, focused: true },
+          }),
+        ),
+        sendDebuggerCommand: stub<SendDebuggerCommand>(
+          async (_tabId: unknown, method: string, params?: Record<string, unknown>) => {
+            debuggerCalls.push({ method, params })
+            return undefined
+          },
+        ),
+      }),
+    )
   }
 
   test('presses Enter after typing when submit is set', async () => {
@@ -1186,31 +1280,37 @@ describe('optional input read-back', () => {
       },
     }
     let reads = 0
-    const pageInput = createPageInputDomain({
-      state: createExtensionState(1),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () =>
-        ({ tab: { id: 1 }, resolvedSelector: '#field' }) as never,
-      resolveFrameTarget: async () => ({}) as never,
-      getFrameExecutionContext: async () => ({}) as never,
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        if (expression.includes('observedValue')) reads += 1
-        const result = executePageExpression(expression, { querySelectorAll: () => [node] })
-        return { tab: { id: 1 }, value: await result } as never
-      },
-      sendDebuggerCommand: async (_tabId: unknown, method: string) => {
-        if (mode === 'type' && method === 'Input.insertText') {
-          node.value = 'oldnew'
-          setTimeout(() => {
-            node.value = 'old'
-          }, 0)
-        }
-        if (mode === 'fill-fallback' && method === 'Input.insertText') {
-          node.value = 'new'
-        }
-        return undefined as never
-      },
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        state: createExtensionState(1),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(async () => ({
+          tab: { id: 1 },
+          resolvedSelector: '#field',
+        })),
+        resolveFrameTarget: stubResolveFrameTarget({}),
+        getFrameExecutionContext: stubGetFrameExecutionContext({}),
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            if (expression.includes('observedValue')) reads += 1
+            const result = executePageExpression(expression, { querySelectorAll: () => [node] })
+            return { tab: { id: 1 }, value: await result }
+          },
+        ),
+        sendDebuggerCommand: stub<SendDebuggerCommand>(async (_tabId: unknown, method: string) => {
+          if (mode === 'type' && method === 'Input.insertText') {
+            node.value = 'oldnew'
+            setTimeout(() => {
+              node.value = 'old'
+            }, 0)
+          }
+          if (mode === 'fill-fallback' && method === 'Input.insertText') {
+            node.value = 'new'
+          }
+          return undefined
+        }),
+      }),
+    )
     return { pageInput, getReads: () => reads }
   }
 
@@ -1317,49 +1417,53 @@ describe('Monaco page input', () => {
         this.set(type, value)
       }
     }
-    const pageInput = createPageInputDomain({
-      state: createExtensionState(1),
-      getTargetTab: async () => ({ id: 1 }),
-      resolveElementSelectorForTab: async (_tab: unknown, selector: string) => ({
-        tab: { id: 1 },
-        resolvedSelector: selector,
-      }),
-      evaluateInTabContext: async (_tab: unknown, expression: string) => ({
-        value: new Function(
-          'document',
-          'DataTransfer',
-          'ClipboardEvent',
-          'expression',
-          'return eval(expression)',
-        )(
-          doc,
-          Data,
-          class {
-            constructor(_type: string, options: object) {
-              Object.assign(this, options)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        state: createExtensionState(1),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+          async (_tab: unknown, selector: string) => ({
+            tab: { id: 1 },
+            resolvedSelector: selector,
+          }),
+        ),
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tab: unknown, expression: string) => ({
+            value: new Function(
+              'document',
+              'DataTransfer',
+              'ClipboardEvent',
+              'expression',
+              'return eval(expression)',
+            )(
+              doc,
+              Data,
+              class {
+                constructor(_type: string, options: object) {
+                  Object.assign(this, options)
+                }
+              },
+              expression,
+            ),
+          }),
+        ),
+        sendDebuggerCommand: stub<SendDebuggerCommand>(
+          async (_tab: unknown, method: string, params: Record<string, unknown>) => {
+            if (method === 'Input.dispatchKeyEvent' && params.type === 'keyDown') {
+              keys.push(`${params.modifiers}:${params.key}`)
+              if (params.key === 'a' && params.modifiers === (isMac ? 4 : 2)) selected = true
+              if (params.key === 'Backspace' && selected) model = ''
+              if (params.key === 'ArrowRight') selected = false
+            }
+            if (method === 'Input.insertText' && doc.activeElement === input) {
+              inserts.push(String(params.text))
+              model = (selected ? '' : model) + String(params.text)
+              selected = false
             }
           },
-          expression,
         ),
       }),
-      sendDebuggerCommand: async (
-        _tab: unknown,
-        method: string,
-        params: Record<string, unknown>,
-      ) => {
-        if (method === 'Input.dispatchKeyEvent' && params.type === 'keyDown') {
-          keys.push(`${params.modifiers}:${params.key}`)
-          if (params.key === 'a' && params.modifiers === (isMac ? 4 : 2)) selected = true
-          if (params.key === 'Backspace' && selected) model = ''
-          if (params.key === 'ArrowRight') selected = false
-        }
-        if (method === 'Input.insertText' && doc.activeElement === input) {
-          inserts.push(String(params.text))
-          model = (selected ? '' : model) + String(params.text)
-          selected = false
-        }
-      },
-    } as never)
+    )
     return { pageInput, keys, inserts, input, getModel: () => model }
   }
 
@@ -1450,28 +1554,31 @@ describe('Monaco page input', () => {
 describe('page input insertText chunking', () => {
   function createDebuggerInput() {
     const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
-    const pageInput = createPageInputDomain({
-      state: createExtensionState(1),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async (_tabId: unknown, selector: unknown) =>
-        ({ tab: { id: 1 }, resolvedSelector: selector }) as never,
-      resolveFrameTarget: async () => ({}) as never,
-      getFrameExecutionContext: async () => ({}) as never,
-      evaluateInTabContext: async () =>
-        ({
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        state: createExtensionState(1),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+          async (_tabId: unknown, selector: unknown) => ({
+            tab: { id: 1 },
+            resolvedSelector: selector,
+          }),
+        ),
+        resolveFrameTarget: stubResolveFrameTarget({}),
+        getFrameExecutionContext: stubGetFrameExecutionContext({}),
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({
           tab: { id: 1 },
           response: { result: undefined },
           value: { found: true, focused: true },
-        }) as never,
-      sendDebuggerCommand: async (
-        _tabId: unknown,
-        method: string,
-        params?: Record<string, unknown>,
-      ) => {
-        debuggerCalls.push({ method, params })
-        return undefined as never
-      },
-    } as never)
+        })),
+        sendDebuggerCommand: stub<SendDebuggerCommand>(
+          async (_tabId: unknown, method: string, params?: Record<string, unknown>) => {
+            debuggerCalls.push({ method, params })
+            return undefined
+          },
+        ),
+      }),
+    )
     return { pageInput, debuggerCalls }
   }
 
@@ -1540,19 +1647,27 @@ describe('page input fill by element type', () => {
     fillValue: string,
   ): Promise<{ found?: boolean; reason?: string; checked?: boolean }> {
     let capturedExpression = ''
-    const pageInput = createPageInputDomain({
-      state: createExtensionState(1),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async (_tabId: unknown, selector: unknown) =>
-        ({ tab: { id: 1 }, resolvedSelector: selector }) as never,
-      resolveFrameTarget: async () => ({}) as never,
-      getFrameExecutionContext: async () => ({}) as never,
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        capturedExpression = expression
-        return { tab: { id: 1 }, response: { result: undefined }, value: null } as never
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        state: createExtensionState(1),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+          async (_tabId: unknown, selector: unknown) => ({
+            tab: { id: 1 },
+            resolvedSelector: selector,
+          }),
+        ),
+        resolveFrameTarget: stubResolveFrameTarget({}),
+        getFrameExecutionContext: stubGetFrameExecutionContext({}),
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            capturedExpression = expression
+            return { tab: { id: 1 }, response: { result: undefined }, value: null }
+          },
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     await pageInput.fillSelector(1, '#f', fillValue, null).catch(() => undefined)
     expect(capturedExpression).toContain('applyFillValue')
@@ -1735,18 +1850,24 @@ describe('page input fill by element type', () => {
 
 describe('page input fillFields batch', () => {
   function createSequencePageInput(values: unknown[]) {
-    const pageInput = createPageInputDomain({
-      state: createExtensionState(1),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async (_tabId: unknown, selector: unknown) =>
-        ({ tab: { id: 1 }, resolvedSelector: selector }) as never,
-      resolveFrameTarget: async () => ({}) as never,
-      getFrameExecutionContext: async () => ({}) as never,
-      evaluateInTabContext: async () => {
-        return { tab: { id: 1 }, response: { result: undefined }, value: values.shift() } as never
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        state: createExtensionState(1),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+          async (_tabId: unknown, selector: unknown) => ({
+            tab: { id: 1 },
+            resolvedSelector: selector,
+          }),
+        ),
+        resolveFrameTarget: stubResolveFrameTarget({}),
+        getFrameExecutionContext: stubGetFrameExecutionContext({}),
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => {
+          return { tab: { id: 1 }, response: { result: undefined }, value: values.shift() }
+        }),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
     return { pageInput }
   }
 
@@ -1847,89 +1968,74 @@ describe('page input click CDP-first priority', () => {
 
     const pageInput = createPageInputDomain({
       state,
-      getTargetTab: async () => ({ id: 1, url: currentUrl }) as never,
-      resolveElementSelectorForTab: async () =>
-        ({ tab: { id: 1, url: initialUrl }, resolvedSelector: '#btn' }) as never,
-      resolveFrameTarget: async () => {
+      getTargetTab: async () => stubTab(1, { url: currentUrl }),
+      resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(async () => ({
+        tab: { id: 1, url: initialUrl },
+        resolvedSelector: '#btn',
+      })),
+      resolveFrameTarget: stub<ResolveFrameTarget>(async () => {
         throw new Error('unused in click tests')
-      },
+      }),
       getFrameExecutionContext: async () => {
         throw new Error('unused in click tests')
       },
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        evaluateCalls.push(expression)
-        // 模拟页面内 node.click() 触发的导航 commit（connection.ts 的 frameNavigated 递增 epoch）
-        const observedDomClick =
-          expression.includes('observation.events') && options.observedEvents?.length === 0
-        const ordinaryDomClick =
-          expression.includes('node.click()') && !expression.includes('observation.events')
-        if (options.navigates && (observedDomClick || ordinaryDomClick)) {
-          state.targeting.pageEpochs.set(1, (state.targeting.pageEpochs.get(1) || 0) + 1)
-        }
-        let value: unknown
-        if (expression.includes("Symbol.for('autobrowser.click.observation')")) {
-          const domClicked =
+      evaluateInTabContext: stub<EvaluateInTabContext>(
+        async (_tabId: unknown, expression: string) => {
+          evaluateCalls.push(expression)
+          // 模拟页面内 node.click() 触发的导航 commit（connection.ts 的 frameNavigated 递增 epoch）
+          const observedDomClick =
             expression.includes('observation.events') && options.observedEvents?.length === 0
-          value = expression.includes('observation.events')
-            ? {
-                found: true,
-                events: options.observedEvents ?? ['mousedown', 'mouseup', 'click'],
-                domClicked,
-                ...(options.antSelect && domClicked
-                  ? { antSelect: true, selectOpen: options.antSelectOpenInitially === true }
-                  : {}),
-              }
-            : { found: true }
-        } else if (options.antSelect && expression.includes('findAntSelectRoot')) {
-          // 重查展开态：按键前后的结果由不同选项控制，覆盖"其实已经展开"的分支
-          value = {
-            found: true,
-            open:
-              arrowDowns > 0
-                ? options.antSelectOpenAfterArrowDown !== false
-                : options.antSelectOpenAfterSettle === true,
+          const ordinaryDomClick =
+            expression.includes('node.click()') && !expression.includes('observation.events')
+          if (options.navigates && (observedDomClick || ordinaryDomClick)) {
+            state.targeting.pageEpochs.set(1, (state.targeting.pageEpochs.get(1) || 0) + 1)
           }
-        } else if (options.antSelect && expression.includes('input.focus()')) {
-          trace.push('focus')
-          value = { found: true, focused: true }
-        } else if (expression.includes('__autobrowserDomQuietObserver')) {
-          value = { available: true, count: 0 }
-        } else {
-          value = remainingValues.shift()
-        }
-        return { tab: { id: 1 } as never, response: { result: undefined }, value } as never
-      },
-      sendDebuggerCommand: async (
-        _tabId: number,
-        method: string,
-        params?: Record<string, unknown>,
-      ) => {
-        debuggerCalls.push({ method, params })
-        if (method === 'Input.dispatchKeyEvent') {
-          trace.push(String(params?.type))
-          if (params?.type === 'keyDown') {
-            if (options.arrowDownKeyDownError) throw options.arrowDownKeyDownError
-            arrowDowns += 1
+          let value: unknown
+          if (expression.includes("Symbol.for('autobrowser.click.observation')")) {
+            const domClicked =
+              expression.includes('observation.events') && options.observedEvents?.length === 0
+            value = expression.includes('observation.events')
+              ? {
+                  found: true,
+                  events: options.observedEvents ?? ['mousedown', 'mouseup', 'click'],
+                  domClicked,
+                  ...(options.antSelect && domClicked
+                    ? { antSelect: true, selectOpen: options.antSelectOpenInitially === true }
+                    : {}),
+                }
+              : { found: true }
+          } else if (options.antSelect && expression.includes('findAntSelectRoot')) {
+            // 重查展开态：按键前后的结果由不同选项控制，覆盖"其实已经展开"的分支
+            value = {
+              found: true,
+              open:
+                arrowDowns > 0
+                  ? options.antSelectOpenAfterArrowDown !== false
+                  : options.antSelectOpenAfterSettle === true,
+            }
+          } else if (options.antSelect && expression.includes('input.focus()')) {
+            trace.push('focus')
+            value = { found: true, focused: true }
+          } else if (expression.includes('__autobrowserDomQuietObserver')) {
+            value = { available: true, count: 0 }
+          } else {
+            value = remainingValues.shift()
           }
-        }
-        if (options.cdpError && params?.type === 'mousePressed') throw options.cdpError
-        if (options.fileResponse && method === 'Input.dispatchMouseEvent') {
-          state.network.requests.push({
-            tabId: 1,
-            resourceType: 'Document',
-            responseMimeType: 'application/epub+zip',
-            status: 200,
-            errorText: 'net::ERR_ABORTED',
-            url: 'https://example.com/book.epub',
-          })
-        }
-        if (options.delayedFileResponse && method === 'Input.dispatchMouseEvent') {
-          state.network.requests.push({
-            tabId: 1,
-            resourceType: 'Document',
-            url: 'https://example.com/dl/book',
-          })
-          setTimeout(() => {
+          return { tab: stubTab(1), response: { result: undefined }, value }
+        },
+      ),
+      sendDebuggerCommand: stub<SendDebuggerCommand>(
+        async (_tabId: number, method: string, params?: Record<string, unknown>) => {
+          debuggerCalls.push({ method, params })
+          if (method === 'Input.dispatchKeyEvent') {
+            trace.push(String(params?.type))
+            if (params?.type === 'keyDown') {
+              if (options.arrowDownKeyDownError) throw options.arrowDownKeyDownError
+              arrowDowns += 1
+            }
+          }
+          if (options.cdpError && params?.type === 'mousePressed') throw options.cdpError
+          if (options.fileResponse && method === 'Input.dispatchMouseEvent') {
             state.network.requests.push({
               tabId: 1,
               resourceType: 'Document',
@@ -1938,26 +2044,43 @@ describe('page input click CDP-first priority', () => {
               errorText: 'net::ERR_ABORTED',
               url: 'https://example.com/book.epub',
             })
-          }, 100)
-        }
-        if (options.browserDownload && method === 'Input.dispatchMouseEvent') {
-          state.session.downloads.push({
-            id: 9,
-            url: 'https://example.com/book.epub',
-            filename: '/tmp/book.epub',
-            state: 'complete',
-            bytesReceived: 100,
-            totalBytes: 100,
-            danger: '',
-            startTime: new Date().toISOString(),
-          })
-        }
-        // CDP 坐标点击后触发导航时同样递增 epoch，验证 CDP 路径的导航等待不缺失
-        if (options.navigates && method === 'Input.dispatchMouseEvent') {
-          state.targeting.pageEpochs.set(1, (state.targeting.pageEpochs.get(1) || 0) + 1)
-        }
-        return undefined as never
-      },
+          }
+          if (options.delayedFileResponse && method === 'Input.dispatchMouseEvent') {
+            state.network.requests.push({
+              tabId: 1,
+              resourceType: 'Document',
+              url: 'https://example.com/dl/book',
+            })
+            setTimeout(() => {
+              state.network.requests.push({
+                tabId: 1,
+                resourceType: 'Document',
+                responseMimeType: 'application/epub+zip',
+                status: 200,
+                errorText: 'net::ERR_ABORTED',
+                url: 'https://example.com/book.epub',
+              })
+            }, 100)
+          }
+          if (options.browserDownload && method === 'Input.dispatchMouseEvent') {
+            state.session.downloads.push({
+              id: 9,
+              url: 'https://example.com/book.epub',
+              filename: '/tmp/book.epub',
+              state: 'complete',
+              bytesReceived: 100,
+              totalBytes: 100,
+              danger: '',
+              startTime: new Date().toISOString(),
+            })
+          }
+          // CDP 坐标点击后触发导航时同样递增 epoch，验证 CDP 路径的导航等待不缺失
+          if (options.navigates && method === 'Input.dispatchMouseEvent') {
+            state.targeting.pageEpochs.set(1, (state.targeting.pageEpochs.get(1) || 0) + 1)
+          }
+          return undefined
+        },
+      ),
     })
 
     return { pageInput, state, debuggerCalls, evaluateCalls, trace }
@@ -2428,28 +2551,30 @@ describe('Monaco focus on DOM click fallback', () => {
       params?: Record<string, unknown>,
     ) => Promise<unknown>,
   ) {
-    return createPageInputDomain({
-      state: createExtensionState(9222),
-      getTargetTab: async () => ({ id: 1, url: 'https://example.test/editor' }) as never,
-      resolveElementSelectorForTab: async () =>
-        ({
+    return createPageInputDomain(
+      stub<PageInputDependencies>({
+        state: createExtensionState(9222),
+        getTargetTab: async () => stubTab(1, { url: 'https://example.test/editor' }),
+        resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(async () => ({
           tab: { id: 1, url: 'https://example.test/editor' },
           resolvedSelector: selector,
-        }) as never,
-      resolveFrameTarget: async () => {
-        throw new Error('unused in DOM click fallback tests')
-      },
-      getFrameExecutionContext: async () => {
-        throw new Error('unused in DOM click fallback tests')
-      },
-      evaluateInTabContext: async (_tabId: unknown, expression: string) =>
-        ({
-          tab: { id: 1 },
-          response: { result: undefined },
-          value: executePageExpression(expression, document),
-        }) as never,
-      sendDebuggerCommand,
-    } as never)
+        })),
+        resolveFrameTarget: stub<ResolveFrameTarget>(async () => {
+          throw new Error('unused in DOM click fallback tests')
+        }),
+        getFrameExecutionContext: async () => {
+          throw new Error('unused in DOM click fallback tests')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => ({
+            tab: { id: 1 },
+            response: { result: undefined },
+            value: executePageExpression(expression, document),
+          }),
+        ),
+        sendDebuggerCommand: stub<SendDebuggerCommand>(sendDebuggerCommand),
+      }),
+    )
   }
 
   function createMonacoHarness({ boxAvailable }: { boxAvailable: boolean }) {
@@ -2643,36 +2768,41 @@ function createExpressionInputHarness() {
   const childDocument = { querySelectorAll: () => [child, end] }
   const pageInput = createPageInputDomain({
     state,
-    getTargetTab: async () => ({ id: 1 }) as never,
-    resolveElementSelectorForTab: async (_tabId, selector) =>
-      ({ tab: { id: 1 }, resolvedSelector: selector }) as never,
-    resolveFrameTarget: async (_tabId, selector) => {
+    getTargetTab: async () => stubTab(1),
+    resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+      async (_tabId: unknown, selector: string) => ({ tab: { id: 1 }, resolvedSelector: selector }),
+    ),
+    resolveFrameTarget: stub<ResolveFrameTarget>(async (_tabId: unknown, selector: string) => {
       expect(selector).toBe('#frame')
       trace.push('resolve-frame')
-      return { left: frameLeft, top: frameTop } as never
-    },
-    getFrameExecutionContext: async () => ({}) as never,
-    evaluateInTabContext: async (_tabId, expression, options) => {
-      const requested = options?.frameSelector?.trim().toLowerCase()
-      const selected = requested || state.targeting.selectedFrames.get(1)
-      const inFrame = selected === '#frame'
-      const document = inFrame ? childDocument : topDocument
-      if (hideOnHover && expression.includes("new PointerEvent('pointerover'")) {
-        const saved = document.querySelectorAll
-        document.querySelectorAll = () => []
-        try {
-          return { value: executePageExpression(expression, document) } as never
-        } finally {
-          document.querySelectorAll = saved
+      return { left: frameLeft, top: frameTop }
+    }),
+    getFrameExecutionContext: stubGetFrameExecutionContext({}),
+    evaluateInTabContext: stub<EvaluateInTabContext>(
+      async (_tabId: unknown, expression: string, options?: { frameSelector?: string }) => {
+        const requested = options?.frameSelector?.trim().toLowerCase()
+        const selected = requested || state.targeting.selectedFrames.get(1)
+        const inFrame = selected === '#frame'
+        const document = inFrame ? childDocument : topDocument
+        if (hideOnHover && expression.includes("new PointerEvent('pointerover'")) {
+          const saved = document.querySelectorAll
+          document.querySelectorAll = () => []
+          try {
+            return { value: executePageExpression(expression, document) }
+          } finally {
+            document.querySelectorAll = saved
+          }
         }
-      }
-      return { value: executePageExpression(expression, document) } as never
-    },
-    sendDebuggerCommand: async (_tabId, method, params) => {
-      expect(method).toBe('Input.dispatchMouseEvent')
-      mouseEvents.push(params || {})
-      return undefined as never
-    },
+        return { value: executePageExpression(expression, document) }
+      },
+    ),
+    sendDebuggerCommand: stub<SendDebuggerCommand>(
+      async (_tabId: number, method: string, params?: Record<string, unknown>) => {
+        expect(method).toBe('Input.dispatchMouseEvent')
+        mouseEvents.push(params || {})
+        return undefined
+      },
+    ),
   })
   return {
     pageInput,
@@ -2766,14 +2896,21 @@ describe('contenteditable fill with complete executed expressions', () => {
     const document = { querySelectorAll: () => [editable, textarea] }
     const pageInput = createPageInputDomain({
       state: createExtensionState(9222),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async (_tabId, selector) =>
-        ({ tab: { id: 1 }, resolvedSelector: selector }) as never,
-      resolveFrameTarget: async () => ({}) as never,
-      getFrameExecutionContext: async () => ({}) as never,
-      evaluateInTabContext: async (_tabId, expression) =>
-        ({ value: executePageExpression(expression, document) }) as never,
-      sendDebuggerCommand: async () => undefined as never,
+      getTargetTab: async () => stubTab(1),
+      resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+        async (_tabId: unknown, selector: string) => ({
+          tab: { id: 1 },
+          resolvedSelector: selector,
+        }),
+      ),
+      resolveFrameTarget: stubResolveFrameTarget({}),
+      getFrameExecutionContext: stubGetFrameExecutionContext({}),
+      evaluateInTabContext: stub<EvaluateInTabContext>(
+        async (_tabId: unknown, expression: string) => ({
+          value: executePageExpression(expression, document),
+        }),
+      ),
+      sendDebuggerCommand: stubDebuggerCommand(undefined),
     })
     return { pageInput, editable, textarea, events }
   }
@@ -2795,25 +2932,31 @@ describe('contenteditable fill with complete executed expressions', () => {
     test('fillFields stops before the next field once the command is cancelled', async () => {
       const { context, cancel } = createCancellableContext()
       let evaluated = 0
-      const pageInput = createPageInputDomain({
-        state: createExtensionState(1),
-        getTargetTab: async () => ({ id: 1 }) as never,
-        resolveElementSelectorForTab: async (_tabId: unknown, selector: unknown) =>
-          ({ tab: { id: 1 }, resolvedSelector: selector }) as never,
-        resolveFrameTarget: async () => ({}) as never,
-        getFrameExecutionContext: async () => ({}) as never,
-        evaluateInTabContext: async () => {
-          evaluated += 1
-          // 第二个字段填充途中被取消：它已经发出，之后的字段不能再继续
-          if (evaluated === 2) cancel()
-          return {
-            tab: { id: 1 },
-            response: { result: undefined },
-            value: { found: true },
-          } as never
-        },
-        sendDebuggerCommand: async () => undefined as never,
-      } as never)
+      const pageInput = createPageInputDomain(
+        stub<PageInputDependencies>({
+          state: createExtensionState(1),
+          getTargetTab: async () => stubTab(1),
+          resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+            async (_tabId: unknown, selector: unknown) => ({
+              tab: { id: 1 },
+              resolvedSelector: selector,
+            }),
+          ),
+          resolveFrameTarget: stubResolveFrameTarget({}),
+          getFrameExecutionContext: stubGetFrameExecutionContext({}),
+          evaluateInTabContext: stub<EvaluateInTabContext>(async () => {
+            evaluated += 1
+            // 第二个字段填充途中被取消：它已经发出，之后的字段不能再继续
+            if (evaluated === 2) cancel()
+            return {
+              tab: { id: 1 },
+              response: { result: undefined },
+              value: { found: true },
+            }
+          }),
+          sendDebuggerCommand: stubDebuggerCommand(undefined),
+        }),
+      )
 
       await expect(
         pageInput.fillFields(
@@ -2835,26 +2978,33 @@ describe('contenteditable fill with complete executed expressions', () => {
     test('stops sending insertText chunks after the command is cancelled', async () => {
       const { context, cancel } = createCancellableContext()
       const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
-      const pageInput = createPageInputDomain({
-        state: createExtensionState(1),
-        getTargetTab: async () => ({ id: 1 }) as never,
-        resolveElementSelectorForTab: async (_tabId: unknown, selector: unknown) =>
-          ({ tab: { id: 1 }, resolvedSelector: selector }) as never,
-        resolveFrameTarget: async () => ({}) as never,
-        getFrameExecutionContext: async () => ({}) as never,
-        evaluateInTabContext: async () =>
-          ({ tab: { id: 1 }, response: { result: undefined }, value: { found: true } }) as never,
-        sendDebuggerCommand: async (
-          _tabId: unknown,
-          method: string,
-          params?: Record<string, unknown>,
-        ) => {
-          debuggerCalls.push({ method, params })
-          // 第一块输入发出后命令被取消
-          if (method === 'Input.insertText') cancel()
-          return undefined as never
-        },
-      } as never)
+      const pageInput = createPageInputDomain(
+        stub<PageInputDependencies>({
+          state: createExtensionState(1),
+          getTargetTab: async () => stubTab(1),
+          resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+            async (_tabId: unknown, selector: unknown) => ({
+              tab: { id: 1 },
+              resolvedSelector: selector,
+            }),
+          ),
+          resolveFrameTarget: stubResolveFrameTarget({}),
+          getFrameExecutionContext: stubGetFrameExecutionContext({}),
+          evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({
+            tab: { id: 1 },
+            response: { result: undefined },
+            value: { found: true },
+          })),
+          sendDebuggerCommand: stub<SendDebuggerCommand>(
+            async (_tabId: unknown, method: string, params?: Record<string, unknown>) => {
+              debuggerCalls.push({ method, params })
+              // 第一块输入发出后命令被取消
+              if (method === 'Input.insertText') cancel()
+              return undefined
+            },
+          ),
+        }),
+      )
 
       await expect(
         pageInput.insertTextSequentially(1, 'a'.repeat(120), context),
@@ -2870,31 +3020,35 @@ describe('contenteditable fill with complete executed expressions', () => {
       debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }>,
       focusGate: Promise<void>,
     ) {
-      return createPageInputDomain({
-        state: createExtensionState(1),
-        getTargetTab: async () => ({ id: 1 }) as never,
-        resolveElementSelectorForTab: async (_tabId: unknown, selector: unknown) =>
-          ({ tab: { id: 1 }, resolvedSelector: selector }) as never,
-        resolveFrameTarget: async () => ({}) as never,
-        getFrameExecutionContext: async () => ({}) as never,
-        evaluateInTabContext: async () => {
-          // focus 是 type 的第一步，等待期间调用方取消命令
-          await focusGate
-          return {
-            tab: { id: 1 },
-            response: { result: undefined },
-            value: { found: true },
-          } as never
-        },
-        sendDebuggerCommand: async (
-          _tabId: unknown,
-          method: string,
-          params?: Record<string, unknown>,
-        ) => {
-          debuggerCalls.push({ method, params })
-          return undefined as never
-        },
-      } as never)
+      return createPageInputDomain(
+        stub<PageInputDependencies>({
+          state: createExtensionState(1),
+          getTargetTab: async () => stubTab(1),
+          resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+            async (_tabId: unknown, selector: unknown) => ({
+              tab: { id: 1 },
+              resolvedSelector: selector,
+            }),
+          ),
+          resolveFrameTarget: stubResolveFrameTarget({}),
+          getFrameExecutionContext: stubGetFrameExecutionContext({}),
+          evaluateInTabContext: stub<EvaluateInTabContext>(async () => {
+            // focus 是 type 的第一步，等待期间调用方取消命令
+            await focusGate
+            return {
+              tab: { id: 1 },
+              response: { result: undefined },
+              value: { found: true },
+            }
+          }),
+          sendDebuggerCommand: stub<SendDebuggerCommand>(
+            async (_tabId: unknown, method: string, params?: Record<string, unknown>) => {
+              debuggerCalls.push({ method, params })
+              return undefined
+            },
+          ),
+        }),
+      )
     }
 
     test('emits no insertText and no Enter once the command is cancelled while focusing', async () => {
@@ -2943,24 +3097,30 @@ describe('page input cancellation keeps side effects out', () => {
       releaseSelector = resolve
     })
     const evaluateCalls: string[] = []
-    const pageInput = createPageInputDomain({
-      state: createExtensionState(1),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async (_tabId: unknown, selector: unknown) => {
-        // 元素解析期间命令被取消：后续的 scrollIntoView/坐标测量都不该发出
-        await selectorGate
-        return { tab: { id: 1 }, resolvedSelector: selector } as never
-      },
-      resolveFrameTarget: async () => ({}) as never,
-      getFrameExecutionContext: async () => ({}) as never,
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        evaluateCalls.push(expression)
-        return { tab: { id: 1 }, response: { result: undefined }, value: { x: 1, y: 2 } } as never
-      },
-      sendDebuggerCommand: async () => {
-        throw new Error('no input event should be dispatched')
-      },
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        state: createExtensionState(1),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+          async (_tabId: unknown, selector: unknown) => {
+            // 元素解析期间命令被取消：后续的 scrollIntoView/坐标测量都不该发出
+            await selectorGate
+            return { tab: { id: 1 }, resolvedSelector: selector }
+          },
+        ),
+        resolveFrameTarget: stubResolveFrameTarget({}),
+        getFrameExecutionContext: stubGetFrameExecutionContext({}),
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            evaluateCalls.push(expression)
+            return { tab: { id: 1 }, response: { result: undefined }, value: { x: 1, y: 2 } }
+          },
+        ),
+        sendDebuggerCommand: stub<SendDebuggerCommand>(async () => {
+          throw new Error('no input event should be dispatched')
+        }),
+      }),
+    )
 
     const pending = pageInput.clickSelector(1, '#btn', null, 1000, context)
     await Bun.sleep(5)
@@ -2974,23 +3134,27 @@ describe('page input cancellation keeps side effects out', () => {
   test('pressKey releases the key and reports cancellation when cancelled after keyDown', async () => {
     const { context, cancel } = createCancellableContext()
     const keyEvents: Array<{ method: string; type?: string }> = []
-    const pageInput = createPageInputDomain({
-      state: createExtensionState(1),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => ({}) as never,
-      resolveFrameTarget: async () => ({}) as never,
-      getFrameExecutionContext: async () => ({}) as never,
-      evaluateInTabContext: async () => {
-        throw new Error('unused in pressKey tests')
-      },
-      sendDebuggerCommand: async (_tabId: unknown, method: string, params?: unknown) => {
-        const type = (params as { type?: string } | undefined)?.type
-        keyEvents.push({ method, ...(type ? { type } : {}) })
-        // keyDown 发出后命令被取消，keyUp 仍必须补发
-        if (type === 'keyDown') cancel()
-        return undefined as never
-      },
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        state: createExtensionState(1),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(async () => ({})),
+        resolveFrameTarget: stubResolveFrameTarget({}),
+        getFrameExecutionContext: stubGetFrameExecutionContext({}),
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => {
+          throw new Error('unused in pressKey tests')
+        }),
+        sendDebuggerCommand: stub<SendDebuggerCommand>(
+          async (_tabId: unknown, method: string, params?: unknown) => {
+            const type = (params as { type?: string } | undefined)?.type
+            keyEvents.push({ method, ...(type ? { type } : {}) })
+            // keyDown 发出后命令被取消，keyUp 仍必须补发
+            if (type === 'keyDown') cancel()
+            return undefined
+          },
+        ),
+      }),
+    )
 
     await expect(pageInput.pressKey(1, 'Enter', context)).rejects.toMatchObject({
       code: 'COMMAND_CANCELLED',
@@ -3002,27 +3166,34 @@ describe('page input cancellation keeps side effects out', () => {
     const { context, cancel } = createCancellableContext()
     const mouseEvents: Array<string> = []
     let moved = 0
-    const pageInput = createPageInputDomain({
-      state: createExtensionState(1),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async (_tabId: unknown, selector: unknown) =>
-        ({ tab: { id: 1 }, resolvedSelector: selector }) as never,
-      resolveFrameTarget: async () => ({}) as never,
-      getFrameExecutionContext: async () => ({}) as never,
-      evaluateInTabContext: async () =>
-        ({
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        state: createExtensionState(1),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+          async (_tabId: unknown, selector: unknown) => ({
+            tab: { id: 1 },
+            resolvedSelector: selector,
+          }),
+        ),
+        resolveFrameTarget: stubResolveFrameTarget({}),
+        getFrameExecutionContext: stubGetFrameExecutionContext({}),
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({
           tab: { id: 1 },
           response: { result: undefined },
           value: { x: 10, y: 20, width: 10, height: 10 },
-        }) as never,
-      sendDebuggerCommand: async (_tabId: unknown, _method: string, params?: unknown) => {
-        const type = (params as { type?: string } | undefined)?.type
-        mouseEvents.push(type || 'unknown')
-        moved += 1
-        if (moved === 3) cancel()
-        return undefined as never
-      },
-    } as never)
+        })),
+        sendDebuggerCommand: stub<SendDebuggerCommand>(
+          async (_tabId: unknown, _method: string, params?: unknown) => {
+            const type = (params as { type?: string } | undefined)?.type
+            mouseEvents.push(type || 'unknown')
+            moved += 1
+            if (moved === 3) cancel()
+            return undefined
+          },
+        ),
+      }),
+    )
 
     await expect(pageInput.dragElement(1, '#start', '#end', null, context)).rejects.toMatchObject({
       code: 'COMMAND_CANCELLED',
@@ -3035,17 +3206,17 @@ describe('page input cancellation keeps side effects out', () => {
 describe('coordinate mouse and data drop', () => {
   test('remembers mouse position for buttons and wheel events', async () => {
     const calls: Array<{ method: string; params: Record<string, unknown> }> = []
-    const pageInput = createPageInputDomain({
-      state: createExtensionState(1),
-      getTargetTab: async () => ({ id: 1 }),
-      sendDebuggerCommand: async (
-        _tab: number,
-        method: string,
-        params: Record<string, unknown>,
-      ) => {
-        calls.push({ method, params })
-      },
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        state: createExtensionState(1),
+        getTargetTab: async () => stubTab(1),
+        sendDebuggerCommand: stub<SendDebuggerCommand>(
+          async (_tab: number, method: string, params: Record<string, unknown>) => {
+            calls.push({ method, params })
+          },
+        ),
+      }),
+    )
     await pageInput.mouseMove(1, 15, 25)
     await pageInput.mouseButton(1, true, 'right')
     await pageInput.mouseWheel(1, 0, 100)
@@ -3061,15 +3232,21 @@ describe('coordinate mouse and data drop', () => {
   test('builds text and file DataTransfer events in the target frame', async () => {
     let expression = ''
     let frame: unknown
-    const pageInput = createPageInputDomain({
-      state: createExtensionState(1),
-      resolveElementSelectorForTab: async () => ({ resolvedSelector: '#drop' }),
-      evaluateInTabContext: async (_tab: unknown, source: string, options: unknown) => {
-        expression = source
-        frame = options
-        return { value: { found: true, dropped: true } }
-      },
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        state: createExtensionState(1),
+        resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(async () => ({
+          resolvedSelector: '#drop',
+        })),
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tab: unknown, source: string, options: unknown) => {
+            expression = source
+            frame = options
+            return { value: { found: true, dropped: true } }
+          },
+        ),
+      }),
+    )
     const result = await pageInput.dropData(
       1,
       '#drop',
@@ -3096,17 +3273,19 @@ describe('coordinate mouse and data drop', () => {
 
 describe('element eval, locator and highlight tools', () => {
   function createElementToolInput(value: unknown, expressions: string[]) {
-    return createPageInputDomain({
-      state: createExtensionState(1),
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      resolveElementSelectorForTab: async () => ({
-        resolvedSelector: '[data-autobrowser-ref="e1"]',
+    return createPageInputDomain(
+      stub<PageInputDependencies>({
+        state: createExtensionState(1),
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(async () => ({
+          resolvedSelector: '[data-autobrowser-ref="e1"]',
+        })),
+        evaluateInTabContext: stub<EvaluateInTabContext>(async (_tab: unknown, source: string) => {
+          expressions.push(source)
+          return { value }
+        }),
       }),
-      evaluateInTabContext: async (_tab: unknown, source: string) => {
-        expressions.push(source)
-        return { value }
-      },
-    } as never)
+    )
   }
 
   test('passes a resolved element to function scripts', async () => {
@@ -3133,16 +3312,20 @@ describe('element eval, locator and highlight tools', () => {
 
   test('element scripts keep the not-found marker through the isolation wrapper', async () => {
     const expressions: string[] = []
-    const pageInput = createPageInputDomain({
-      getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
-      resolveElementSelectorForTab: async () => ({ resolvedSelector: '#missing' }),
-      evaluateInTabContext: async (_tab: unknown, source: string) => {
-        expressions.push(source)
-        // 真实执行包好的表达式：deepQuerySelector 落空时必须把 marker 原样带回来
-        const value = executePageExpression(source, {})
-        return { value } as never
-      },
-    } as never)
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
+        resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(async () => ({
+          resolvedSelector: '#missing',
+        })),
+        evaluateInTabContext: stub<EvaluateInTabContext>(async (_tab: unknown, source: string) => {
+          expressions.push(source)
+          // 真实执行包好的表达式：deepQuerySelector 落空时必须把 marker 原样带回来
+          const value = executePageExpression(source, {})
+          return { value }
+        }),
+      }),
+    )
 
     await expectElementNotFound(
       pageInput.evaluateScript(1, 'el => el.textContent', null, undefined, '@e1'),

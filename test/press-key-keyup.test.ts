@@ -1,13 +1,15 @@
 import { describe, expect, test } from 'bun:test'
 import { createPageInputDomain } from '../extension/background/page-input.js'
 import { createExtensionState } from '../extension/background/state.js'
+import type { SendDebuggerCommand } from '../extension/background/types.js'
+import { stub, stubTab } from './test-doubles.js'
 
 function createPressHarness(options: { failKeyDown?: boolean; failKeyUp?: boolean } = {}) {
   const calls: Array<{ method: string; type?: string; params?: Record<string, unknown> }> = []
 
   const pageInput = createPageInputDomain({
     state: createExtensionState(9222),
-    getTargetTab: async () => ({ id: 1, url: 'https://example.com' }) as never,
+    getTargetTab: async () => stubTab(1, { url: 'https://example.com' }),
     resolveElementSelectorForTab: async () => {
       throw new Error('unused in pressKey tests')
     },
@@ -20,17 +22,19 @@ function createPressHarness(options: { failKeyDown?: boolean; failKeyUp?: boolea
     evaluateInTabContext: async () => {
       throw new Error('unused in pressKey tests')
     },
-    sendDebuggerCommand: async (_tabId, method, params) => {
-      const type = (params as { type?: string } | undefined)?.type
-      calls.push({ method, type, params: params as Record<string, unknown> | undefined })
-      if (method === 'Input.dispatchKeyEvent' && type === 'keyDown' && options.failKeyDown) {
-        throw new Error('keyDown failed')
-      }
-      if (method === 'Input.dispatchKeyEvent' && type === 'keyUp' && options.failKeyUp) {
-        throw new Error('keyUp failed')
-      }
-      return undefined as never
-    },
+    sendDebuggerCommand: stub<SendDebuggerCommand>(
+      async (_tabId: number, method: string, params?: Record<string, unknown>) => {
+        const type = (params as { type?: string } | undefined)?.type
+        calls.push({ method, type, params })
+        if (method === 'Input.dispatchKeyEvent' && type === 'keyDown' && options.failKeyDown) {
+          throw new Error('keyDown failed')
+        }
+        if (method === 'Input.dispatchKeyEvent' && type === 'keyUp' && options.failKeyUp) {
+          throw new Error('keyUp failed')
+        }
+        return undefined
+      },
+    ),
   })
 
   return { pageInput, calls }

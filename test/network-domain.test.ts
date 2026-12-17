@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { createNetworkDomain } from '../extension/background/network.js'
 import { upsertNetworkRequest } from '../extension/background/network-records.js'
 import { createExtensionState } from '../extension/background/state.js'
+import type { SendDebuggerCommand } from '../extension/background/types.js'
+import { stub, stubDebuggerCommand, stubTab } from './test-doubles.js'
 
 describe('network domain routes', () => {
   function createRouteHarness() {
@@ -18,7 +20,7 @@ describe('network domain routes', () => {
 
     const network = createNetworkDomain({
       state,
-      getTargetTab: async () => ({ id: 1 }) as never,
+      getTargetTab: async () => stubTab(1),
       sendRawDebuggerCommand: recordCall,
       sendDebuggerCommand: recordCall,
     })
@@ -235,7 +237,7 @@ describe('network domain route patterns', () => {
 
     const network = createNetworkDomain({
       state,
-      getTargetTab: async () => ({ id: 1 }) as never,
+      getTargetTab: async () => stubTab(1),
       sendRawDebuggerCommand: recordCall,
       sendDebuggerCommand: recordCall,
     })
@@ -351,7 +353,7 @@ describe('network domain fetch interception', () => {
     const fulfillGates: Array<() => void> = []
     const network = createNetworkDomain({
       state,
-      getTargetTab: async () => ({ id: 1 }) as never,
+      getTargetTab: async () => stubTab(1),
       sendRawDebuggerCommand: async <TResult = unknown>(
         _tabId: number,
         method: string,
@@ -977,7 +979,7 @@ describe('network domain request list pagination', () => {
     })
     const network = createNetworkDomain({
       state,
-      getTargetTab: async () => ({ id: 1 }) as never,
+      getTargetTab: async () => stubTab(1),
       sendRawDebuggerCommand: async <TResult = unknown>() => ({}) as TResult,
       sendDebuggerCommand: async <TResult = unknown>() => ({}) as TResult,
     })
@@ -1405,10 +1407,11 @@ describe('network redirect hops', () => {
     })
     const network = createNetworkDomain({
       state,
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendDebuggerCommand: async () => ({}) as never,
-      sendRawDebuggerCommand: async () =>
-        (deferredBody ? await body : { body: 'final body' }) as never,
+      getTargetTab: async () => stubTab(1),
+      sendDebuggerCommand: stubDebuggerCommand({}),
+      sendRawDebuggerCommand: stub<SendDebuggerCommand>(async () =>
+        deferredBody ? await body : { body: 'final body' },
+      ),
     })
     const request = async (
       url: string,
@@ -1649,9 +1652,9 @@ describe('network redirect hops', () => {
       })
       const network = createNetworkDomain({
         state,
-        getTargetTab: async () => ({ id: 1 }) as never,
-        sendDebuggerCommand: async () => ({}) as never,
-        sendRawDebuggerCommand: async () => (await pending) as never,
+        getTargetTab: async () => stubTab(1),
+        sendDebuggerCommand: stubDebuggerCommand({}),
+        sendRawDebuggerCommand: stub<SendDebuggerCommand>(async () => await pending),
       })
       await network.handleEvent({ tabId: 1 }, 'Network.requestWillBeSent', {
         requestId: 'old',

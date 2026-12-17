@@ -6,6 +6,7 @@ import { validateCommandArgs } from '../src/core/command-spec.js'
 import { runCli } from './command-line-test-utils.js'
 import { createCommandHandlers } from '../extension/background/command-handlers.js'
 import { COMMAND_CATALOG } from '../src/core/command-catalog.js'
+import { stub } from './test-doubles.js'
 import {
   COMMANDS_REFERENCE_PATH,
   extractCommandListPaths,
@@ -24,7 +25,9 @@ import {
  * 提交之前——否则 agent 读到的帮助和实际能执行的能力就会悄悄对不上。
  */
 
-const ROUTER_COMMANDS = createCommandHandlers({} as never).commands
+const ROUTER_COMMANDS = createCommandHandlers(
+  stub<Parameters<typeof createCommandHandlers>[0]>({}),
+).commands
 const REGISTRY_KEYS = Object.keys(COMMAND_LOADERS)
 
 const COMMAND_LIST_PATHS = extractCommandListPaths(

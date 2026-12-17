@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { createExtensionState } from '../extension/background/state.js'
 import { createWorkspaceManager } from '../extension/background/workspaces.js'
-import type { TabInput } from '../extension/background/types.js'
+import type { TabInput, TabSummary, TabWithId } from '../extension/background/types.js'
 import type { WorkspaceGroupApi } from '../extension/background/workspace-groups.js'
+import { stub, stubTab } from './test-doubles.js'
 import { createMinimalRouter } from './command-router.test.js'
 
 interface FakeTab {
@@ -63,7 +64,7 @@ function createFakeBrowser(initial: Array<Partial<FakeTab> & { id: number }> = [
         error.code = 'STALE_TAB_HANDLE'
         throw error
       }
-      return { ...tab } as never
+      return stub<TabWithId>({ ...tab })
     },
     async createTab(url: string) {
       return add({ id: nextId, url })
@@ -164,7 +165,7 @@ function createManager(
   return createWorkspaceManager({
     state: options.state ?? createExtensionState(1),
     getTargetTab: browser.getTargetTab,
-    createTab: async (url: string) => (await browser.createTab(url)) as never,
+    createTab: async (url: string) => stub<TabWithId>(await browser.createTab(url)),
     listTabs: browser.listTabs,
     closeTabs: browser.closeTabs,
     groupApi: options.groupApi ?? null,
@@ -238,7 +239,7 @@ describe('workspace attachment origin and keep', () => {
     const manager = createManager(createFakeBrowser([{ id: 12 }]), { storage })
 
     // 旧数据没有来源证据：不能被当成 workspace 创建的临时页，也不能有交付标记
-    const [decorated] = await manager.decorateTabs([{ id: 12 } as never], true)
+    const [decorated] = await manager.decorateTabs([stub<TabSummary>({ id: 12 })], true)
     expect(decorated).toMatchObject({
       workspace: 'ai-old',
       attachment: 'owned',
@@ -257,11 +258,11 @@ describe('workspace attachment origin and keep', () => {
     await manager.attach('ai-a', 1)
     await manager.mark('ai-a', 1, 'handoff')
 
-    const [concise] = await manager.decorateTabs([{ id: 1 } as never])
+    const [concise] = await manager.decorateTabs([stub<TabSummary>({ id: 1 })])
     expect(concise).toMatchObject({ origin: 'attached', keep: 'handoff' })
     expect(concise).not.toHaveProperty('leaseExpiresAt')
 
-    const [other] = await manager.decorateTabs([{ id: 2 } as never])
+    const [other] = await manager.decorateTabs([stub<TabSummary>({ id: 2 })])
     expect(other).toMatchObject({
       workspace: null,
       attachment: null,
@@ -410,7 +411,7 @@ describe('workspace finish', () => {
       workspace: { id: 'ai-a', targetTabId: null },
       tabs: [],
     })
-    await expect(manager.decorateTabs([{ id: 1 } as never])).resolves.toMatchObject([
+    await expect(manager.decorateTabs([stub<TabSummary>({ id: 1 })])).resolves.toMatchObject([
       { workspace: null, attachable: true },
     ])
   })
@@ -454,7 +455,7 @@ describe('workspace finish', () => {
     const manager = createWorkspaceManager({
       state: createExtensionState(1),
       getTargetTab: browser.getTargetTab,
-      createTab: async (url: string) => (await browser.createTab(url)) as never,
+      createTab: async (url: string) => stub<TabWithId>(await browser.createTab(url)),
       listTabs: async () => {
         throw new Error('tabs.query failed')
       },
@@ -530,7 +531,7 @@ describe('workspace finish', () => {
 describe('workspace mark/finish through the command router', () => {
   test('tab.mark forwards the keep mode and workspace finish reports preserved tabs', async () => {
     const { router } = createMinimalRouter({
-      getTargetTab: async (input) => ({ id: tabIdFromInput(input) }) as never,
+      getTargetTab: async (input) => stubTab(tabIdFromInput(input)),
       listTabs: async () => [{ id: 1, title: 'kept', url: 'https://kept.example', active: false }],
     })
 

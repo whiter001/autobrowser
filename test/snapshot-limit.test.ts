@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import { createPageObserveDomain } from '../extension/background/page-observe.js'
+import type { PageObserveDependencies } from '../extension/background/page-observe-context.js'
+import type {
+  EvaluateInTabContext,
+  ExtensionState,
+  ResolveElementSelectorForTab,
+} from '../extension/background/types.js'
+import { stub, stubDebuggerCommand, stubTab } from './test-doubles.js'
 import { parseSnapshotArgs } from '../src/cli/parse.js'
 import { validateCommandArgs } from '../src/core/command-spec.js'
 import { cliErrorPayload, runCli } from './command-line-test-utils.js'
@@ -15,36 +22,40 @@ type SnapshotResult = {
 }
 
 function createState() {
-  return {
-    targeting: {
+  return stub<ExtensionState>({
+    targeting: stub<ExtensionState['targeting']>({
       selectedFrames: new Map<number, string>(),
       pageEpochs: new Map<number, number>(),
-    },
-    session: {
-      dialogs: new Map<number, unknown>(),
-      lastDialog: null as Record<string, unknown> | null,
-    },
-  }
+    }),
+    session: stub<ExtensionState['session']>({
+      dialogs: new Map(),
+      lastDialog: null,
+    }),
+  })
 }
 
 /** 只记录注入表达式，不执行：用于断言 limit / 字节预算被写进页内脚本。 */
 function createRecordingObserve(value: unknown = { pageEpoch: 1, elements: [], signatures: [] }) {
   const expressions: string[] = []
-  const domain = createPageObserveDomain({
-    state: createState(),
-    getTargetTab: async () => ({ id: 1 }) as never,
-    resolveElementSelectorForTab: async () => {
-      throw new Error('not used')
-    },
-    resolveFrameTarget: async () => {
-      throw new Error('not used')
-    },
-    evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-      expressions.push(expression)
-      return { tab: { id: 1 } as never, response: { result: {} }, value }
-    },
-    sendDebuggerCommand: async () => undefined as never,
-  } as never)
+  const domain = createPageObserveDomain(
+    stub<PageObserveDependencies>({
+      state: createState(),
+      getTargetTab: async () => stubTab(1),
+      resolveElementSelectorForTab: async () => {
+        throw new Error('not used')
+      },
+      resolveFrameTarget: async () => {
+        throw new Error('not used')
+      },
+      evaluateInTabContext: stub<EvaluateInTabContext>(
+        async (_tabId: unknown, expression: string) => {
+          expressions.push(expression)
+          return { tab: stubTab(1), response: { result: {} }, value }
+        },
+      ),
+      sendDebuggerCommand: stubDebuggerCommand(undefined),
+    }),
+  )
 
   return { domain, expressions }
 }
@@ -156,43 +167,47 @@ class ObserveDocument {
 function expressionHarness(document: ObserveDocument) {
   const payloads: unknown[] = []
   const expressions: string[] = []
-  const domain = createPageObserveDomain({
-    state: createState(),
-    getTargetTab: async () => ({ id: 1 }),
-    resolveElementSelectorForTab: async (_: unknown, selector: string) => ({
-      tab: { id: 1 },
-      resolvedSelector: selector,
+  const domain = createPageObserveDomain(
+    stub<PageObserveDependencies>({
+      state: createState(),
+      getTargetTab: async () => stubTab(1),
+      resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+        async (_: unknown, selector: string) => ({
+          tab: stubTab(1),
+          resolvedSelector: selector,
+        }),
+      ),
+      resolveFrameTarget: async () => {
+        throw new Error('unused')
+      },
+      evaluateInTabContext: stub<EvaluateInTabContext>(async (_: unknown, expression: string) => {
+        expressions.push(expression)
+        const value = await new Function(
+          'document',
+          'location',
+          'window',
+          'HTMLElement',
+          'HTMLInputElement',
+          'HTMLAnchorElement',
+          'HTMLIFrameElement',
+          'getComputedStyle',
+          `return ${expression}`,
+        )(
+          document,
+          { href: document.title },
+          { scrollX: 0, scrollY: 0 },
+          ObserveNode,
+          ObserveInput,
+          ObserveAnchor,
+          ObserveFrame,
+          document.defaultView.getComputedStyle,
+        )
+        payloads.push(value)
+        return { tab: stubTab(1), response: { result: {} }, value }
+      }),
+      sendDebuggerCommand: stubDebuggerCommand(undefined),
     }),
-    resolveFrameTarget: async () => {
-      throw new Error('unused')
-    },
-    evaluateInTabContext: async (_: unknown, expression: string) => {
-      expressions.push(expression)
-      const value = await new Function(
-        'document',
-        'location',
-        'window',
-        'HTMLElement',
-        'HTMLInputElement',
-        'HTMLAnchorElement',
-        'HTMLIFrameElement',
-        'getComputedStyle',
-        `return ${expression}`,
-      )(
-        document,
-        { href: document.title },
-        { scrollX: 0, scrollY: 0 },
-        ObserveNode,
-        ObserveInput,
-        ObserveAnchor,
-        ObserveFrame,
-        document.defaultView.getComputedStyle,
-      )
-      payloads.push(value)
-      return { tab: { id: 1 }, response: { result: {} }, value }
-    },
-    sendDebuggerCommand: async () => undefined,
-  } as never)
+  )
   return { domain, payloads }
 }
 

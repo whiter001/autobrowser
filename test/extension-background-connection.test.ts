@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { createConnectionRuntime } from '../extension/background/connection.js'
+import type { createPlaywrightCdpBridge } from '../extension/background/playwright-cdp.js'
 import { createExtensionState } from '../extension/background/state.js'
 import { invalidatePageRefs } from '../extension/background/targeting.js'
 import {
@@ -7,7 +8,7 @@ import {
   RELAY_PORT_STORAGE_KEY,
   STORAGE_KEY,
 } from '../extension/shared.js'
-import { storageValue } from './test-doubles.js'
+import { stub, stubStorageLocalGet, storageValue } from './test-doubles.js'
 
 class MockWebSocket {
   static CONNECTING = 0
@@ -112,7 +113,7 @@ function createInstalledListenerHarness(options: { token: string; readError?: bo
     listTabs: async () => [],
     handleCommand: async () => ({ ok: true }),
     sendDebuggerCommand: async <TResult = unknown>(): Promise<TResult> => ({}) as TResult,
-    storageLocalGet: (async (keys: string | string[] | null) => {
+    storageLocalGet: stubStorageLocalGet(async (keys: string | string[] | null) => {
       if (options.readError) {
         throw new Error('storage unavailable')
       }
@@ -128,7 +129,7 @@ function createInstalledListenerHarness(options: { token: string; readError?: bo
       }
 
       return { [STORAGE_KEY]: options.token }
-    }) as never,
+    }),
     storageLocalSet: async () => {},
     clearTabRuntimeState: () => {},
     detachDebugger: async () => {},
@@ -535,13 +536,13 @@ describe('extension background connection', () => {
       listTabs: async () => [],
       handleCommand: async () => ({ ok: true }),
       sendDebuggerCommand: async <TResult = unknown>(): Promise<TResult> => ({}) as TResult,
-      storageLocalGet: (async (keys: string | string[] | null) => {
+      storageLocalGet: stubStorageLocalGet(async (keys: string | string[] | null) => {
         if (Array.isArray(keys)) {
           return Object.fromEntries(keys.map((key) => [key, key === STORAGE_KEY ? 't' : 57978]))
         }
         if (typeof keys === 'string') return { [keys]: keys === STORAGE_KEY ? 't' : 57978 }
         return { [STORAGE_KEY]: 't', [RELAY_PORT_STORAGE_KEY]: 57978 }
-      }) as never,
+      }),
       storageLocalSet: async (items: Record<string, unknown>) => {
         diagnosticsWrites.push(items)
       },
@@ -686,7 +687,7 @@ describe('extension background connection', () => {
           uploadDisposes += 1
         },
       },
-      playwrightCdp: {
+      playwrightCdp: stub<ReturnType<typeof createPlaywrightCdpBridge>>({
         handleMessage: async () => true,
         handleDebuggerEvent: () => {},
         handleDebuggerDetach: () => {},
@@ -695,7 +696,7 @@ describe('extension background connection', () => {
         clear: () => {
           playwrightClears += 1
         },
-      } as never,
+      }),
       listTabs: async () => [],
       handleCommand: async (message) => {
         commandInvocations.push(String(message.id))
@@ -710,13 +711,13 @@ describe('extension background connection', () => {
         return true
       },
       sendDebuggerCommand: async <TResult = unknown>(): Promise<TResult> => ({}) as TResult,
-      storageLocalGet: (async (keys: string | string[] | null) => {
+      storageLocalGet: stubStorageLocalGet(async (keys: string | string[] | null) => {
         if (Array.isArray(keys)) {
           return Object.fromEntries(keys.map((key) => [key, key === STORAGE_KEY ? 't' : 57978]))
         }
         if (typeof keys === 'string') return { [keys]: keys === STORAGE_KEY ? 't' : 57978 }
         return { [STORAGE_KEY]: 't', [RELAY_PORT_STORAGE_KEY]: 57978 }
-      }) as never,
+      }),
       storageLocalSet: async () => {},
       clearTabRuntimeState: () => {},
       detachDebugger: async () => {},

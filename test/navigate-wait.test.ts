@@ -2,6 +2,12 @@ import { describe, expect, test } from 'bun:test'
 import { createOperationContext } from '../extension/background/operation-context.js'
 import { createPageInputDomain } from '../extension/background/page-input.js'
 import { createExtensionState } from '../extension/background/state.js'
+import type {
+  EvaluateInTabContext,
+  GetTargetTab,
+  SendDebuggerCommand,
+} from '../extension/background/types.js'
+import { stub, stubTab } from './test-doubles.js'
 
 function createNavigateHarness(
   options: {
@@ -35,13 +41,13 @@ function createNavigateHarness(
 
   const pageInput = createPageInputDomain({
     state,
-    getTargetTab: async () => {
+    getTargetTab: stub<GetTargetTab>(async () => {
       // 导航进行中 chrome.tabs 查询可能长时间不返回：用延迟模拟 commit 观测跨过整个 commit 预算
       if (options.tabQueryDelayMs) {
         await new Promise((resolve) => setTimeout(resolve, options.tabQueryDelayMs))
       }
-      return { ...currentTab } as never
-    },
+      return { ...currentTab }
+    }),
     resolveElementSelectorForTab: async () => {
       throw new Error('unused in navigate tests')
     },
@@ -51,37 +57,39 @@ function createNavigateHarness(
     getFrameExecutionContext: async () => {
       throw new Error('unused in navigate tests')
     },
-    evaluateInTabContext: async <TValue = unknown>(_tabId: unknown, expression: string) => {
-      evaluateCalls.push({ expression, afterCommit: committed })
-      // 模拟探测在取消之后才拿到 CDP 回执：迟到结果不能把已取消的命令改判成 completed
-      if (options.evaluateGate) await options.evaluateGate
-      // 模拟导航销毁上下文时 CDP 回调丢失：evaluate 永远不 resolve
-      if (options.hangEvaluate) return await new Promise<never>(() => {})
-      const mutationAction = expression.includes('__autobrowserDomQuietObserver')
-        ? (['install', 'read', 'cleanup'].find((action) => expression.includes(`"${action}"`)) ??
-          null)
-        : null
-      if (mutationAction) {
-        mutationActions.push(mutationAction)
-      }
-      const mutationCount = options.mutationAlwaysChange
-        ? mutationReadIndex
-        : (options.mutationCounts?.[
-            Math.min(mutationReadIndex, Math.max(0, options.mutationCounts.length - 1))
-          ] ?? 0)
-      if (mutationAction && mutationAction !== 'cleanup') mutationReadIndex += 1
-      const value = expression.includes('document.readyState')
-        ? ('complete' as TValue)
-        : mutationAction
-          ? ({ available: options.observerAvailable !== false, count: mutationCount } as TValue)
-          : ({ settled: true, reason: null } as TValue)
-      return {
-        tab: { id: 1, url: 'https://new.example.com' } as never,
-        response: { result: {} },
-        value,
-      }
-    },
-    sendDebuggerCommand: async (_tabId: number, method: string) => {
+    evaluateInTabContext: stub<EvaluateInTabContext>(
+      async <TValue = unknown>(_tabId: unknown, expression: string) => {
+        evaluateCalls.push({ expression, afterCommit: committed })
+        // 模拟探测在取消之后才拿到 CDP 回执：迟到结果不能把已取消的命令改判成 completed
+        if (options.evaluateGate) await options.evaluateGate
+        // 模拟导航销毁上下文时 CDP 回调丢失：evaluate 永远不 resolve
+        if (options.hangEvaluate) return await new Promise<never>(() => {})
+        const mutationAction = expression.includes('__autobrowserDomQuietObserver')
+          ? (['install', 'read', 'cleanup'].find((action) => expression.includes(`"${action}"`)) ??
+            null)
+          : null
+        if (mutationAction) {
+          mutationActions.push(mutationAction)
+        }
+        const mutationCount = options.mutationAlwaysChange
+          ? mutationReadIndex
+          : (options.mutationCounts?.[
+              Math.min(mutationReadIndex, Math.max(0, options.mutationCounts.length - 1))
+            ] ?? 0)
+        if (mutationAction && mutationAction !== 'cleanup') mutationReadIndex += 1
+        const value = expression.includes('document.readyState')
+          ? ('complete' as TValue)
+          : mutationAction
+            ? ({ available: options.observerAvailable !== false, count: mutationCount } as TValue)
+            : ({ settled: true, reason: null } as TValue)
+        return {
+          tab: stubTab(1, { url: 'https://new.example.com' }),
+          response: { result: {} },
+          value,
+        }
+      },
+    ),
+    sendDebuggerCommand: stub<SendDebuggerCommand>(async (_tabId: number, method: string) => {
       debuggerCalls.push(method)
       if (
         options.debuggerError &&
@@ -90,7 +98,7 @@ function createNavigateHarness(
         throw new Error(options.debuggerError)
       }
       if (method === 'Page.getNavigationHistory') {
-        return (options.history || { entries: [{ id: 1 }], currentIndex: 0 }) as never
+        return options.history || { entries: [{ id: 1 }], currentIndex: 0 }
       }
       if (options.hangEnable && method === 'Page.enable') {
         return await new Promise<never>(() => {})
@@ -115,8 +123,8 @@ function createNavigateHarness(
           applyCommit()
         }
       }
-      return undefined as never
-    },
+      return undefined
+    }),
     updateTab: async (_tabId, url) => {
       tabsApiCalls.push(`update:${url}`)
       currentTab = { ...currentTab, url, status: 'complete' }

@@ -5,6 +5,7 @@ import {
   HAR_CHECKPOINT_MAX_BYTES,
 } from '../extension/background/network-capture.js'
 import { createExtensionState } from '../extension/background/state.js'
+import { asDebuggerCommand, stubDebuggerCommand, stubTab } from './test-doubles.js'
 
 interface HarEntryLike {
   request: { url: string; postData?: { text?: string; comment?: string } }
@@ -41,9 +42,9 @@ describe('network domain HAR export', () => {
     })
     const network = createNetworkDomain({
       state,
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendRawDebuggerCommand: async () => ({}) as never,
-      sendDebuggerCommand: async () => ({}) as never,
+      getTargetTab: async () => stubTab(1),
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: stubDebuggerCommand({}),
       ...storage,
     })
     const started = await network.startHar(1)
@@ -80,9 +81,9 @@ describe('network domain HAR export', () => {
 
     const recreated = createNetworkDomain({
       state: createExtensionState(57978),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendRawDebuggerCommand: async () => ({}) as never,
-      sendDebuggerCommand: async () => ({}) as never,
+      getTargetTab: async () => stubTab(1),
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: stubDebuggerCommand({}),
       ...storage,
     })
     expect(await recreated.getHarStatus()).toMatchObject({
@@ -131,9 +132,9 @@ describe('network domain HAR export', () => {
     }
     const network = createNetworkDomain({
       state: createExtensionState(57978),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendRawDebuggerCommand: async () => ({}) as never,
-      sendDebuggerCommand: async () => ({}) as never,
+      getTargetTab: async () => stubTab(1),
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: stubDebuggerCommand({}),
       ...storage,
     })
     const { captureId } = (await network.startHar(1)) as { captureId: string }
@@ -149,9 +150,9 @@ describe('network domain HAR export', () => {
     // 模拟扩展运行态重建：内存里的 HAR 状态被清空，但持久化 checkpoint 仍记着录制中。
     const recreated = createNetworkDomain({
       state: createExtensionState(57978),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendRawDebuggerCommand: async () => ({}) as never,
-      sendDebuggerCommand: async () => ({}) as never,
+      getTargetTab: async () => stubTab(1),
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: stubDebuggerCommand({}),
       ...storage,
     })
     const status = await recreated.getHarStatus()
@@ -174,9 +175,9 @@ describe('network domain HAR export', () => {
     const state = createExtensionState(57978)
     const network = createNetworkDomain({
       state,
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendRawDebuggerCommand: async () => ({}) as never,
-      sendDebuggerCommand: async () => ({}) as never,
+      getTargetTab: async () => stubTab(1),
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: stubDebuggerCommand({}),
     })
     const old = await network.startHar(1)
     // 同一时刻只允许一个活动 capture：先按旧 captureId 停止，才能开始新的 capture。
@@ -211,9 +212,9 @@ describe('network domain HAR export', () => {
     const state = createExtensionState(57978)
     const network = createNetworkDomain({
       state,
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendRawDebuggerCommand: async () => ({}) as never,
-      sendDebuggerCommand: async () => ({}) as never,
+      getTargetTab: async () => stubTab(1),
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: stubDebuggerCommand({}),
     })
     const first = (await network.startHar(1)) as { captureId: string }
     await network.handleEvent({ tabId: 1 }, 'Network.requestWillBeSent', {
@@ -262,13 +263,13 @@ describe('network domain HAR export', () => {
     const checkpointWrites: Array<Record<string, unknown>> = []
     const network = createNetworkDomain({
       state,
-      getTargetTab: async (tabId) => ({ id: Number(tabId) }) as never,
-      sendRawDebuggerCommand: async () => ({}) as never,
-      sendDebuggerCommand: async () => {
+      getTargetTab: async (tabId) => stubTab(Number(tabId)),
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: asDebuggerCommand(async () => {
         enableCalls += 1
         if (enableCalls === 1) await firstEnable
-        return {} as never
-      },
+        return {}
+      }),
       storageLocalSet: async (items: Record<string, unknown>) => {
         checkpointWrites.push(items)
       },
@@ -308,10 +309,10 @@ describe('network domain HAR export', () => {
       getTargetTab: async () => {
         targetLookups += 1
         if (targetLookups === 1) throw new Error('target lookup failed')
-        return { id: 2 } as never
+        return stubTab(2)
       },
-      sendRawDebuggerCommand: async () => ({}) as never,
-      sendDebuggerCommand: async () => ({}) as never,
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: stubDebuggerCommand({}),
     })
 
     const firstStart = network.startHar(1)
@@ -327,9 +328,9 @@ describe('network domain HAR export', () => {
   test('start checkpoint failure still returns the live capture identity', async () => {
     const network = createNetworkDomain({
       state: createExtensionState(57978),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendRawDebuggerCommand: async () => ({}) as never,
-      sendDebuggerCommand: async () => ({}) as never,
+      getTargetTab: async () => stubTab(1),
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: stubDebuggerCommand({}),
       storageLocalSet: async () => {
         throw new Error('checkpoint quota exceeded')
       },
@@ -368,9 +369,9 @@ describe('network domain HAR export', () => {
     state.network.harRecording = true
     const network = createNetworkDomain({
       state,
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendRawDebuggerCommand: async () => ({}) as never,
-      sendDebuggerCommand: async () => ({}) as never,
+      getTargetTab: async () => stubTab(1),
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: stubDebuggerCommand({}),
     })
 
     let busy: (Error & { code?: string; details?: unknown; suggestedAction?: string }) | null = null
@@ -398,9 +399,9 @@ describe('network domain HAR export', () => {
     }
     const first = createNetworkDomain({
       state: createExtensionState(57978),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendRawDebuggerCommand: async () => ({}) as never,
-      sendDebuggerCommand: async () => ({}) as never,
+      getTargetTab: async () => stubTab(1),
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: stubDebuggerCommand({}),
       ...storage,
     })
     await first.startHar(1)
@@ -408,9 +409,9 @@ describe('network domain HAR export', () => {
     // 模拟扩展运行态重建：内存里没有活动 capture，只剩落盘的 stale checkpoint。
     const recreated = createNetworkDomain({
       state: createExtensionState(57978),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendRawDebuggerCommand: async () => ({}) as never,
-      sendDebuggerCommand: async () => ({}) as never,
+      getTargetTab: async () => stubTab(1),
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: stubDebuggerCommand({}),
       ...storage,
     })
     expect(await recreated.getHarStatus()).toMatchObject({
@@ -429,9 +430,9 @@ describe('network domain HAR export', () => {
   test('unknown and legacy checkpoint capture IDs remain null', async () => {
     const network = createNetworkDomain({
       state: createExtensionState(57978),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendRawDebuggerCommand: async () => ({}) as never,
-      sendDebuggerCommand: async () => ({}) as never,
+      getTargetTab: async () => stubTab(1),
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: stubDebuggerCommand({}),
       storageLocalGet: async (key) => ({ [key]: { requests: [{ url: 'https://example.com/' }] } }),
     })
     expect(await network.getHarStatus()).toMatchObject({
@@ -448,9 +449,9 @@ describe('network domain HAR export', () => {
     const stored: Record<string, unknown> = {}
     const network = createNetworkDomain({
       state,
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendRawDebuggerCommand: async () => ({}) as never,
-      sendDebuggerCommand: async () => ({}) as never,
+      getTargetTab: async () => stubTab(1),
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: stubDebuggerCommand({}),
       storageLocalSet: async (items) => {
         Object.assign(stored, items)
       },
@@ -466,9 +467,9 @@ describe('network domain HAR export', () => {
     const state = createExtensionState(57978)
     const network = createNetworkDomain({
       state,
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendRawDebuggerCommand: async () => ({}) as never,
-      sendDebuggerCommand: async () => ({}) as never,
+      getTargetTab: async () => stubTab(1),
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: stubDebuggerCommand({}),
     })
     expect(
       await network.startHar(1, {
@@ -615,7 +616,7 @@ describe('network domain HAR export', () => {
     let resolveBody: ((value: { body: string; base64Encoded: boolean }) => void) | null = null
     const network = createNetworkDomain({
       state,
-      getTargetTab: async () => ({ id: 1 }) as never,
+      getTargetTab: async () => stubTab(1),
       // getResponseBody 挂起直到测试手动放行，模拟 stop 时 body 抓取仍在飞行中
       sendRawDebuggerCommand: async <TResult = unknown>(
         _tabId: number,
@@ -667,7 +668,7 @@ describe('network domain HAR export', () => {
 
     const network = createNetworkDomain({
       state,
-      getTargetTab: async () => ({ id: 1 }) as never,
+      getTargetTab: async () => stubTab(1),
       sendRawDebuggerCommand: async <TResult = unknown>(): Promise<TResult> => ({}) as TResult,
       sendDebuggerCommand: async <TResult = unknown>(): Promise<TResult> => ({}) as TResult,
       storageLocalSet: async (items: Record<string, unknown>) => {
@@ -698,7 +699,7 @@ describe('network domain HAR export', () => {
     state.network.harStartedAt = '2026-04-20T15:00:00.000Z'
     const network = createNetworkDomain({
       state,
-      getTargetTab: async () => ({ id: 1 }) as never,
+      getTargetTab: async () => stubTab(1),
       sendRawDebuggerCommand: async <TResult = unknown>(): Promise<TResult> => ({}) as TResult,
       sendDebuggerCommand: async <TResult = unknown>(): Promise<TResult> => ({}) as TResult,
       storageLocalSet: async () => {
@@ -738,7 +739,7 @@ describe('network domain HAR export', () => {
 
     const network = createNetworkDomain({
       state,
-      getTargetTab: async () => ({ id: 1 }) as never,
+      getTargetTab: async () => stubTab(1),
       sendRawDebuggerCommand: async <TResult = unknown>(
         _tabId: number,
         method: string,
@@ -779,7 +780,7 @@ describe('network domain HAR export', () => {
 
     const network = createNetworkDomain({
       state,
-      getTargetTab: async () => ({ id: 1 }) as never,
+      getTargetTab: async () => stubTab(1),
       sendRawDebuggerCommand: async <TResult = unknown>(): Promise<TResult> => ({}) as TResult,
       sendDebuggerCommand: async <TResult = unknown>(): Promise<TResult> => ({}) as TResult,
     })
@@ -838,7 +839,7 @@ describe('network domain HAR export', () => {
 
     const network = createNetworkDomain({
       state,
-      getTargetTab: async () => ({ id: 1 }) as never,
+      getTargetTab: async () => stubTab(1),
       sendRawDebuggerCommand: async <TResult = unknown>(
         tabId: number,
         method: string,
@@ -929,9 +930,9 @@ describe('network domain HAR export', () => {
     const state = createExtensionState(57978)
     const network = createNetworkDomain({
       state,
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendRawDebuggerCommand: async () => ({}) as never,
-      sendDebuggerCommand: async () => ({}) as never,
+      getTargetTab: async () => stubTab(1),
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: stubDebuggerCommand({}),
       ...storage,
     })
     const started = (await network.startHar(1)) as {
@@ -1030,9 +1031,9 @@ describe('network domain HAR export', () => {
 
     const recreated = createNetworkDomain({
       state: createExtensionState(57978),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendRawDebuggerCommand: async () => ({}) as never,
-      sendDebuggerCommand: async () => ({}) as never,
+      getTargetTab: async () => stubTab(1),
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: stubDebuggerCommand({}),
       ...storage,
     })
     expect(
@@ -1076,9 +1077,9 @@ describe('network domain HAR export', () => {
     const state = createExtensionState(57978)
     const network = createNetworkDomain({
       state,
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendRawDebuggerCommand: async () => ({}) as never,
-      sendDebuggerCommand: async () => ({}) as never,
+      getTargetTab: async () => stubTab(1),
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: stubDebuggerCommand({}),
       ...storage,
     })
     const started = (await network.startHar(1)) as { captureId: string }
@@ -1142,9 +1143,9 @@ describe('network domain HAR export', () => {
 
     const recreated = createNetworkDomain({
       state: createExtensionState(57978),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      sendRawDebuggerCommand: async () => ({}) as never,
-      sendDebuggerCommand: async () => ({}) as never,
+      getTargetTab: async () => stubTab(1),
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: stubDebuggerCommand({}),
       ...storage,
     })
     const recovered = (await recreated.recoverHar()) as {

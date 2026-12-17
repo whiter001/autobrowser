@@ -2,6 +2,9 @@ import { describe, expect, test } from 'bun:test'
 import { createDebuggerCommandSender } from '../extension/background/debugger-command.js'
 import { createOperationContext } from '../extension/background/operation-context.js'
 import { createScreenshotFeature } from '../extension/background/page-observe-screenshot.js'
+import type { PageObserveDependencies } from '../extension/background/page-observe-context.js'
+import type { ExtensionState, SendDebuggerCommand } from '../extension/background/types.js'
+import { stub, stubTab } from './test-doubles.js'
 
 function createHarness(options: {
   timeoutMs: number
@@ -26,26 +29,30 @@ function createHarness(options: {
     },
   })
 
-  const feature = createScreenshotFeature({
-    state: { targeting: { selectedFrames: new Map() } } as never,
-    getTargetTab: async () => ({
-      id: 1,
-      url: 'https://example.com/app',
-      title: 'app',
-      status: 'complete',
-      active: true,
+  const feature = createScreenshotFeature(
+    stub<PageObserveDependencies>({
+      state: stub<ExtensionState>({
+        targeting: stub<ExtensionState['targeting']>({ selectedFrames: new Map() }),
+      }),
+      getTargetTab: async () =>
+        stubTab(1, {
+          url: 'https://example.com/app',
+          title: 'app',
+          status: 'complete',
+          active: true,
+        }),
+      resolveElementSelectorForTab: async () => {
+        throw new Error('unused in screenshot tests')
+      },
+      resolveFrameTarget: async () => {
+        throw new Error('unused in screenshot tests')
+      },
+      evaluateInTabContext: async () => {
+        throw new Error('unused in screenshot tests')
+      },
+      sendDebuggerCommand: stub<SendDebuggerCommand>(sendDebuggerCommand),
     }),
-    resolveElementSelectorForTab: async () => {
-      throw new Error('unused in screenshot tests')
-    },
-    resolveFrameTarget: async () => {
-      throw new Error('unused in screenshot tests')
-    },
-    evaluateInTabContext: async () => {
-      throw new Error('unused in screenshot tests')
-    },
-    sendDebuggerCommand: sendDebuggerCommand as never,
-  } as never)
+  )
 
   return { feature, calls, recovered }
 }

@@ -8,7 +8,23 @@ import {
 import { validateCommandArgs } from '../src/core/command-spec.js'
 import { createCommandHandlers } from '../extension/background/command-handlers.js'
 import { createPageObserveDomain } from '../extension/background/page-observe.js'
+import type { PageObserveDependencies } from '../extension/background/page-observe-context.js'
+import type { FindSemanticTargetOptions } from '../extension/background/page-observe-find.js'
+import type { CommandRunScope } from '../extension/background/command-router-context.js'
+import type {
+  DownloadsDomain,
+  FileTransferDomain,
+  InitScriptDomain,
+  MediaDomain,
+  PageInputDomain,
+  WebMcpDomain,
+} from '../extension/background/command-domains.js'
+import type {
+  EvaluateInTabContext,
+  ResolveElementSelectorForTab,
+} from '../extension/background/types.js'
 import { createExtensionState } from '../extension/background/state.js'
+import { stub, stubDebuggerCommand, stubTab } from './test-doubles.js'
 
 // ---------- 轻量假 DOM：只模拟 find 脚本用到的 DOM API ----------
 // 与 page-observe.test.ts 的桩不同，这里执行真实注入脚本，断言的是匹配/收窄逻辑本身。
@@ -198,85 +214,104 @@ class MockDocument {
 function createFindHarness(roots: MockNode[]) {
   const document = new MockDocument(roots)
   const state = createExtensionState(57978)
-  const domain = createPageObserveDomain({
-    state,
-    getTargetTab: async () => ({ id: 1 }),
-    resolveElementSelectorForTab: async (_: unknown, selector: string) => {
-      if (isStaleAgentElementRef(selector, 1)) {
-        throw Object.assign(new Error(`element ref ${selector} is stale`), {
-          code: 'STALE_ELEMENT_REF',
-          expectedPageEpoch: getAgentElementRefPageEpoch(selector),
-          currentPageEpoch: 1,
-        })
-      }
-      return { tab: { id: 1 }, pageEpoch: 1, resolvedSelector: resolveAgentSelector(selector) }
-    },
-    resolveFrameTarget: async () => {
-      throw new Error('unused')
-    },
-    evaluateInTabContext: async (_: unknown, expression: string) => {
-      const value = await new Function(
-        'document',
-        'location',
-        'window',
-        'HTMLElement',
-        'HTMLInputElement',
-        'HTMLAnchorElement',
-        'HTMLIFrameElement',
-        'getComputedStyle',
-        `return ${expression}`,
-      )(
-        document,
-        { href: document.title },
-        { scrollX: 0, scrollY: 0 },
-        MockNode,
-        MockInput,
-        MockAnchor,
-        MockNode,
-        document.defaultView.getComputedStyle,
-      )
-      return { tab: { id: 1 }, response: { result: {} }, value }
-    },
-    sendDebuggerCommand: async () => undefined,
-  } as never)
+  const domain = createPageObserveDomain(
+    stub<PageObserveDependencies>({
+      state,
+      getTargetTab: async () => stubTab(1),
+      resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+        async (_: unknown, selector: string) => {
+          if (isStaleAgentElementRef(selector, 1)) {
+            throw Object.assign(new Error(`element ref ${selector} is stale`), {
+              code: 'STALE_ELEMENT_REF',
+              expectedPageEpoch: getAgentElementRefPageEpoch(selector),
+              currentPageEpoch: 1,
+            })
+          }
+          return { tab: stubTab(1), pageEpoch: 1, resolvedSelector: resolveAgentSelector(selector) }
+        },
+      ),
+      resolveFrameTarget: async () => {
+        throw new Error('unused')
+      },
+      evaluateInTabContext: stub<EvaluateInTabContext>(async (_: unknown, expression: string) => {
+        const value = await new Function(
+          'document',
+          'location',
+          'window',
+          'HTMLElement',
+          'HTMLInputElement',
+          'HTMLAnchorElement',
+          'HTMLIFrameElement',
+          'getComputedStyle',
+          `return ${expression}`,
+        )(
+          document,
+          { href: document.title },
+          { scrollX: 0, scrollY: 0 },
+          MockNode,
+          MockInput,
+          MockAnchor,
+          MockNode,
+          document.defaultView.getComputedStyle,
+        )
+        return { tab: stubTab(1), response: { result: {} }, value }
+      }),
+      sendDebuggerCommand: stubDebuggerCommand(undefined),
+    }),
+  )
   return {
     document,
     state,
     domain,
     find: (options: Record<string, unknown>) =>
-      domain.findSemanticTarget(1, options as never, null),
+      domain.findSemanticTarget(1, asFindSemanticTargetOptions(options), null),
   }
+}
+
+/** 测试用 find 选项是任意字段集合，收窄为正式选项类型；运行时不做任何加工。 */
+function asFindSemanticTargetOptions(value: unknown): FindSemanticTargetOptions {
+  return value as FindSemanticTargetOptions
 }
 
 /** 通过 handleFindCommand 驱动完整 find 流程（真实页面脚本 + 动作分发）。 */
 function createHandlerHarness(findHarness: ReturnType<typeof createFindHarness>) {
   const clickCalls: string[] = []
-  const handlers = createCommandHandlers({
-    state: findHarness.state,
-    getTargetTab: async () => ({ id: 1 }),
-    pageInput: {
-      clickSelector: async (_tabId: unknown, selector: string) => {
-        clickCalls.push(selector)
-        return { clicked: selector }
-      },
-    },
-    pageObserve: findHarness.domain,
-    webmcp: {},
-    downloads: {},
-    fileTransfer: {},
-    mediaDomain: {},
-    initScripts: {},
-    sendDebuggerCommand: async () => undefined,
-    handleTabsCommand: async () => ({}),
-    handleDiagnosticsCommand: async () => ({}),
-    handleNetworkCommand: async () => ({}),
-    handleSessionCommand: async () => ({}),
-    handleBatchCommand: async () => ({}),
-  } as never)
+  const handlers = createCommandHandlers(
+    stub<Parameters<typeof createCommandHandlers>[0]>({
+      state: findHarness.state,
+      getTargetTab: async () => stubTab(1),
+      pageInput: stub<PageInputDomain>({
+        clickSelector: stub<PageInputDomain['clickSelector']>(
+          async (_tabId: unknown, selector: string) => {
+            clickCalls.push(selector)
+            return { clicked: selector }
+          },
+        ),
+      }),
+      pageObserve: findHarness.domain,
+      webmcp: stub<WebMcpDomain>({}),
+      downloads: stub<DownloadsDomain>({}),
+      fileTransfer: stub<FileTransferDomain>({}),
+      mediaDomain: stub<MediaDomain>({}),
+      initScripts: stub<InitScriptDomain>({}),
+      sendDebuggerCommand: stubDebuggerCommand(undefined),
+      handleTabsCommand: async () => ({}),
+      handleDiagnosticsCommand: async () => ({}),
+      handleNetworkCommand: async () => ({}),
+      handleSessionCommand: async () => ({}),
+      handleBatchCommand: async () => ({}),
+    }),
+  )
 
   const run = async (args: Record<string, unknown>) =>
     handlers.handle({
-      scope: { command: 'find', action: '', args, tabId: 1, frameSelector: null } as never,
+      scope: stub<CommandRunScope>({
+        command: 'find',
+        action: '',
+        args,
+        tabId: 1,
+        frameSelector: null,
+      }),
       executionFrame: null,
     })
 

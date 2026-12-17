@@ -6,6 +6,8 @@ import { main } from '../src/cli.js'
 import { batchCommandRegistry } from '../src/cli/commands/batch.js'
 import { MAX_BATCH_DEPTH } from '../src/core/command-budget.js'
 import { validateCommandArgs } from '../src/core/command-spec.js'
+import type { CommandContext } from '../src/cli/commands/types.js'
+import { stub } from './test-doubles.js'
 
 function isBatchStep(value: unknown): boolean {
   return (
@@ -141,54 +143,57 @@ describe('cli batch command', () => {
     const requestCalls: Array<{ baseUrl: string; command: string; args: Record<string, unknown> }> =
       []
 
-    const result = await batchCommandRegistry.batch([], {
-      flags: {
-        json: false,
-        server: 'http://127.0.0.1:3000',
-        relayPort: 3000,
-        ipcPort: 3001,
-        extensionId: null,
-        autoConnect: false,
-        browserCommand: null,
-        browserArgs: [],
-        stdin: false,
-        file: null,
-        base64: false,
-        tab: 't2',
-        frame: '@f1',
-      },
-      homeDir: '/tmp/autobrowser',
-      dependencies: {},
-      writeHelp: () => 0,
-      writeResult: () => undefined,
-      requestCommand: async (
-        baseUrl: string,
-        command: string,
-        args: Record<string, unknown> = {},
-      ) => {
-        requestCalls.push({ baseUrl, command, args })
-        return { ok: true, result: { ok: true } }
-      },
-      openConnectFlow: async () => false,
-      getStatus: async () => ({}),
-      resolveEvalScript: async () =>
-        JSON.stringify({
-          steps: [
-            { command: 'snapshot' },
-            { command: 'goto', args: { url: 'https://example.com' } },
-          ],
-          continueOnError: true,
-          retries: 2,
-          retryDelayMs: 25,
+    const result = await batchCommandRegistry.batch(
+      [],
+      stub<CommandContext>({
+        flags: stub<CommandContext['flags']>({
+          json: false,
+          server: 'http://127.0.0.1:3000',
+          relayPort: 3000,
+          ipcPort: 3001,
+          extensionId: null,
+          autoConnect: false,
+          browserCommand: null,
+          browserArgs: [],
+          stdin: false,
+          file: null,
+          base64: false,
+          tab: 't2',
+          frame: '@f1',
         }),
-      getCdpUrl: async () => '',
-      extractScreenshotData: () => {
-        throw new Error('not used')
-      },
-      resolveScreenshotOutputPath: async () => '',
-      collectHarFromNetwork: async () => ({}),
-      writeHarFile: async () => '',
-    } as never)
+        homeDir: '/tmp/autobrowser',
+        dependencies: {},
+        writeHelp: () => 0,
+        writeResult: () => undefined,
+        requestCommand: async (
+          baseUrl: string,
+          command: string,
+          args: Record<string, unknown> = {},
+        ) => {
+          requestCalls.push({ baseUrl, command, args })
+          return { ok: true, result: { ok: true } }
+        },
+        openConnectFlow: async () => false,
+        getStatus: async () => ({}),
+        resolveEvalScript: async () =>
+          JSON.stringify({
+            steps: [
+              { command: 'snapshot' },
+              { command: 'goto', args: { url: 'https://example.com' } },
+            ],
+            continueOnError: true,
+            retries: 2,
+            retryDelayMs: 25,
+          }),
+        getCdpUrl: async () => '',
+        extractScreenshotData: () => {
+          throw new Error('not used')
+        },
+        resolveScreenshotOutputPath: async () => '',
+        collectHarFromNetwork: async () => ({}),
+        writeHarFile: async () => '',
+      }),
+    )
 
     expect(result).toBe(0)
     expect(requestCalls).toEqual([
@@ -228,62 +233,65 @@ describe('cli batch command', () => {
     const deepSteps = (depth: number): unknown =>
       depth >= 20 ? ['snapshot'] : [{ command: 'batch', args: { steps: deepSteps(depth + 1) } }]
 
-    const result = await batchCommandRegistry.batch([], {
-      flags: {
-        json: false,
-        server: 'http://127.0.0.1:3000',
-        relayPort: 3000,
-        ipcPort: 3001,
-        extensionId: null,
-        autoConnect: false,
-        browserCommand: null,
-        browserArgs: [],
-        stdin: false,
-        file: null,
-        base64: false,
-        tab: 't2',
-        frame: '@f1',
-      },
-      homeDir: '/tmp/autobrowser',
-      dependencies: {},
-      writeHelp: () => 0,
-      writeResult: () => undefined,
-      requestCommand: async (
-        _baseUrl: string,
-        _command: string,
-        args: Record<string, unknown> = {},
-      ) => {
-        requestCalls.push(args)
-        return { ok: true, result: { ok: true } }
-      },
-      openConnectFlow: async () => false,
-      getStatus: async () => ({}),
-      resolveEvalScript: async () =>
-        JSON.stringify([
-          {
-            command: 'batch',
-            label: 'nested',
-            args: {
-              steps: [
-                { command: 'click', args: { selector: '#a' } },
-                { command: 'goto', args: { url: 'https://a.example', tabId: 't9' } },
-                { command: 'click', args: { selector: '#b', handle: 'h7' } },
-                { command: 'click', args: { selector: '#c', frame: '@f9' } },
-                'snapshot',
-                ' click ',
-              ],
+    const result = await batchCommandRegistry.batch(
+      [],
+      stub<CommandContext>({
+        flags: stub<CommandContext['flags']>({
+          json: false,
+          server: 'http://127.0.0.1:3000',
+          relayPort: 3000,
+          ipcPort: 3001,
+          extensionId: null,
+          autoConnect: false,
+          browserCommand: null,
+          browserArgs: [],
+          stdin: false,
+          file: null,
+          base64: false,
+          tab: 't2',
+          frame: '@f1',
+        }),
+        homeDir: '/tmp/autobrowser',
+        dependencies: {},
+        writeHelp: () => 0,
+        writeResult: () => undefined,
+        requestCommand: async (
+          _baseUrl: string,
+          _command: string,
+          args: Record<string, unknown> = {},
+        ) => {
+          requestCalls.push(args)
+          return { ok: true, result: { ok: true } }
+        },
+        openConnectFlow: async () => false,
+        getStatus: async () => ({}),
+        resolveEvalScript: async () =>
+          JSON.stringify([
+            {
+              command: 'batch',
+              label: 'nested',
+              args: {
+                steps: [
+                  { command: 'click', args: { selector: '#a' } },
+                  { command: 'goto', args: { url: 'https://a.example', tabId: 't9' } },
+                  { command: 'click', args: { selector: '#b', handle: 'h7' } },
+                  { command: 'click', args: { selector: '#c', frame: '@f9' } },
+                  'snapshot',
+                  ' click ',
+                ],
+              },
             },
-          },
-          { command: 'batch', label: 'deep', args: { steps: deepSteps(0) } },
-        ]),
-      getCdpUrl: async () => '',
-      extractScreenshotData: () => {
-        throw new Error('not used')
-      },
-      resolveScreenshotOutputPath: async () => '',
-      collectHarFromNetwork: async () => ({}),
-      writeHarFile: async () => '',
-    } as never)
+            { command: 'batch', label: 'deep', args: { steps: deepSteps(0) } },
+          ]),
+        getCdpUrl: async () => '',
+        extractScreenshotData: () => {
+          throw new Error('not used')
+        },
+        resolveScreenshotOutputPath: async () => '',
+        collectHarFromNetwork: async () => ({}),
+        writeHarFile: async () => '',
+      }),
+    )
 
     expect(result).toBe(0)
     expect(requestCalls).toHaveLength(1)
@@ -323,75 +331,78 @@ describe('cli batch command', () => {
   test('keeps nested step metadata and passes nested batches through the real validator', async () => {
     const requestCalls: Array<Record<string, unknown>> = []
 
-    const result = await batchCommandRegistry.batch([], {
-      flags: {
-        json: false,
-        server: 'http://127.0.0.1:3000',
-        relayPort: 3000,
-        ipcPort: 3001,
-        extensionId: null,
-        autoConnect: false,
-        browserCommand: null,
-        browserArgs: [],
-        stdin: false,
-        file: null,
-        base64: false,
-        tab: 't2',
-        frame: '@f1',
-      },
-      homeDir: '/tmp/autobrowser',
-      dependencies: {},
-      writeHelp: () => 0,
-      writeResult: () => undefined,
-      requestCommand: async (
-        baseUrl: string,
-        command: string,
-        args: Record<string, unknown> = {},
-      ) => {
-        requestCalls.push(args)
-        // 真实请求也要能被 relay 侧参数校验接受
-        validateCommandArgs(command, args)
-        return { ok: true, result: { ok: true } }
-      },
-      openConnectFlow: async () => false,
-      getStatus: async () => ({}),
-      resolveEvalScript: async () =>
-        JSON.stringify([
-          {
-            command: ' batch ',
-            label: 'outer',
-            args: {
-              steps: [
-                {
-                  command: ' snapshot ',
-                  id: 'first',
-                  label: 'baseline',
-                  args: { selector: '#main' },
-                },
-                {
-                  command: 'fillform',
-                  id: 'typed',
-                  skipRemainingOnFailure: true,
-                  when: { step: 'first', path: 'result.length', truthy: true },
-                  args: { fields: [{ selector: '#a', value: 'x' }] },
-                },
-                {
-                  command: 'click',
-                  when: { step: 1, equals: { ok: true } },
-                  args: { selector: '#submit' },
-                },
-              ],
+    const result = await batchCommandRegistry.batch(
+      [],
+      stub<CommandContext>({
+        flags: stub<CommandContext['flags']>({
+          json: false,
+          server: 'http://127.0.0.1:3000',
+          relayPort: 3000,
+          ipcPort: 3001,
+          extensionId: null,
+          autoConnect: false,
+          browserCommand: null,
+          browserArgs: [],
+          stdin: false,
+          file: null,
+          base64: false,
+          tab: 't2',
+          frame: '@f1',
+        }),
+        homeDir: '/tmp/autobrowser',
+        dependencies: {},
+        writeHelp: () => 0,
+        writeResult: () => undefined,
+        requestCommand: async (
+          baseUrl: string,
+          command: string,
+          args: Record<string, unknown> = {},
+        ) => {
+          requestCalls.push(args)
+          // 真实请求也要能被 relay 侧参数校验接受
+          validateCommandArgs(command, args)
+          return { ok: true, result: { ok: true } }
+        },
+        openConnectFlow: async () => false,
+        getStatus: async () => ({}),
+        resolveEvalScript: async () =>
+          JSON.stringify([
+            {
+              command: ' batch ',
+              label: 'outer',
+              args: {
+                steps: [
+                  {
+                    command: ' snapshot ',
+                    id: 'first',
+                    label: 'baseline',
+                    args: { selector: '#main' },
+                  },
+                  {
+                    command: 'fillform',
+                    id: 'typed',
+                    skipRemainingOnFailure: true,
+                    when: { step: 'first', path: 'result.length', truthy: true },
+                    args: { fields: [{ selector: '#a', value: 'x' }] },
+                  },
+                  {
+                    command: 'click',
+                    when: { step: 1, equals: { ok: true } },
+                    args: { selector: '#submit' },
+                  },
+                ],
+              },
             },
-          },
-        ]),
-      getCdpUrl: async () => '',
-      extractScreenshotData: () => {
-        throw new Error('not used')
-      },
-      resolveScreenshotOutputPath: async () => '',
-      collectHarFromNetwork: async () => ({}),
-      writeHarFile: async () => '',
-    } as never)
+          ]),
+        getCdpUrl: async () => '',
+        extractScreenshotData: () => {
+          throw new Error('not used')
+        },
+        resolveScreenshotOutputPath: async () => '',
+        collectHarFromNetwork: async () => ({}),
+        writeHarFile: async () => '',
+      }),
+    )
 
     expect(result).toBe(0)
     const steps = (requestCalls[0]?.steps ?? []) as BatchStepRecord[]
@@ -420,55 +431,58 @@ describe('cli batch command', () => {
   test('surfaces invalid nested args instead of rewriting them as empty args', async () => {
     const validationErrors: string[] = []
 
-    const result = await batchCommandRegistry.batch([], {
-      flags: {
-        json: false,
-        server: 'http://127.0.0.1:3000',
-        relayPort: 3000,
-        ipcPort: 3001,
-        extensionId: null,
-        autoConnect: false,
-        browserCommand: null,
-        browserArgs: [],
-        stdin: false,
-        file: null,
-        base64: false,
-        tab: 't2',
-        frame: null,
-      },
-      homeDir: '/tmp/autobrowser',
-      dependencies: {},
-      writeHelp: () => 0,
-      writeResult: () => undefined,
-      requestCommand: async (
-        _baseUrl: string,
-        command: string,
-        args: Record<string, unknown> = {},
-      ) => {
-        try {
-          validateCommandArgs(command, args)
-        } catch (error) {
-          validationErrors.push(error instanceof Error ? error.message : String(error))
-        }
-        return {
-          ok: false,
-          error: { message: 'invalid command arguments', code: 'INVALID_COMMAND_ARGS' },
-        }
-      },
-      openConnectFlow: async () => false,
-      getStatus: async () => ({}),
-      resolveEvalScript: async () =>
-        JSON.stringify([
-          { command: 'batch', args: { steps: [{ command: 'click', args: 'oops' }] } },
-        ]),
-      getCdpUrl: async () => '',
-      extractScreenshotData: () => {
-        throw new Error('not used')
-      },
-      resolveScreenshotOutputPath: async () => '',
-      collectHarFromNetwork: async () => ({}),
-      writeHarFile: async () => '',
-    } as never)
+    const result = await batchCommandRegistry.batch(
+      [],
+      stub<CommandContext>({
+        flags: stub<CommandContext['flags']>({
+          json: false,
+          server: 'http://127.0.0.1:3000',
+          relayPort: 3000,
+          ipcPort: 3001,
+          extensionId: null,
+          autoConnect: false,
+          browserCommand: null,
+          browserArgs: [],
+          stdin: false,
+          file: null,
+          base64: false,
+          tab: 't2',
+          frame: null,
+        }),
+        homeDir: '/tmp/autobrowser',
+        dependencies: {},
+        writeHelp: () => 0,
+        writeResult: () => undefined,
+        requestCommand: async (
+          _baseUrl: string,
+          command: string,
+          args: Record<string, unknown> = {},
+        ) => {
+          try {
+            validateCommandArgs(command, args)
+          } catch (error) {
+            validationErrors.push(error instanceof Error ? error.message : String(error))
+          }
+          return {
+            ok: false,
+            error: { message: 'invalid command arguments', code: 'INVALID_COMMAND_ARGS' },
+          }
+        },
+        openConnectFlow: async () => false,
+        getStatus: async () => ({}),
+        resolveEvalScript: async () =>
+          JSON.stringify([
+            { command: 'batch', args: { steps: [{ command: 'click', args: 'oops' }] } },
+          ]),
+        getCdpUrl: async () => '',
+        extractScreenshotData: () => {
+          throw new Error('not used')
+        },
+        resolveScreenshotOutputPath: async () => '',
+        collectHarFromNetwork: async () => ({}),
+        writeHarFile: async () => '',
+      }),
+    )
 
     expect(result).toBe(1)
     expect(validationErrors.join('\n')).toContain('args must be an object')

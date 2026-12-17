@@ -1,32 +1,45 @@
 import { describe, expect, test } from 'bun:test'
 import { createPageObserveDomain } from '../extension/background/page-observe.js'
 import { computeStableRefIndexes } from '../extension/background/page-observe-helpers.js'
-import type { DialogState } from '../extension/background/types.js'
+import type {
+  DialogState,
+  EvaluateInTabContext,
+  ExtensionState,
+  ResolvedFrameTarget,
+  ResolvedSelectorTarget,
+} from '../extension/background/types.js'
+import type { FindSemanticTargetOptions } from '../extension/background/page-observe-find.js'
+import type { PageObserveDependencies } from '../extension/background/page-observe-context.js'
+import { asDebuggerCommand, stub, stubDebuggerCommand, stubTab } from './test-doubles.js'
 import { serializeCommandError } from '../extension/background/errors.js'
 
 describe('page observe waitForExpression', () => {
   test('wraps expressions so promise-returning functions are awaited', async () => {
     const expressions: string[] = []
 
-    const pageObserve = createPageObserveDomain({
-      state: {} as never,
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        expressions.push(expression)
-        return {
-          tab: { id: 1 } as never,
-          response: { result: {} },
-          value: true,
-        }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: stub<ExtensionState>({}),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            expressions.push(expression)
+            return {
+              tab: { id: 1 },
+              response: { result: {} },
+              value: true,
+            }
+          },
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     const result = await pageObserve.waitForExpression(1, 'Promise.resolve(true)', 1000, null)
 
@@ -59,22 +72,24 @@ describe('page observe waitForExpression', () => {
     // 用 Reflect.set 写入同一属性，运行时与 globalThis.setTimeout = mockSetTimeout 等价。
     Reflect.set(globalThis, 'setTimeout', mockSetTimeout)
 
-    const pageObserve = createPageObserveDomain({
-      state: {} as never,
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async () => ({
-        tab: { id: 1 } as never,
-        response: { result: {} },
-        value: ++calls > 1,
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: stub<ExtensionState>({}),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({
+          tab: { id: 1 },
+          response: { result: {} },
+          value: ++calls > 1,
+        })),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
       }),
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+    )
 
     try {
       await expect(
@@ -93,28 +108,30 @@ describe('page observe selector waits', () => {
     const signatures = ['article-one', 'article-two']
     let callCount = 0
 
-    const pageObserve = createPageObserveDomain({
-      state: {} as never,
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async (_tabId: unknown, selector: string) => ({
-        tab: { id: 1 } as never,
-        pageEpoch: 1,
-        resolvedSelector: selector,
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: stub<ExtensionState>({}),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async (_tabId: unknown, selector: string) => ({
+          tab: stubTab(1),
+          pageEpoch: 1,
+          resolvedSelector: selector,
+        }),
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(async (_tabId: unknown) => {
+          const signature = signatures[Math.min(callCount, signatures.length - 1)]
+          callCount += 1
+          return {
+            tab: { id: 1 },
+            response: { result: {} },
+            value: { signature },
+          }
+        }),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
       }),
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async (_tabId: unknown) => {
-        const signature = signatures[Math.min(callCount, signatures.length - 1)]
-        callCount += 1
-        return {
-          tab: { id: 1 } as never,
-          response: { result: {} },
-          value: { signature },
-        }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+    )
 
     const result = await pageObserve.waitForSelectorState(1, 'article', 'new', 1000, null)
 
@@ -128,17 +145,17 @@ describe('page observe selector waits', () => {
   })
 })
 
-export function createObserveState() {
-  return {
-    targeting: {
+export function createObserveState(): ExtensionState {
+  return stub<ExtensionState>({
+    targeting: stub<ExtensionState['targeting']>({
       selectedFrames: new Map<number, string>(),
       pageEpochs: new Map<number, number>(),
-    },
-    session: {
+    }),
+    session: stub<ExtensionState['session']>({
       dialogs: new Map<number, DialogState>(),
-      lastDialog: null as Record<string, unknown> | null,
-    },
-  }
+      lastDialog: null as ExtensionState['session']['lastDialog'],
+    }),
+  })
 }
 
 function createObserveForScreenshot(
@@ -155,44 +172,45 @@ function createObserveForScreenshot(
     evaluateOptions?: Array<Record<string, unknown> | undefined>
   } = {},
 ) {
-  return createPageObserveDomain({
-    state: createObserveState(),
-    getTargetTab: async () => ({ id: 1 }) as never,
-    resolveElementSelectorForTab: async (_tabId: unknown, selector: string) =>
-      ({ tab: { id: 1 }, pageEpoch: 1, resolvedSelector: selector }) as never,
-    resolveFrameTarget: async () => {
-      if (!options.frameTarget) throw new Error('not used')
-      return { tab: { id: 1 }, ...options.frameTarget } as never
-    },
-    evaluateInTabContext: async (
-      _tabId: unknown,
-      expression: string,
-      evaluateOptions?: Record<string, unknown>,
-    ) => {
-      expressions.push(expression)
-      options.evaluateOptions?.push(evaluateOptions)
-      // 元素 rect 与主页面滚动是两次独立求值；分开返回才能验证非零滚动确实被叠加。
-      const value = expression.includes('window.scrollX')
-        ? (options.mainScroll ?? { x: 0, y: 0 })
-        : evaluateValue
-      return {
-        tab: { id: 1 },
-        response: { result: {} },
-        value,
-      } as never
-    },
-    sendDebuggerCommand: async (
-      _tabId: unknown,
-      method: string,
-      params?: Record<string, unknown>,
-    ) => {
-      debuggerCalls.push({ method, params })
-      if (options.rejectScreenshot && method === 'Page.captureScreenshot') {
-        throw new Error('CDP_DEADLINE_EXCEEDED')
-      }
-      return { data: 'aGk=' } as never
-    },
-  } as never)
+  return createPageObserveDomain(
+    stub<PageObserveDependencies>({
+      state: createObserveState(),
+      getTargetTab: async () => stubTab(1),
+      resolveElementSelectorForTab: async (_tabId: unknown, selector: string) => ({
+        tab: stubTab(1),
+        pageEpoch: 1,
+        resolvedSelector: selector,
+      }),
+      resolveFrameTarget: async () => {
+        if (!options.frameTarget) throw new Error('not used')
+        return stub<ResolvedFrameTarget>({ tab: stubTab(1), ...options.frameTarget })
+      },
+      evaluateInTabContext: stub<EvaluateInTabContext>(
+        async (_tabId: unknown, expression: string, evaluateOptions?: Record<string, unknown>) => {
+          expressions.push(expression)
+          options.evaluateOptions?.push(evaluateOptions)
+          // 元素 rect 与主页面滚动是两次独立求值；分开返回才能验证非零滚动确实被叠加。
+          const value = expression.includes('window.scrollX')
+            ? (options.mainScroll ?? { x: 0, y: 0 })
+            : evaluateValue
+          return {
+            tab: { id: 1 },
+            response: { result: {} },
+            value,
+          }
+        },
+      ),
+      sendDebuggerCommand: asDebuggerCommand(
+        async (_tabId: unknown, method: string, params?: Record<string, unknown>) => {
+          debuggerCalls.push({ method, params })
+          if (options.rejectScreenshot && method === 'Page.captureScreenshot') {
+            throw new Error('CDP_DEADLINE_EXCEEDED')
+          }
+          return { data: 'aGk=' }
+        },
+      ),
+    }),
+  )
 }
 
 describe('page observe element screenshot', () => {
@@ -366,26 +384,30 @@ describe('page observe snapshot subtree', () => {
     const expressions: string[] = []
     const resolvedSelectors: string[] = []
 
-    const pageObserve = createPageObserveDomain({
-      state: createObserveState(),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async (_tabId: unknown, selector: string) => {
-        resolvedSelectors.push(selector)
-        return { tab: { id: 1 }, pageEpoch: 1, resolvedSelector: '#panel' } as never
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        expressions.push(expression)
-        return {
-          tab: { id: 1 } as never,
-          response: { result: {} },
-          value: { pageEpoch: 1, elements: [] },
-        }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: createObserveState(),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async (_tabId: unknown, selector: string) => {
+          resolvedSelectors.push(selector)
+          return { tab: stubTab(1), pageEpoch: 1, resolvedSelector: '#panel' }
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            expressions.push(expression)
+            return {
+              tab: { id: 1 },
+              response: { result: {} },
+              value: { pageEpoch: 1, elements: [] },
+            }
+          },
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     await pageObserve.snapshotTab(1, null, { selector: '@e3#p1' })
 
@@ -398,22 +420,26 @@ describe('page observe snapshot subtree', () => {
   })
 
   test('throws a guided error when the snapshot target is missing', async () => {
-    const pageObserve = createPageObserveDomain({
-      state: createObserveState(),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async (_tabId: unknown, selector: string) =>
-        ({ tab: { id: 1 }, pageEpoch: 1, resolvedSelector: selector }) as never,
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async () =>
-        ({
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: createObserveState(),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async (_tabId: unknown, selector: string) => ({
+          tab: stubTab(1),
+          pageEpoch: 1,
+          resolvedSelector: selector,
+        }),
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({
           tab: { id: 1 },
           response: { result: {} },
           value: { found: false, pageEpoch: 1 },
-        }) as never,
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+        })),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     await expect(pageObserve.snapshotTab(1, null, { selector: '#missing' })).rejects.toMatchObject({
       message: 'element not found: #missing',
@@ -435,25 +461,27 @@ describe('page observe snapshot modal blocking', () => {
     })
 
     let evaluateCalls = 0
-    const pageObserve = createPageObserveDomain({
-      state,
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async () => {
-        evaluateCalls += 1
-        return {
-          tab: { id: 1 } as never,
-          response: { result: {} },
-          value: {},
-        }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state,
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => {
+          evaluateCalls += 1
+          return {
+            tab: { id: 1 },
+            response: { result: {} },
+            value: {},
+          }
+        }),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     const result = (await pageObserve.snapshotTab(1, null)) as Record<string, unknown>
 
@@ -483,25 +511,29 @@ describe('page observe snapshot role filter & incremental', () => {
   test('injects the role filter into the page expression', async () => {
     const expressions: string[] = []
 
-    const pageObserve = createPageObserveDomain({
-      state: createObserveState(),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        expressions.push(expression)
-        return {
-          tab: { id: 1 } as never,
-          response: { result: {} },
-          value: { pageEpoch: 1, elements: [], signatures: [] },
-        }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: createObserveState(),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            expressions.push(expression)
+            return {
+              tab: { id: 1 },
+              response: { result: {} },
+              value: { pageEpoch: 1, elements: [], signatures: [] },
+            }
+          },
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     await pageObserve.snapshotTab(1, null, { roles: ['button', 'link'] })
 
@@ -513,31 +545,35 @@ describe('page observe snapshot role filter & incremental', () => {
   test('returns a full snapshot on the first --changed run and strips internal signatures', async () => {
     const expressions: string[] = []
 
-    const pageObserve = createPageObserveDomain({
-      state: createObserveState(),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        expressions.push(expression)
-        return {
-          tab: { id: 1 } as never,
-          response: { result: {} },
-          value: {
-            pageEpoch: 1,
-            elements: [{ ref: '@e1#p1', role: 'button', text: 'Save', name: 'Save' }],
-            signatures: ['@e1#p1~button~Save~Save'],
-            full: true,
-            unchangedCount: 0,
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: createObserveState(),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            expressions.push(expression)
+            return {
+              tab: { id: 1 },
+              response: { result: {} },
+              value: {
+                pageEpoch: 1,
+                elements: [{ ref: '@e1#p1', role: 'button', text: 'Save', name: 'Save' }],
+                signatures: ['@e1#p1~button~Save~Save'],
+                full: true,
+                unchangedCount: 0,
+              },
+            }
           },
-        }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     const result = (await pageObserve.snapshotTab(1, null, {
       changed: true,
@@ -580,27 +616,31 @@ describe('page observe snapshot role filter & incremental', () => {
     ]
     let callCount = 0
 
-    const pageObserve = createPageObserveDomain({
-      state: createObserveState(),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        expressions.push(expression)
-        const value = mockValues[Math.min(callCount, mockValues.length - 1)]
-        callCount += 1
-        return {
-          tab: { id: 1 } as never,
-          response: { result: {} },
-          value,
-        }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: createObserveState(),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            expressions.push(expression)
+            const value = mockValues[Math.min(callCount, mockValues.length - 1)]
+            callCount += 1
+            return {
+              tab: { id: 1 },
+              response: { result: {} },
+              value,
+            }
+          },
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     await pageObserve.snapshotTab(1, null, { changed: true, responseFormat: 'detailed' })
 
@@ -627,31 +667,35 @@ describe('page observe snapshot role filter & incremental', () => {
     const expressions: string[] = []
     const state = createObserveState()
 
-    const pageObserve = createPageObserveDomain({
-      state,
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        expressions.push(expression)
-        return {
-          tab: { id: 1 } as never,
-          response: { result: {} },
-          value: {
-            pageEpoch: 1,
-            elements: [{ ref: '@e1#p1', role: 'button', text: 'Save', name: 'Save' }],
-            signatures: ['@e1#p1~button~Save~Save'],
-            full: true,
-            unchangedCount: 0,
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state,
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            expressions.push(expression)
+            return {
+              tab: { id: 1 },
+              response: { result: {} },
+              value: {
+                pageEpoch: 1,
+                elements: [{ ref: '@e1#p1', role: 'button', text: 'Save', name: 'Save' }],
+                signatures: ['@e1#p1~button~Save~Save'],
+                full: true,
+                unchangedCount: 0,
+              },
+            }
           },
-        }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     await pageObserve.snapshotTab(1, null, { changed: true })
     expect(expressions[0]).toContain('const previousSignatures = [];')
@@ -676,32 +720,36 @@ describe('page observe snapshot role filter & incremental', () => {
     })
 
     let evaluateCalls = 0
-    const pageObserve = createPageObserveDomain({
-      state,
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        evaluateCalls += 1
-        expressions.push(expression)
-        return {
-          tab: { id: 1 } as never,
-          response: { result: {} },
-          value: {
-            pageEpoch: 1,
-            elements: [],
-            signatures: ['@e1#p1~button~Save~Save'],
-            full: true,
-            unchangedCount: 0,
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state,
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            evaluateCalls += 1
+            expressions.push(expression)
+            return {
+              tab: { id: 1 },
+              response: { result: {} },
+              value: {
+                pageEpoch: 1,
+                elements: [],
+                signatures: ['@e1#p1~button~Save~Save'],
+                full: true,
+                unchangedCount: 0,
+              },
+            }
           },
-        }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     const blocked = (await pageObserve.snapshotTab(1, null, {
       changed: true,
@@ -726,31 +774,35 @@ describe('page observe snapshot role filter & incremental', () => {
     const expressions: string[] = []
     const state = createObserveState()
 
-    const pageObserve = createPageObserveDomain({
-      state,
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        expressions.push(expression)
-        return {
-          tab: { id: 1 } as never,
-          response: { result: {} },
-          value: {
-            pageEpoch: 1,
-            elements: [{ ref: '@e1#p1', role: 'button', text: 'Save', name: 'Save' }],
-            signatures: ['@e1#p1~button~Save~Save'],
-            full: true,
-            unchangedCount: 0,
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state,
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            expressions.push(expression)
+            return {
+              tab: { id: 1 },
+              response: { result: {} },
+              value: {
+                pageEpoch: 1,
+                elements: [{ ref: '@e1#p1', role: 'button', text: 'Save', name: 'Save' }],
+                signatures: ['@e1#p1~button~Save~Save'],
+                full: true,
+                unchangedCount: 0,
+              },
+            }
           },
-        }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     // 先跑 role 子集快照，把 button 子集签名写入缓存
     await pageObserve.snapshotTab(1, null, { roles: ['button'], changed: true })
@@ -768,30 +820,37 @@ describe('page observe snapshot role filter & incremental', () => {
     const expressions: string[] = []
     const state = createObserveState()
 
-    const pageObserve = createPageObserveDomain({
-      state,
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async (_tabId: unknown, _selector: string) =>
-        ({ tab: { id: 1 }, pageEpoch: 1, resolvedSelector: '#panel' }) as never,
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        expressions.push(expression)
-        return {
-          tab: { id: 1 } as never,
-          response: { result: {} },
-          value: {
-            pageEpoch: 1,
-            elements: [{ ref: '@e1#p1', role: 'button', text: 'Save', name: 'Save' }],
-            signatures: ['@e1#p1~button~Save~Save'],
-            full: true,
-            unchangedCount: 0,
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state,
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async (_tabId: unknown, _selector: string) => ({
+          tab: stubTab(1),
+          pageEpoch: 1,
+          resolvedSelector: '#panel',
+        }),
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            expressions.push(expression)
+            return {
+              tab: { id: 1 },
+              response: { result: {} },
+              value: {
+                pageEpoch: 1,
+                elements: [{ ref: '@e1#p1', role: 'button', text: 'Save', name: 'Save' }],
+                signatures: ['@e1#p1~button~Save~Save'],
+                full: true,
+                unchangedCount: 0,
+              },
+            }
           },
-        }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     await pageObserve.snapshotTab(1, null, { selector: '#panel', changed: true })
     await pageObserve.snapshotTab(1, null, { changed: true })
@@ -808,25 +867,29 @@ describe('page observe waitForText gone', () => {
   test('waits for text to disappear when gone is set', async () => {
     const expressions: string[] = []
 
-    const pageObserve = createPageObserveDomain({
-      state: createObserveState(),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        expressions.push(expression)
-        return {
-          tab: { id: 1 } as never,
-          response: { result: {} },
-          value: true,
-        }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: createObserveState(),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            expressions.push(expression)
+            return {
+              tab: { id: 1 },
+              response: { result: {} },
+              value: true,
+            }
+          },
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     const result = await pageObserve.waitForText(1, 'Loading', 1000, null, true)
 
@@ -898,25 +961,29 @@ describe('page observe waitForText gone', () => {
 
 describe('page observe semantic find', () => {
   function createObserveForFind(evaluateValue: unknown, expressions: string[]) {
-    return createPageObserveDomain({
-      state: createObserveState(),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        expressions.push(expression)
-        return {
-          tab: { id: 1 } as never,
-          response: { result: {} },
-          value: evaluateValue,
-        }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+    return createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: createObserveState(),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            expressions.push(expression)
+            return {
+              tab: { id: 1 },
+              response: { result: {} },
+              value: evaluateValue,
+            }
+          },
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
   }
 
   test('embeds strategy matchers for each supported strategy', async () => {
@@ -934,7 +1001,11 @@ describe('page observe semantic find', () => {
         { found: true, match: { ref: '@e1#p1' } },
         expressions,
       )
-      await pageObserve.findSemanticTarget(1, { strategy, query: 'x' } as never, null)
+      await pageObserve.findSemanticTarget(
+        1,
+        stub<FindSemanticTargetOptions>({ strategy, query: 'x' }),
+        null,
+      )
       expect(expressions[0]).toContain(expectedFragment)
     }
   })
@@ -944,7 +1015,12 @@ describe('page observe semantic find', () => {
     const pageObserve = createObserveForFind({ found: true, match: { ref: '@e1#p1' } }, expressions)
     await pageObserve.findSemanticTarget(
       1,
-      { strategy: 'text', query: 'x', position: 'nth=2', candidates: 3 } as never,
+      stub<FindSemanticTargetOptions>({
+        strategy: 'text',
+        query: 'x',
+        position: 'nth=2',
+        candidates: 3,
+      }),
       null,
     )
     expect(expressions[0]).toContain('const position = "nth=2";')
@@ -957,7 +1033,7 @@ describe('page observe semantic find', () => {
     const pageObserve = createObserveForFind({ found: true, candidates }, expressions)
     const result = (await pageObserve.findSemanticTarget(
       1,
-      { strategy: 'text', query: 'x', candidates: 2 } as never,
+      stub<FindSemanticTargetOptions>({ strategy: 'text', query: 'x', candidates: 2 }),
       null,
     )) as { found: boolean; candidates?: unknown[] }
     expect(result.found).toBe(true)
@@ -976,7 +1052,7 @@ describe('page observe semantic find', () => {
     await expect(
       pageObserve.findSemanticTarget(
         1,
-        { strategy: 'role', role: 'button', position: 'nth=5' } as never,
+        stub<FindSemanticTargetOptions>({ strategy: 'role', role: 'button', position: 'nth=5' }),
         null,
       ),
     ).rejects.toThrow('nth position out of range')
@@ -1120,25 +1196,29 @@ describe('page observe stable ref allocation', () => {
 
   test('injects the stable ref allocator instead of the page-wide cleanup', async () => {
     const expressions: string[] = []
-    const pageObserve = createPageObserveDomain({
-      state: createObserveState(),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        expressions.push(expression)
-        return {
-          tab: { id: 1 } as never,
-          response: { result: {} },
-          value: { pageEpoch: 1, elements: [], signatures: [] },
-        }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: createObserveState(),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            expressions.push(expression)
+            return {
+              tab: { id: 1 },
+              response: { result: {} },
+              value: { pageEpoch: 1, elements: [], signatures: [] },
+            }
+          },
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     await pageObserve.snapshotTab(1, null)
 
@@ -1161,17 +1241,17 @@ describe('page observe snapshot byte cap', () => {
       name: 'x'.repeat(4000),
     }))
 
-    const pageObserve = createPageObserveDomain({
-      state: createObserveState(),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async () =>
-        ({
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: createObserveState(),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({
           tab: { id: 1 },
           response: { result: {} },
           value: {
@@ -1183,9 +1263,10 @@ describe('page observe snapshot byte cap', () => {
             elements: bigElements,
             signatures: [],
           },
-        }) as never,
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+        })),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     const result = (await pageObserve.snapshotTab(1, null)) as {
       truncated: boolean
@@ -1203,17 +1284,17 @@ describe('page observe snapshot byte cap', () => {
   })
 
   test('does not attach truncation fields when the snapshot fits', async () => {
-    const pageObserve = createPageObserveDomain({
-      state: createObserveState(),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async () =>
-        ({
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: createObserveState(),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({
           tab: { id: 1 },
           response: { result: {} },
           value: {
@@ -1221,9 +1302,10 @@ describe('page observe snapshot byte cap', () => {
             elements: [{ ref: '@e1#p1', role: 'button', text: 'Save', name: 'Save' }],
             signatures: [],
           },
-        }) as never,
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+        })),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     const result = (await pageObserve.snapshotTab(1, null)) as Record<string, unknown>
 
@@ -1370,48 +1452,46 @@ function expressionHarness(document: ObserveDocument) {
   const state = createObserveState()
   const documents = new Map<string, ObserveDocument>([['top', document]])
   const payloads: unknown[] = []
-  const domain = createPageObserveDomain({
-    state,
-    getTargetTab: async () => ({ id: 1 }),
-    resolveElementSelectorForTab: async (_: unknown, selector: string) => ({
-      tab: { id: 1 },
-      resolvedSelector: selector,
+  const domain = createPageObserveDomain(
+    stub<PageObserveDependencies>({
+      state,
+      getTargetTab: async () => stubTab(1),
+      resolveElementSelectorForTab: async (_: unknown, selector: string) =>
+        stub<ResolvedSelectorTarget>({ tab: stubTab(1), resolvedSelector: selector }),
+      resolveFrameTarget: async () => {
+        throw new Error('unused')
+      },
+      evaluateInTabContext: stub<EvaluateInTabContext>(
+        async (_: unknown, expression: string, options?: { frameSelector?: string }) => {
+          const frame = options?.frameSelector || state.targeting.selectedFrames.get(1) || 'top'
+          const doc = documents.get(frame)!
+          const value = await new Function(
+            'document',
+            'location',
+            'window',
+            'HTMLElement',
+            'HTMLInputElement',
+            'HTMLAnchorElement',
+            'HTMLIFrameElement',
+            'getComputedStyle',
+            `return ${expression}`,
+          )(
+            doc,
+            { href: doc.title },
+            { scrollX: 0, scrollY: 0 },
+            ObserveNode,
+            ObserveInput,
+            ObserveAnchor,
+            ObserveFrame,
+            doc.defaultView.getComputedStyle,
+          )
+          payloads.push(value)
+          return { tab: { id: 1 }, response: { result: {} }, value }
+        },
+      ),
+      sendDebuggerCommand: stubDebuggerCommand(undefined),
     }),
-    resolveFrameTarget: async () => {
-      throw new Error('unused')
-    },
-    evaluateInTabContext: async (
-      _: unknown,
-      expression: string,
-      options?: { frameSelector?: string },
-    ) => {
-      const frame = options?.frameSelector || state.targeting.selectedFrames.get(1) || 'top'
-      const doc = documents.get(frame)!
-      const value = await new Function(
-        'document',
-        'location',
-        'window',
-        'HTMLElement',
-        'HTMLInputElement',
-        'HTMLAnchorElement',
-        'HTMLIFrameElement',
-        'getComputedStyle',
-        `return ${expression}`,
-      )(
-        doc,
-        { href: doc.title },
-        { scrollX: 0, scrollY: 0 },
-        ObserveNode,
-        ObserveInput,
-        ObserveAnchor,
-        ObserveFrame,
-        doc.defaultView.getComputedStyle,
-      )
-      payloads.push(value)
-      return { tab: { id: 1 }, response: { result: {} }, value }
-    },
-    sendDebuggerCommand: async () => undefined,
-  } as never)
+  )
   return { domain, state, documents, payloads }
 }
 type ObservedSnapshot = {
@@ -1434,12 +1514,12 @@ describe('executed observation expressions', () => {
     const h = expressionHarness(doc)
     const result = await h.domain.findSemanticTarget(
       1,
-      {
+      stub<FindSemanticTargetOptions>({
         strategy: 'role',
         role: 'textbox',
         name: 'Control 99',
         exact: true,
-      } as never,
+      }),
       null,
     )
     expect(result.match?.name).toBe('Control 99')
@@ -1462,12 +1542,12 @@ describe('executed observation expressions', () => {
       const h = expressionHarness(doc)
       const result = await h.domain.findSemanticTarget(
         1,
-        {
+        stub<FindSemanticTargetOptions>({
           strategy: 'role',
           role: 'textbox',
           name: 'Control Control',
           exact: true,
-        } as never,
+        }),
         null,
       )
       expect(result.match?.name).toBe('Control Control')
@@ -1482,11 +1562,11 @@ describe('executed observation expressions', () => {
     const error = await h.domain
       .findSemanticTarget(
         1,
-        {
+        stub<FindSemanticTargetOptions>({
           strategy: 'role',
           role: 'button',
           requireUnique: true,
-        } as never,
+        }),
         null,
       )
       .then(
@@ -1591,7 +1671,7 @@ describe('executed observation expressions', () => {
     ].entries()) {
       const result = await h.domain.findSemanticTarget(
         1,
-        { ...options, position: `nth=${index + 1}` } as never,
+        stub<FindSemanticTargetOptions>({ ...options, position: `nth=${index + 1}` }),
         null,
       )
       expect(result.match?.name).toBe(name)
@@ -1600,7 +1680,7 @@ describe('executed observation expressions', () => {
     }
     const candidates = await h.domain.findSemanticTarget(
       1,
-      { ...options, candidates: 4 } as never,
+      stub<FindSemanticTargetOptions>({ ...options, candidates: 4 }),
       null,
     )
     expect(candidates.candidates?.map((node) => node.name)).toEqual([
@@ -1610,7 +1690,11 @@ describe('executed observation expressions', () => {
       'Ordinary value',
     ])
     const error = await h.domain
-      .findSemanticTarget(1, { ...options, requireUnique: true } as never, null)
+      .findSemanticTarget(
+        1,
+        stub<FindSemanticTargetOptions>({ ...options, requireUnique: true }),
+        null,
+      )
       .then(
         () => {
           throw new Error('expected ambiguity')
@@ -1622,7 +1706,11 @@ describe('executed observation expressions', () => {
     expect((serialized.details as { candidates: unknown[] }).candidates).toHaveLength(4)
     expect(JSON.stringify(serialized)).not.toContain(secret)
     await expect(
-      h.domain.findSemanticTarget(1, { strategy: 'text', query: secret } as never, null),
+      h.domain.findSemanticTarget(
+        1,
+        stub<FindSemanticTargetOptions>({ strategy: 'text', query: secret }),
+        null,
+      ),
     ).rejects.toThrow('no text match found')
     expect(valueReads).toBe(0)
     // 无匹配错误可能回显查询；此前所有成功 locate/候选及歧义 payload 均不得包含密码。
@@ -1699,7 +1787,7 @@ describe('executed observation expressions', () => {
     try {
       const found = await expressionHarness(doc).domain.findSemanticTarget(
         1,
-        { strategy: 'role', role: 'button' } as never,
+        stub<FindSemanticTargetOptions>({ strategy: 'role', role: 'button' }),
         null,
       )
       expect(found).toMatchObject({ found: true, match: { role: 'button' } })
@@ -1723,7 +1811,7 @@ describe('executed observation expressions', () => {
     doc.nodes = [new ObserveNode()]
     const found = await h.domain.findSemanticTarget(
       1,
-      { strategy: 'role', role: 'button' } as never,
+      stub<FindSemanticTargetOptions>({ strategy: 'role', role: 'button' }),
       null,
     )
     expect(found.match!.ref).toBe('@e4#p1')
@@ -1826,19 +1914,31 @@ describe('executed observation expressions', () => {
     const doc = new ObserveDocument(Array.from({ length: 15 }, () => new ObserveNode()))
     const h = expressionHarness(doc)
     const options = { strategy: 'role', role: 'button', requireUnique: true } as const
-    await expect(h.domain.findSemanticTarget(1, options as never, null)).rejects.toMatchObject({
+    await expect(
+      h.domain.findSemanticTarget(1, stub<FindSemanticTargetOptions>(options), null),
+    ).rejects.toMatchObject({
       code: 'AMBIGUOUS_TARGET',
       candidates: expect.any(Array),
       suggestedAction: expect.stringContaining('--exact'),
     })
     expect((h.payloads.at(-1) as { candidates: unknown[] }).candidates).toHaveLength(10)
     expect(
-      (await h.domain.findSemanticTarget(1, { ...options, requireUnique: false } as never, null))
-        .match!.ref,
+      (
+        await h.domain.findSemanticTarget(
+          1,
+          stub<FindSemanticTargetOptions>({ ...options, requireUnique: false }),
+          null,
+        )
+      ).match!.ref,
     ).toBe('@e1#p1')
     expect(
-      (await h.domain.findSemanticTarget(1, { ...options, position: 'nth=2' } as never, null))
-        .match!.ref,
+      (
+        await h.domain.findSemanticTarget(
+          1,
+          stub<FindSemanticTargetOptions>({ ...options, position: 'nth=2' }),
+          null,
+        )
+      ).match!.ref,
     ).toBe('@e2#p1')
   })
 
@@ -1867,7 +1967,12 @@ describe('executed observation expressions', () => {
     expect(second.elements.at(-1)!.name).toBe('Shadow Save')
     const found = await h.domain.findSemanticTarget(
       1,
-      { strategy: 'role', role: 'button', name: 'Shadow Save', exact: true } as never,
+      stub<FindSemanticTargetOptions>({
+        strategy: 'role',
+        role: 'button',
+        name: 'Shadow Save',
+        exact: true,
+      }),
       null,
     )
     expect(found.match!.ref).toBe(second.elements.at(-1)!.ref as string)
@@ -1899,7 +2004,7 @@ describe('executed observation expressions', () => {
     for (const [index, name] of ['Save', 'Delete'].entries()) {
       const found = await h.domain.findSemanticTarget(
         1,
-        { strategy: 'exact-name', query: name, exact: true } as never,
+        stub<FindSemanticTargetOptions>({ strategy: 'exact-name', query: name, exact: true }),
         null,
       )
       expect(found.match!.ref).toBe(snapshot.elements[index]!.ref as string)
@@ -1926,7 +2031,7 @@ describe('executed observation expressions', () => {
     expect(snapshot.elements.map((element) => element.name)).toEqual(['Street', 'City'])
     const found = await h.domain.findSemanticTarget(
       1,
-      { strategy: 'label', query: 'City', exact: true } as never,
+      stub<FindSemanticTargetOptions>({ strategy: 'label', query: 'City', exact: true }),
       null,
     )
     expect(found.match!.ref).toBe(snapshot.elements[1]!.ref as string)
@@ -1957,7 +2062,7 @@ describe('executed observation expressions', () => {
     ])
     const found = await h.domain.findSemanticTarget(
       1,
-      { strategy: 'label', query: 'Card number', exact: true } as never,
+      stub<FindSemanticTargetOptions>({ strategy: 'label', query: 'Card number', exact: true }),
       null,
     )
     expect(found.match!.ref).toBe(snapshot.elements[1]!.ref as string)
@@ -1983,14 +2088,18 @@ describe('executed observation expressions', () => {
 
     const found = await h.domain.findSemanticTarget(
       1,
-      { strategy: 'text', query: 'Deep Save' } as never,
+      stub<FindSemanticTargetOptions>({ strategy: 'text', query: 'Deep Save' }),
       null,
     )
     expect(found.match).toMatchObject({ tag: 'button', text: 'Deep Save', name: 'Deep Save' })
     expect(found.shadowRootsVisited).toBe(2)
 
     const missing = await h.domain
-      .findSemanticTarget(1, { strategy: 'text', query: 'Missing' } as never, null)
+      .findSemanticTarget(
+        1,
+        stub<FindSemanticTargetOptions>({ strategy: 'text', query: 'Missing' }),
+        null,
+      )
       .catch(
         (error: unknown) => error as { code?: string; details?: unknown; suggestedAction?: string },
       )
@@ -2099,7 +2208,7 @@ describe('executed observation expressions', () => {
       expect(snapshot.elements).toHaveLength(count)
       const found = await h.domain.findSemanticTarget(
         1,
-        { strategy: 'role', role: 'button', candidates: 3 } as never,
+        stub<FindSemanticTargetOptions>({ strategy: 'role', role: 'button', candidates: 3 }),
         null,
       )
       expect(found.candidates).toHaveLength(Math.min(3, count))
@@ -2145,7 +2254,12 @@ describe('executed observation expressions', () => {
     const h = expressionHarness(doc)
     await h.domain.findSemanticTarget(
       1,
-      { strategy: 'role', role: 'button', name: 'Save', candidates: 5 } as never,
+      stub<FindSemanticTargetOptions>({
+        strategy: 'role',
+        role: 'button',
+        name: 'Save',
+        candidates: 5,
+      }),
       null,
     )
     expect(doc.queries).toBe(2)
@@ -2395,7 +2509,7 @@ describe('ant design vue tree select semantics', () => {
 
     const found = await h.domain.findSemanticTarget(
       1,
-      { strategy: 'role', role: 'treeitem', name: '杭州市' } as never,
+      stub<FindSemanticTargetOptions>({ strategy: 'role', role: 'treeitem', name: '杭州市' }),
       null,
     )
     expect(found.match).toMatchObject({ role: 'treeitem', name: '杭州市', ref: '@e1#p1' })
@@ -2412,7 +2526,11 @@ describe('ant design vue tree select semantics', () => {
     expect(snapshot.elements[0]).toMatchObject({ role: 'option', name: '杭州市' })
 
     await expect(
-      h.domain.findSemanticTarget(1, { strategy: 'role', role: 'treeitem' } as never, null),
+      h.domain.findSemanticTarget(
+        1,
+        stub<FindSemanticTargetOptions>({ strategy: 'role', role: 'treeitem' }),
+        null,
+      ),
     ).rejects.toMatchObject({ code: 'ELEMENT_NOT_FOUND' })
   })
 })

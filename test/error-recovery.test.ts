@@ -3,9 +3,12 @@ import { buildCliErrorPayload } from '../src/cli/cli-error.js'
 import { HlsDownloadError } from '../src/cli/hls-error.js'
 import { createToolError } from '../src/core/tool-error.js'
 import { createSemanticFindFeature } from '../extension/background/page-observe-find.js'
+import type { PageObserveDependencies } from '../extension/background/page-observe-context.js'
 import { computeSearchPageTextMatches } from '../extension/background/page-observe-search.js'
 import { createExtensionState } from '../extension/background/state.js'
+import type { EvaluateInTabContext } from '../extension/background/types.js'
 import { serializeCommandError } from '../extension/background/errors.js'
+import { stub, stubTab } from './test-doubles.js'
 import { runCli } from './command-line-test-utils.js'
 
 describe('error recovery contract', () => {
@@ -44,13 +47,15 @@ describe('error recovery contract', () => {
 
   test('distinguishes find locate no-match from action target failure', async () => {
     const createFind = () =>
-      createSemanticFindFeature({
-        state: createExtensionState(57978),
-        getTargetTab: async () => ({ id: 1 }) as never,
-        evaluateInTabContext: async () => ({
-          value: { found: false, reason: 'no text match found: absent' },
+      createSemanticFindFeature(
+        stub<PageObserveDependencies>({
+          state: createExtensionState(57978),
+          getTargetTab: async () => stubTab(1),
+          evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({
+            value: { found: false, reason: 'no text match found: absent' },
+          })),
         }),
-      } as never)
+      )
     const options = {
       strategy: 'text',
       role: '',
@@ -74,18 +79,20 @@ describe('error recovery contract', () => {
   })
 
   test('reports position range and keeps empty CLI queries successful', async () => {
-    const find = createSemanticFindFeature({
-      state: createExtensionState(57978),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      evaluateInTabContext: async () => ({
-        value: {
-          found: false,
-          code: 'INVALID_COMMAND_ARGS',
-          reason: 'nth position out of range',
-          details: { field: 'position', expected: 'nth=1..nth=2', received: 'nth=3' },
-        },
+    const find = createSemanticFindFeature(
+      stub<PageObserveDependencies>({
+        state: createExtensionState(57978),
+        getTargetTab: async () => stubTab(1),
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({
+          value: {
+            found: false,
+            code: 'INVALID_COMMAND_ARGS',
+            reason: 'nth position out of range',
+            details: { field: 'position', expected: 'nth=1..nth=2', received: 'nth=3' },
+          },
+        })),
       }),
-    } as never)
+    )
 
     await expect(
       find.findSemanticTarget(

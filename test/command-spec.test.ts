@@ -7,6 +7,7 @@ import {
 } from '../src/core/command-spec.js'
 import { createCommandHandlers } from '../extension/background/command-handlers.js'
 import { COMMAND_CATALOG, getCommandDescriptor } from '../src/core/command-catalog.js'
+import { stub } from './test-doubles.js'
 
 describe('command specs', () => {
   test('validates media readiness as part of the media request', () => {
@@ -142,7 +143,9 @@ describe('command specs', () => {
   })
 
   test('keeps targetable command specs aligned with the extension handlers', () => {
-    const routerCommands = createCommandHandlers({} as never).commands
+    const routerCommands = createCommandHandlers(
+      stub<Parameters<typeof createCommandHandlers>[0]>({}),
+    ).commands
     const targetableRouterCommands = routerCommands
       .filter((command) => commandSupportsTabTarget(command))
       .sort()
@@ -155,7 +158,9 @@ describe('command specs', () => {
   })
 
   test('keeps the command catalog complete for extension handlers', () => {
-    const routerCommands = createCommandHandlers({} as never).commands
+    const routerCommands = createCommandHandlers(
+      stub<Parameters<typeof createCommandHandlers>[0]>({}),
+    ).commands
     const catalogCommands = COMMAND_CATALOG.map((descriptor) => descriptor.name).sort()
 
     expect([...routerCommands].sort()).toEqual(catalogCommands)

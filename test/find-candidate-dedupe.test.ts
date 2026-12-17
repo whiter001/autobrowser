@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import { createPageObserveDomain } from '../extension/background/page-observe.js'
+import type { PageObserveDependencies } from '../extension/background/page-observe-context.js'
+import type { FindSemanticTargetOptions } from '../extension/background/page-observe-find.js'
+import type {
+  EvaluateInTabContext,
+  ExtensionState,
+  ResolveElementSelectorForTab,
+} from '../extension/background/types.js'
+import { stub, stubDebuggerCommand, stubTab } from './test-doubles.js'
 
 // 直接执行注入到页面的 find 表达式：只桩掉 DOM API，不按预期结果打桩，
 // 这样断言的是真实匹配/排序/去重逻辑，而不是扩展侧透传。
@@ -136,49 +144,65 @@ type Candidate = {
 
 function createHarness(nodes: MockNode[]) {
   const document = new MockDocument(nodes)
-  const state = {
-    targeting: { selectedFrames: new Map<number, string>(), pageEpochs: new Map<number, number>() },
-    session: { dialogs: new Map<number, unknown>(), lastDialog: null },
-  }
-  const domain = createPageObserveDomain({
-    state,
-    getTargetTab: async () => ({ id: 1 }),
-    resolveElementSelectorForTab: async (_: unknown, selector: string) => ({
-      tab: { id: 1 },
-      resolvedSelector: selector,
+  const state = stub<ExtensionState>({
+    targeting: stub<ExtensionState['targeting']>({
+      selectedFrames: new Map<number, string>(),
+      pageEpochs: new Map<number, number>(),
     }),
-    resolveFrameTarget: async () => {
-      throw new Error('unused')
-    },
-    evaluateInTabContext: async (_: unknown, expression: string) => {
-      const value = await new Function(
-        'document',
-        'location',
-        'window',
-        'HTMLElement',
-        'HTMLInputElement',
-        'HTMLAnchorElement',
-        'HTMLIFrameElement',
-        'getComputedStyle',
-        `return ${expression}`,
-      )(
-        document,
-        { href: document.title },
-        { scrollX: 0, scrollY: 0 },
-        MockNode,
-        MockInput,
-        MockAnchor,
-        MockNode,
-        document.defaultView.getComputedStyle,
-      )
-      return { tab: { id: 1 }, response: { result: {} }, value }
-    },
-    sendDebuggerCommand: async () => undefined,
-  } as never)
+    session: stub<ExtensionState['session']>({
+      dialogs: new Map(),
+      lastDialog: null,
+    }),
+  })
+  const domain = createPageObserveDomain(
+    stub<PageObserveDependencies>({
+      state,
+      getTargetTab: async () => stubTab(1),
+      resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+        async (_: unknown, selector: string) => ({
+          tab: stubTab(1),
+          resolvedSelector: selector,
+        }),
+      ),
+      resolveFrameTarget: async () => {
+        throw new Error('unused')
+      },
+      evaluateInTabContext: stub<EvaluateInTabContext>(async (_: unknown, expression: string) => {
+        const value = await new Function(
+          'document',
+          'location',
+          'window',
+          'HTMLElement',
+          'HTMLInputElement',
+          'HTMLAnchorElement',
+          'HTMLIFrameElement',
+          'getComputedStyle',
+          `return ${expression}`,
+        )(
+          document,
+          { href: document.title },
+          { scrollX: 0, scrollY: 0 },
+          MockNode,
+          MockInput,
+          MockAnchor,
+          MockNode,
+          document.defaultView.getComputedStyle,
+        )
+        return { tab: stubTab(1), response: { result: {} }, value }
+      }),
+      sendDebuggerCommand: stubDebuggerCommand(undefined),
+    }),
+  )
   return {
     document,
-    find: (options: FindOptions) => domain.findSemanticTarget(1, options as never, null),
+    find: (options: FindOptions) =>
+      domain.findSemanticTarget(1, asFindSemanticTargetOptions(options), null),
   }
+}
+
+/** 测试用 find 选项是任意字段集合，收窄为正式选项类型；运行时不做任何加工。 */
+function asFindSemanticTargetOptions(value: unknown): FindSemanticTargetOptions {
+  return value as FindSemanticTargetOptions
 }
 
 function setRect(node: MockNode, left: number, top: number, width: number, height: number) {

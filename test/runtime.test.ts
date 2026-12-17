@@ -340,7 +340,7 @@ describe('runtime snapshot', () => {
 
     const runtime = await createTestRuntime({ homeDir, requestTimeoutMs: 200 })
 
-    await expect(runtime.dispatchCommand('goto', { url: 123 as never })).rejects.toMatchObject({
+    await expect(runtime.dispatchCommand('goto', { url: 123 })).rejects.toMatchObject({
       code: 'INVALID_COMMAND_ARGS',
     })
   })
@@ -1024,7 +1024,7 @@ describe('runtime snapshot', () => {
     expect(runtime.snapshot().snapshot.lastSuccessAt).toBeNull()
 
     // 参数校验失败与等待连接失败都不算成功
-    await expect(runtime.dispatchCommand('goto', { url: 123 as never })).rejects.toMatchObject({
+    await expect(runtime.dispatchCommand('goto', { url: 123 })).rejects.toMatchObject({
       code: 'INVALID_COMMAND_ARGS',
     })
     runtime.detachExtension(socket)

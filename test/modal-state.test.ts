@@ -4,7 +4,7 @@ import { createSessionDomain } from '../extension/background/session.js'
 import { createExtensionState } from '../extension/background/state.js'
 import { invalidatePageRefs } from '../extension/background/targeting.js'
 import type { DialogState, ExtensionState, TabWithId } from '../extension/background/types.js'
-import { stub } from './test-doubles.js'
+import { stub, stubStorageLocalGet } from './test-doubles.js'
 
 class MockWebSocket {
   static CONNECTING = 0
@@ -119,7 +119,7 @@ function createSessionHarness(options: SessionHarnessOptions = {}) {
       }
       return {} as TResult
     },
-    storageLocalGet: async () => ({}) as never,
+    storageLocalGet: stubStorageLocalGet(async () => ({})),
     storageLocalSet: async () => {},
   })
 

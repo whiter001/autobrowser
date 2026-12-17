@@ -6,7 +6,7 @@ import {
 import type { CommandRunScope } from '../extension/background/command-router-context.js'
 import { createSessionDomain } from '../extension/background/session.js'
 import type { ExtensionState, TabInput, TabWithId } from '../extension/background/types.js'
-import { stub } from './test-doubles.js'
+import { stub, stubStorageLocalGet } from './test-doubles.js'
 import { runCli } from './command-line-test-utils.js'
 
 interface DebuggerCall {
@@ -40,7 +40,7 @@ function createFocusHarness(options: { tabId?: number; tabUrl?: string } = {}) {
       debuggerCalls.push({ tabId: callTabId, method, params })
       return {} as TResult
     },
-    storageLocalGet: async () => ({}) as never,
+    storageLocalGet: stubStorageLocalGet(async () => ({})),
     storageLocalSet: async () => {},
   })
 

@@ -3,6 +3,7 @@ import { createExtensionState } from '../extension/background/state.js'
 import type { WorkspaceGroupApi } from '../extension/background/workspace-groups.js'
 import { createWorkspaceManager } from '../extension/background/workspaces.js'
 import type { TabInput } from '../extension/background/types.js'
+import { stubTab } from './test-doubles.js'
 
 function tabIdFromInput(input: unknown): number {
   if (typeof input === 'number') return input
@@ -133,7 +134,7 @@ function createManager(
 ) {
   return createWorkspaceManager({
     state: options.state ?? createExtensionState(1),
-    getTargetTab: async (input: TabInput) => ({ id: tabIdFromInput(input) }) as never,
+    getTargetTab: async (input: TabInput) => stubTab(tabIdFromInput(input)),
     listTabs: async () => [],
     groupApi,
     ...(options.now ? { now: options.now } : {}),
@@ -142,13 +143,18 @@ function createManager(
   })
 }
 
-function groupOf(
-  status: Record<string, unknown>,
-  workspaceId: string,
-): { groupId: number; tabIds: number[]; title: string; color: string } | undefined {
-  return (status.groups as Array<Record<string, unknown>>).find(
-    (group) => group.workspaceId === workspaceId,
-  ) as never
+type GroupSummary = { groupId: number; tabIds: number[]; title: string; color: string }
+
+function asGroupSummary(value: unknown): GroupSummary | undefined {
+  return value as GroupSummary | undefined
+}
+
+function groupOf(status: Record<string, unknown>, workspaceId: string): GroupSummary | undefined {
+  return asGroupSummary(
+    (status.groups as Array<Record<string, unknown>>).find(
+      (group) => group.workspaceId === workspaceId,
+    ),
+  )
 }
 
 describe('workspace tab groups display layer', () => {

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { createFrameContext } from '../extension/background/frame-context.js'
 import { createExtensionState } from '../extension/background/state.js'
+import type { SendDebuggerCommand } from '../extension/background/types.js'
+import { stub, stubTab } from './test-doubles.js'
 import {
   collapseWhitespace,
   boundPageText,
@@ -260,37 +262,35 @@ describe('background frame execution context', () => {
     const commands: string[] = []
     const frameContext = createFrameContext({
       state,
-      getTargetTab: (async () => ({ id: 1 })) as never,
-      sendDebuggerCommand: (async (
-        _tabId: number,
-        method: string,
-        params: Record<string, unknown> = {},
-      ) => {
-        commands.push(method)
-        if (method === 'Runtime.evaluate') {
-          const match = /deepQuerySelector\(document, ("(?:[^"\\]|\\.)*")\)/.exec(
-            String(params.expression),
-          )
-          if (match?.[1]) resolved.push(JSON.parse(match[1]))
-          return {
-            result: {
-              value: {
-                refValue: null,
-                src: null,
-                left: 0,
-                top: 0,
-                width: 10,
-                height: 10,
-                x: 5,
-                y: 5,
+      getTargetTab: async () => stubTab(1),
+      sendDebuggerCommand: stub<SendDebuggerCommand>(
+        async (_tabId: number, method: string, params: Record<string, unknown> = {}) => {
+          commands.push(method)
+          if (method === 'Runtime.evaluate') {
+            const match = /deepQuerySelector\(document, ("(?:[^"\\]|\\.)*")\)/.exec(
+              String(params.expression),
+            )
+            if (match?.[1]) resolved.push(JSON.parse(match[1]))
+            return {
+              result: {
+                value: {
+                  refValue: null,
+                  src: null,
+                  left: 0,
+                  top: 0,
+                  width: 10,
+                  height: 10,
+                  x: 5,
+                  y: 5,
+                },
               },
-            },
+            }
           }
-        }
-        if (method === 'DOM.getNodeForLocation') return { frameId: 'child' }
-        if (method === 'Page.createIsolatedWorld') return { executionContextId: 42 }
-        return {}
-      }) as never,
+          if (method === 'DOM.getNodeForLocation') return { frameId: 'child' }
+          if (method === 'Page.createIsolatedWorld') return { executionContextId: 42 }
+          return {}
+        },
+      ),
     })
     return { state, resolved, commands, context: frameContext.getFrameExecutionContext }
   }

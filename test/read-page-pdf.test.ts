@@ -3,6 +3,12 @@ import { mkdtemp, readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { createPageObserveDomain } from '../extension/background/page-observe.js'
+import type { PageObserveDependencies } from '../extension/background/page-observe-context.js'
+import type {
+  EvaluateInTabContext,
+  ExtensionState,
+  ResolveFrameTarget,
+} from '../extension/background/types.js'
 import {
   collectPdfViewerText,
   detectDocumentChange,
@@ -14,6 +20,7 @@ import {
   type PdfInjectionResult,
   type PdfScriptInjection,
 } from '../extension/background/page-observe-pdf.js'
+import { stub, stubDebuggerCommand, stubTab } from './test-doubles.js'
 import { runCli } from './command-line-test-utils.js'
 
 interface FakeViewerOptions {
@@ -462,13 +469,13 @@ async function executeFakeScript<TArgs extends unknown[], TResult>(
 }
 
 function createPdfHarness(options: PdfHarnessOptions = {}) {
-  const state = {
-    targeting: {
+  const state = stub<ExtensionState>({
+    targeting: stub<ExtensionState['targeting']>({
       selectedFrames: new Map<number, string>(),
       pageEpochs: new Map<number, number>(),
-    },
-    session: { dialogs: new Map<number, unknown>() },
-  }
+    }),
+    session: stub<ExtensionState['session']>({ dialogs: new Map() }),
+  })
   const injections: Array<{
     target: Record<string, unknown>
     world: string
@@ -504,21 +511,20 @@ function createPdfHarness(options: PdfHarnessOptions = {}) {
     getExtensionUrl: (relativePath) => `chrome-extension://testid/${relativePath}`,
   }
 
-  const domain = createPageObserveDomain({
-    state: state as never,
-    getTargetTab: async (tabId: unknown) =>
-      ({
-        id: typeof tabId === 'number' ? tabId : 1,
-        url: options.tabUrl ?? 'https://example.com/doc.pdf',
-        title: 'doc',
-        active: true,
-      }) as never,
-    resolveElementSelectorForTab: async () => {
-      throw new Error('unused')
-    },
-    resolveFrameTarget: async () =>
-      ({
-        tab: { id: 1 },
+  const domain = createPageObserveDomain(
+    stub<PageObserveDependencies>({
+      state,
+      getTargetTab: async (tabId: unknown) =>
+        stubTab(typeof tabId === 'number' ? tabId : 1, {
+          url: options.tabUrl ?? 'https://example.com/doc.pdf',
+          title: 'doc',
+          active: true,
+        }),
+      resolveElementSelectorForTab: async () => {
+        throw new Error('unused')
+      },
+      resolveFrameTarget: stub<ResolveFrameTarget>(async () => ({
+        tab: stubTab(1),
         frameId: 'frame-1',
         selector: '#pdf-frame',
         src: options.frameSrc === undefined ? 'https://example.com/doc.pdf' : options.frameSrc,
@@ -527,10 +533,9 @@ function createPdfHarness(options: PdfHarnessOptions = {}) {
         top: 0,
         width: 100,
         height: 100,
-      }) as never,
-    evaluateInTabContext: async () =>
-      ({
-        tab: { id: 1 },
+      })),
+      evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({
+        tab: stubTab(1),
         response: { result: {} },
         value: {
           contentType: 'application/pdf',
@@ -538,10 +543,11 @@ function createPdfHarness(options: PdfHarnessOptions = {}) {
           hasPdfEmbed: true,
           hidden: false,
         },
-      }) as never,
-    sendDebuggerCommand: async () => undefined as never,
-    pdfBrowser: browser,
-  } as never)
+      })),
+      sendDebuggerCommand: stubDebuggerCommand(undefined),
+      pdfBrowser: browser,
+    }),
+  )
 
   return {
     domain,

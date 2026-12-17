@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import { createSessionDomain } from '../extension/background/session.js'
-import type { ExtensionState, TabWithId } from '../extension/background/types.js'
-import { stub } from './test-doubles.js'
+import type {
+  EvaluateInTabContext,
+  ExtensionState,
+  TabWithId,
+} from '../extension/background/types.js'
+import { stub, stubStorageLocalGet } from './test-doubles.js'
 
 interface DebuggerCall {
   tabId: number
@@ -31,7 +35,7 @@ function createCookiesClearHarness(tabUrl: string, cookies: unknown[]) {
       }
       return {} as TResult
     },
-    storageLocalGet: async () => ({}) as never,
+    storageLocalGet: stubStorageLocalGet(async () => ({})),
     storageLocalSet: async () => {},
   })
 
@@ -162,7 +166,7 @@ function createCookiesSetHarness(tabUrl: string, setCookieResult?: Record<string
       if (method === 'Network.setCookie') return setCookieResult as TResult
       return {} as TResult
     },
-    storageLocalGet: async () => ({}) as never,
+    storageLocalGet: stubStorageLocalGet(async () => ({})),
     storageLocalSet: async () => {},
   })
 
@@ -247,7 +251,7 @@ function createSessionEvalHarness(options: SessionEvalHarnessOptions = {}) {
       debuggerCalls.push({ tabId, method, params })
       return {} as TResult
     },
-    storageLocalGet: async () => ({}) as never,
+    storageLocalGet: stubStorageLocalGet(async () => ({})),
     storageLocalSet: async () => {},
   })
 
@@ -429,10 +433,13 @@ function createEmulationHarness() {
   const session = createSessionDomain({
     state,
     getTargetTab: async () => ({ id: 7 }) as TabWithId,
-    evaluateInTabContext: async () =>
-      ({ tab: { id: 7 } as TabWithId, response: { result: null }, value: null }) as never,
+    evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({
+      tab: { id: 7 },
+      response: { result: null },
+      value: null,
+    })),
     sendDebuggerCommand: async <TResult>(): Promise<TResult> => ({}) as TResult,
-    storageLocalGet: async () => ({}) as never,
+    storageLocalGet: stubStorageLocalGet(async () => ({})),
     storageLocalSet: async () => {},
   })
   return { session, state }
@@ -536,9 +543,12 @@ describe('saved state cookie restoration', () => {
     const session = createSessionDomain({
       state: {} as ExtensionState,
       getTargetTab: async () => ({ id: 7 }) as TabWithId,
-      evaluateInTabContext: async () =>
-        ({ tab: { id: 7 }, response: { result: null }, value: null }) as never,
-      storageLocalGet: async () => stored as never,
+      evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({
+        tab: { id: 7 },
+        response: { result: null },
+        value: null,
+      })),
+      storageLocalGet: stubStorageLocalGet(async () => stored),
       storageLocalSet: async (items) => {
         Object.assign(stored, items)
       },

@@ -12,7 +12,14 @@ import {
 import { createExtensionState } from '../extension/background/state.js'
 import { createOperationContext } from '../extension/background/operation-context.js'
 import type { CommandExecutionContext } from '../extension/background/command-queue.js'
-import type { ExtensionState } from '../extension/background/types.js'
+import type {
+  EvaluateInTabContext,
+  ExtensionState,
+  GetTargetTab,
+  ResolveElementSelectorForTab,
+  SendDebuggerCommand,
+} from '../extension/background/types.js'
+import { stub, stubResolveFrameTarget } from './test-doubles.js'
 import { cliErrorPayload, runCli } from './command-line-test-utils.js'
 
 /**
@@ -158,30 +165,33 @@ function createClickHarness(
   }
 
   const pointer = createPointerCommands(
-    {
+    stub<Parameters<typeof createPointerCommands>[0]>({
       state,
-      getTargetTab: async () => tab as never,
-      resolveElementSelectorForTab: async (_tabId: unknown, selector: string) =>
-        ({ tab, resolvedSelector: selector }) as never,
-      resolveFrameTarget: async () => ({}) as never,
-      evaluateInTabContext: evaluateInTabContext as never,
-      sendDebuggerCommand: sendDebuggerCommand as never,
+      getTargetTab: stub<GetTargetTab>(async () => tab),
+      resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+        async (_tabId: unknown, selector: string) => ({ tab, resolvedSelector: selector }),
+      ),
+      resolveFrameTarget: stubResolveFrameTarget({}),
+      evaluateInTabContext: stub<EvaluateInTabContext>(evaluateInTabContext),
+      sendDebuggerCommand: stub<SendDebuggerCommand>(sendDebuggerCommand),
       sleep: async (ms: number) => await new Promise((resolve) => setTimeout(resolve, ms)),
-    } as never,
-    navigation as never,
+    }),
+    stub<Parameters<typeof createPointerCommands>[1]>(navigation),
   )
 
   return {
     state,
     click: async (selector, clickOptions = {}) =>
-      (await pointer.clickSelector(
-        1,
-        selector,
-        null,
-        1000,
-        clickOptions.context,
-        clickOptions.followNewTab === true,
-      )) as never,
+      stub<Record<string, unknown>>(
+        await pointer.clickSelector(
+          1,
+          selector,
+          null,
+          1000,
+          clickOptions.context,
+          clickOptions.followNewTab === true,
+        ),
+      ),
   }
 }
 

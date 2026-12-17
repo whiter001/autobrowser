@@ -3,6 +3,7 @@ import { createExtensionState } from '../extension/background/state.js'
 import { createWorkspaceManager } from '../extension/background/workspaces.js'
 import { createMinimalRouter } from './command-router.test.js'
 import { runCli } from './command-line-test-utils.js'
+import { stubTab } from './test-doubles.js'
 
 type RouterOverrides = NonNullable<Parameters<typeof createMinimalRouter>[0]>
 
@@ -36,7 +37,7 @@ function createManager(tabs: TabFixture[]) {
   return createWorkspaceManager({
     state: createExtensionState(1),
     listTabs: async () => tabs,
-    getTargetTab: async (input) => ({ id: tabIdFromInput(input) }) as never,
+    getTargetTab: async (input) => stubTab(tabIdFromInput(input)),
   })
 }
 
@@ -123,10 +124,9 @@ describe('workspace auto attach candidate selection', () => {
       listTabs: async () => [tab(1, 'https://one.example'), tab(2, 'https://two.example')],
       getTargetTab: async (input) => {
         const id = tabIdFromInput(input)
-        return {
-          id,
+        return stubTab(id, {
           url: id === 1 ? 'chrome://settings' : 'https://two.example',
-        } as never
+        })
       },
     })
 
@@ -142,7 +142,7 @@ describe('workspace auto attach candidate selection', () => {
       listTabs: async () => {
         throw new Error('browser tab enumeration failed')
       },
-      getTargetTab: async (input) => ({ id: tabIdFromInput(input) }) as never,
+      getTargetTab: async (input) => stubTab(tabIdFromInput(input)),
     })
 
     await expect(manager.resolveCommandTab('ai-a', 'snapshot', {})).rejects.toThrow(
@@ -173,7 +173,7 @@ describe('workspace auto attach candidate selection', () => {
           firstTargetEntered()
           await firstTargetGate
         }
-        return { id } as never
+        return stubTab(id)
       },
     })
 
@@ -404,8 +404,7 @@ describe('workspace auto attach through the command router', () => {
 
   test('an explicit browser-internal tab fails before auto-claiming or running the command', async () => {
     const { router, snapshotCalls } = routerWithTabs([tab(1, 'chrome://settings')], {
-      getTargetTab: async (input) =>
-        ({ id: tabIdFromInput(input), url: 'chrome://settings' }) as never,
+      getTargetTab: async (input) => stubTab(tabIdFromInput(input), { url: 'chrome://settings' }),
     })
 
     await expect(

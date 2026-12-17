@@ -2,6 +2,9 @@ import { describe, expect, test } from 'bun:test'
 import { createPageObserveDomain } from '../extension/background/page-observe.js'
 import { computeSearchPageTextMatches } from '../extension/background/page-observe-search.js'
 import { createObserveState } from './page-observe.test.js'
+import type { PageObserveDependencies } from '../extension/background/page-observe-context.js'
+import type { EvaluateInTabContext } from '../extension/background/types.js'
+import { stub, stubDebuggerCommand, stubTab } from './test-doubles.js'
 
 describe('page observe search', () => {
   test('matches literal text case-insensitively and flags matched lines', () => {
@@ -237,37 +240,41 @@ describe('page observe search', () => {
 
   test('embeds the match helper and normalized query into the page expression', async () => {
     const expressions: string[] = []
-    const pageObserve = createPageObserveDomain({
-      state: createObserveState(),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        expressions.push(expression)
-        return {
-          tab: { id: 1 } as never,
-          response: { result: {} },
-          value: {
-            pageEpoch: 1,
-            query: 'ALPHA',
-            regex: false,
-            pattern: 'ALPHA',
-            context: 0,
-            limit: 20,
-            readyState: 'complete',
-            totalMatches: 0,
-            returned: 0,
-            truncated: false,
-            windows: [],
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: createObserveState(),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            expressions.push(expression)
+            return {
+              tab: { id: 1 },
+              response: { result: {} },
+              value: {
+                pageEpoch: 1,
+                query: 'ALPHA',
+                regex: false,
+                pattern: 'ALPHA',
+                context: 0,
+                limit: 20,
+                readyState: 'complete',
+                totalMatches: 0,
+                returned: 0,
+                truncated: false,
+                windows: [],
+              },
+            }
           },
-        }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     const result = await pageObserve.searchPageText(1, { query: 'ALPHA', context: 0 }, null)
 
@@ -291,25 +298,29 @@ describe('page observe search', () => {
   })
 
   test('keeps the literal-match hint when the page result is assembled', async () => {
-    const pageObserve = createPageObserveDomain({
-      state: createObserveState(),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        // 直接执行注入页面的真实表达式，验证 hint 经过组装层后仍然存在
-        const value = new Function('document', `return ${expression}`)({
-          readyState: 'complete',
-          body: { innerText: '今日签到\n完成打卡\n参与抽奖' },
-        })
-        return { tab: { id: 1 } as never, response: { result: {} }, value }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: createObserveState(),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            // 直接执行注入页面的真实表达式，验证 hint 经过组装层后仍然存在
+            const value = new Function('document', `return ${expression}`)({
+              readyState: 'complete',
+              body: { innerText: '今日签到\n完成打卡\n参与抽奖' },
+            })
+            return { tab: { id: 1 }, response: { result: {} }, value }
+          },
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     const result = await pageObserve.searchPageText(1, { query: '签到|打卡|抽奖' }, null)
 
@@ -321,37 +332,41 @@ describe('page observe search', () => {
 
   test('reads readyState from the live document instead of hardcoding complete', async () => {
     const expressions: string[] = []
-    const pageObserve = createPageObserveDomain({
-      state: createObserveState(),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-        expressions.push(expression)
-        return {
-          tab: { id: 1 } as never,
-          response: { result: {} },
-          value: {
-            pageEpoch: 1,
-            query: 'ALPHA',
-            regex: false,
-            pattern: 'ALPHA',
-            context: 0,
-            limit: 20,
-            readyState: 'interactive',
-            totalMatches: 0,
-            returned: 0,
-            truncated: false,
-            windows: [],
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: createObserveState(),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            expressions.push(expression)
+            return {
+              tab: { id: 1 },
+              response: { result: {} },
+              value: {
+                pageEpoch: 1,
+                query: 'ALPHA',
+                regex: false,
+                pattern: 'ALPHA',
+                context: 0,
+                limit: 20,
+                readyState: 'interactive',
+                totalMatches: 0,
+                returned: 0,
+                truncated: false,
+                windows: [],
+              },
+            }
           },
-        }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     const result = await pageObserve.searchPageText(1, { query: 'ALPHA', context: 0 }, null)
 
@@ -378,25 +393,27 @@ describe('page observe search', () => {
     })
 
     let evaluateCalls = 0
-    const pageObserve = createPageObserveDomain({
-      state,
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async () => {
-        evaluateCalls += 1
-        return {
-          tab: { id: 1 } as never,
-          response: { result: {} },
-          value: {},
-        }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state,
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => {
+          evaluateCalls += 1
+          return {
+            tab: { id: 1 },
+            response: { result: {} },
+            value: {},
+          }
+        }),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     const result = await pageObserve.searchPageText(1, { query: 'x' }, null)
 
@@ -413,25 +430,27 @@ describe('page observe search', () => {
 
   test('returns an empty result for a blank query without evaluating', async () => {
     let evaluateCalls = 0
-    const pageObserve = createPageObserveDomain({
-      state: createObserveState(),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async () => {
-        evaluateCalls += 1
-        return {
-          tab: { id: 1 } as never,
-          response: { result: {} },
-          value: {},
-        }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: createObserveState(),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => {
+          evaluateCalls += 1
+          return {
+            tab: { id: 1 },
+            response: { result: {} },
+            value: {},
+          }
+        }),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     const result = await pageObserve.searchPageText(1, { query: '   ' }, null)
 
@@ -448,25 +467,27 @@ describe('page observe search', () => {
 
   test('rejects an invalid search regex before evaluating', async () => {
     let evaluateCalls = 0
-    const pageObserve = createPageObserveDomain({
-      state: createObserveState(),
-      getTargetTab: async () => ({ id: 1 }) as never,
-      resolveElementSelectorForTab: async () => {
-        throw new Error('not used')
-      },
-      resolveFrameTarget: async () => {
-        throw new Error('not used')
-      },
-      evaluateInTabContext: async () => {
-        evaluateCalls += 1
-        return {
-          tab: { id: 1 } as never,
-          response: { result: {} },
-          value: {},
-        }
-      },
-      sendDebuggerCommand: async () => undefined as never,
-    } as never)
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: createObserveState(),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => {
+          evaluateCalls += 1
+          return {
+            tab: { id: 1 },
+            response: { result: {} },
+            value: {},
+          }
+        }),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
 
     await expect(pageObserve.searchPageText(1, { query: '/foo[/' }, null)).rejects.toThrow(
       'invalid search regex: /foo[/',

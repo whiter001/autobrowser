@@ -4,6 +4,7 @@ import { createConnection, createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { startServers } from '../src/server.js'
+import { stub } from './test-doubles.js'
 
 async function getFreePort(): Promise<number> {
   return await new Promise((resolve, reject) => {
@@ -104,24 +105,28 @@ describe('server command authentication', () => {
     const navigationResult = { url: 'https://example.com/final', outcome: 'completed' }
     const result = { ...navigationResult, navigationResult, wait: { completed: false } }
     // Exercise the real relay rejection path as well as the IPC error envelope.
-    server.runtime.attachExtension({
-      readyState: WebSocket.OPEN,
-      send(raw: string) {
-        const command = JSON.parse(raw)
-        if (command.type !== 'command') return
-        queueMicrotask(() =>
-          server.runtime.handleExtensionMessage(
-            JSON.stringify({
-              type: 'response',
-              id: command.id,
-              ok: false,
-              result,
-              error: { code: 'TIMEOUT', message: 'selector timeout', details: { result } },
-            }),
-          ),
-        )
-      },
-    } as never)
+    server.runtime.attachExtension(
+      stub<Parameters<typeof server.runtime.attachExtension>[0]>({
+        readyState: WebSocket.OPEN,
+        send(raw) {
+          const command = JSON.parse(String(raw))
+          if (command.type === 'command') {
+            queueMicrotask(() =>
+              server.runtime.handleExtensionMessage(
+                JSON.stringify({
+                  type: 'response',
+                  id: command.id,
+                  ok: false,
+                  result,
+                  error: { code: 'TIMEOUT', message: 'selector timeout', details: { result } },
+                }),
+              ),
+            )
+          }
+          return 1
+        },
+      }),
+    )
     const response = await fetch(`http://127.0.0.1:${ipcPort}/command`, {
       method: 'POST',
       headers: { authorization: 'Bearer wait-token', 'content-type': 'application/json' },

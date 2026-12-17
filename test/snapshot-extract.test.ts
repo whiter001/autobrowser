@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { pageCommandRegistry } from '../src/cli/commands/page.js'
+import type { CommandContext } from '../src/cli/commands/types.js'
+import { stub } from './test-doubles.js'
 
 const tempDirs: string[] = []
 
@@ -25,8 +27,8 @@ describe('snapshot extract command', () => {
 
     const result = await pageCommandRegistry.snapshot(
       ['extract', outputPath, '--field', 'page.title,page.url', '--field', 'elements[0].name'],
-      {
-        flags: {
+      stub<CommandContext>({
+        flags: stub<CommandContext['flags']>({
           json: false,
           server: 'http://127.0.0.1:3000',
           relayPort: 3000,
@@ -40,7 +42,7 @@ describe('snapshot extract command', () => {
           base64: false,
           tab: null,
           frame: null,
-        },
+        }),
         homeDir,
         dependencies: {},
         writeHelp: () => 0,
@@ -77,7 +79,7 @@ describe('snapshot extract command', () => {
         resolveScreenshotOutputPath: async () => '',
         collectHarFromNetwork: async () => ({}),
         writeHarFile: async () => '',
-      } as never,
+      }),
     )
 
     expect(result).toBe(0)

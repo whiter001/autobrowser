@@ -3,12 +3,15 @@ import { mkdtemp, readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { createPageObserveDomain } from '../extension/background/page-observe.js'
+import type { PageObserveDependencies } from '../extension/background/page-observe-context.js'
 import {
   scanPageText,
   type ReadPageScanEnvironment,
 } from '../extension/background/page-observe-read-page.js'
+import type { EvaluateInTabContext, ExtensionState } from '../extension/background/types.js'
 import { parseReadPageArgs } from '../src/cli/commands/read-page.js'
 import { sliceReadPageText } from '../src/core/read-page.js'
+import { stub, stubDebuggerCommand, stubTab } from './test-doubles.js'
 import { cliErrorPayload, runCli } from './command-line-test-utils.js'
 
 interface FakePageOptions {
@@ -228,34 +231,37 @@ async function runInPage(expression: string, page: FakePage): Promise<unknown> {
 }
 
 function createReadPageHarness(page: FakePage) {
-  const state = {
-    targeting: {
+  const state = stub<ExtensionState>({
+    targeting: stub<ExtensionState['targeting']>({
       selectedFrames: new Map<number, string>(),
       pageEpochs: new Map<number, number>(),
-    },
-    session: { dialogs: new Map<number, unknown>() },
-  }
-  const domain = createPageObserveDomain({
-    state: state as never,
-    getTargetTab: async (tabId: unknown) =>
-      ({
-        id: typeof tabId === 'number' ? tabId : 1,
-        url: page.url,
-        title: 'fake page',
-        active: true,
-      }) as never,
-    resolveElementSelectorForTab: async () => {
-      throw new Error('unused')
-    },
-    resolveFrameTarget: async () => {
-      throw new Error('unused')
-    },
-    evaluateInTabContext: async (_tabId: unknown, expression: string) => {
-      const value = await runInPage(expression, page)
-      return { tab: { id: 1 }, response: { result: {} }, value } as never
-    },
-    sendDebuggerCommand: async () => undefined as never,
-  } as never)
+    }),
+    session: stub<ExtensionState['session']>({ dialogs: new Map() }),
+  })
+  const domain = createPageObserveDomain(
+    stub<PageObserveDependencies>({
+      state,
+      getTargetTab: async (tabId: unknown) =>
+        stubTab(typeof tabId === 'number' ? tabId : 1, {
+          url: page.url,
+          title: 'fake page',
+          active: true,
+        }),
+      resolveElementSelectorForTab: async () => {
+        throw new Error('unused')
+      },
+      resolveFrameTarget: async () => {
+        throw new Error('unused')
+      },
+      evaluateInTabContext: stub<EvaluateInTabContext>(
+        async (_tabId: unknown, expression: string) => {
+          const value = await runInPage(expression, page)
+          return { tab: stubTab(1), response: { result: {} }, value }
+        },
+      ),
+      sendDebuggerCommand: stubDebuggerCommand(undefined),
+    }),
+  )
   return { domain, state }
 }
 

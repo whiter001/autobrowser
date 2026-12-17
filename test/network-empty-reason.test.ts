@@ -2,13 +2,14 @@ import { describe, expect, test } from 'bun:test'
 import { createNetworkDomain } from '../extension/background/network.js'
 import { upsertNetworkRequest } from '../extension/background/network-records.js'
 import { createExtensionState } from '../extension/background/state.js'
+import { stubTab } from './test-doubles.js'
 
 function createHarness() {
   const state = createExtensionState(57978)
   const send = async <TResult = unknown>(): Promise<TResult> => ({}) as TResult
   const network = createNetworkDomain({
     state,
-    getTargetTab: async () => ({ id: 1 }) as never,
+    getTargetTab: async () => stubTab(1),
     sendRawDebuggerCommand: send,
     sendDebuggerCommand: send,
   })

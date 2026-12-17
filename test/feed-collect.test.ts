@@ -14,8 +14,13 @@ import {
   createPageObserveDomain,
   type FeedCollectionResult,
 } from '../extension/background/page-observe.js'
-import type { ExtensionState, TabWithId } from '../extension/background/types.js'
+import type {
+  ExtensionState,
+  EvaluateInTabContext,
+  TabWithId,
+} from '../extension/background/types.js'
 import type { FeedDomNode } from '../extension/background/feed-types.js'
+import type { PageObserveDependencies } from '../extension/background/page-observe-context.js'
 import { stub } from './test-doubles.js'
 
 const item = { url: null, author: 'Ada', handle: '@ada', text: 'hello' }
@@ -291,14 +296,16 @@ function createFeedHarness(changeEpoch: boolean) {
     count: 1,
     items: [],
   }
-  const domain = createPageObserveDomain({
-    state,
-    getTargetTab: async () => ({ id: 7 }) as TabWithId,
-    evaluateInTabContext: async () => {
-      if (changeEpoch) state.targeting.pageEpochs.set(7, 2)
-      return { value: result }
-    },
-  } as never)
+  const domain = createPageObserveDomain(
+    stub<PageObserveDependencies>({
+      state,
+      getTargetTab: async () => ({ id: 7 }) as TabWithId,
+      evaluateInTabContext: stub<EvaluateInTabContext>(async () => {
+        if (changeEpoch) state.targeting.pageEpochs.set(7, 2)
+        return { value: result }
+      }),
+    }),
+  )
   return { domain, result }
 }
 

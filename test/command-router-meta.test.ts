@@ -7,6 +7,7 @@ import {
   openConfirmDialog,
   singlePageInfo,
 } from './command-router.test.js'
+import { stubTab } from './test-doubles.js'
 
 describe('command router meta context', () => {
   test('attaches target tab context to tab-target command results', async () => {
@@ -142,7 +143,7 @@ describe('command router meta context', () => {
     // 导航命令返回时 tabsGet 可能还没反映新 URL，buildCommandMeta 会拿到旧值；
     // meta.url 必须以命令结果体里的 url 为准
     const { router } = createMinimalRouter({
-      getTargetTab: async () => ({ id: 1, url: 'https://stale.example.com' }) as never,
+      getTargetTab: async () => stubTab(1, { url: 'https://stale.example.com' }),
     })
 
     const result = await router.handleCommand({

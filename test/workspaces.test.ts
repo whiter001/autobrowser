@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { createExtensionState } from '../extension/background/state.js'
 import { createWorkspaceManager } from '../extension/background/workspaces.js'
-import type { TabInput } from '../extension/background/types.js'
+import type { WorkspaceGroupApi } from '../extension/background/workspace-groups.js'
+import type { TabInput, TabWithId } from '../extension/background/types.js'
+import { stub, stubTab } from './test-doubles.js'
 import { createMinimalRouter } from './command-router.test.js'
 
 function tabIdFromInput(input: unknown): number {
@@ -28,7 +30,7 @@ function summaryTab(id: number, url: string, active = false) {
     url,
     active,
     pinned: false,
-    status: 'complete',
+    status: 'complete' as const,
     windowId: 1,
   }
 }
@@ -309,7 +311,7 @@ describe('browser-internal pages cannot be attached', () => {
       const state = createExtensionState(1)
       const manager = createWorkspaceManager({
         state,
-        getTargetTab: async () => ({ id: 1, url }) as never,
+        getTargetTab: async () => stubTab(1, { url }),
         listTabs: async () => [],
       })
 
@@ -357,7 +359,7 @@ describe('browser-internal pages cannot be attached', () => {
     const state = createExtensionState(1)
     const manager = createWorkspaceManager({
       state,
-      getTargetTab: async () => pendingTab as never,
+      getTargetTab: async () => stub<TabWithId>(pendingTab),
       listTabs: async () => [pendingTab],
     })
 
@@ -373,7 +375,7 @@ describe('browser-internal pages cannot be attached', () => {
     const state = createExtensionState(1)
     const manager = createWorkspaceManager({
       state,
-      getTargetTab: async () => ({ id: 1, url: 'about:blank' }) as never,
+      getTargetTab: async () => stubTab(1, { url: 'about:blank' }),
       listTabs: async () => [],
     })
 
@@ -398,7 +400,7 @@ describe('workspace lease lifecycle', () => {
     })
     const manager = createWorkspaceManager({
       state: createExtensionState(1),
-      getTargetTab: async (input) => ({ id: tabIdFromInput(input) }) as never,
+      getTargetTab: async (input) => stubTab(tabIdFromInput(input)),
       storageGet: async () => ({}),
       storageSet: async (items: Record<string, unknown>) => {
         if (blocked) {
@@ -434,7 +436,7 @@ describe('workspace lease lifecycle', () => {
       state,
       getTargetTab: async (input) => {
         targetCalls.push(input)
-        return { id: tabIdFromInput(input) } as never
+        return stubTab(tabIdFromInput(input))
       },
       now: () => timestamp,
       leaseMs: 100,
@@ -455,7 +457,7 @@ describe('workspace lease lifecycle', () => {
     const state = createExtensionState(1)
     const manager = createWorkspaceManager({
       state,
-      getTargetTab: async (input) => ({ id: tabIdFromInput(input) }) as never,
+      getTargetTab: async (input) => stubTab(tabIdFromInput(input)),
     })
     await manager.attach('ai-a', 1)
     await manager.attach('ai-b', 2)
@@ -485,7 +487,7 @@ describe('workspace lease lifecycle', () => {
         for (const [key, value] of Object.entries(items)) storage.set(key, value)
       },
     }
-    const getTargetTab = async (input: TabInput) => ({ id: tabIdFromInput(input) }) as never
+    const getTargetTab = async (input: TabInput) => stubTab(tabIdFromInput(input))
     const first = createWorkspaceManager({
       state: createExtensionState(1),
       getTargetTab,
@@ -529,7 +531,7 @@ describe('attach tail tasks are bounded', () => {
     })
     const manager = createWorkspaceManager({
       state: createExtensionState(1),
-      getTargetTab: async (input) => ({ id: tabIdFromInput(input) }) as never,
+      getTargetTab: async (input) => stubTab(tabIdFromInput(input)),
       storageGet: async () => ({}),
       storageSet: async () => {
         if (blocked) await writeGate
@@ -562,10 +564,10 @@ describe('attach tail tasks are bounded', () => {
     }
     const manager = createWorkspaceManager({
       state: createExtensionState(1),
-      getTargetTab: async (input) => ({ id: tabIdFromInput(input) }) as never,
+      getTargetTab: async (input) => stubTab(tabIdFromInput(input)),
       storageGet: async () => ({}),
       storageSet: async () => {},
-      groupApi: groupApi as never,
+      groupApi: stub<WorkspaceGroupApi>(groupApi),
       backgroundTaskTimeoutMs: 20,
     })
     await manager.groups(true)

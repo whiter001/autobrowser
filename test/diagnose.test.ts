@@ -302,7 +302,7 @@ describe('relay 在失败详情里给出 diagnose 指针', () => {
   test('本地参数校验失败不伪造 diagnose 指针', async () => {
     const { runtime } = await createTestRuntime()
     const error = (await runtime
-      .dispatchCommand('click', { selector: 42 as never })
+      .dispatchCommand('click', { selector: 42 })
       .catch((caught) => caught)) as { code?: string; details?: Record<string, unknown> }
 
     expect(error.code).toBe('INVALID_COMMAND_ARGS')

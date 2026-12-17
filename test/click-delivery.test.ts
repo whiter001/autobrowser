@@ -12,8 +12,15 @@ import {
   buildClickReadinessSource,
 } from '../extension/background/page-input-click-delivery.js'
 import { createExtensionState } from '../extension/background/state.js'
-import type { ExtensionState } from '../extension/background/types.js'
+import type {
+  EvaluateInTabContext,
+  ExtensionState,
+  ResolveElementSelectorForTab,
+  SendDebuggerCommand,
+  TabWithId,
+} from '../extension/background/types.js'
 import { cliErrorPayload, runCli } from './command-line-test-utils.js'
+import { stub } from './test-doubles.js'
 
 /**
  * click --verify-delivery：
@@ -526,35 +533,40 @@ function createClickHarness(options: ClickHarnessOptions = {}) {
   }
 
   const pageInput = createPointerCommands(
-    {
+    stub<Parameters<typeof createPointerCommands>[0]>({
       state,
-      getTargetTab: async () => tab,
-      resolveElementSelectorForTab: async () => ({ tab, resolvedSelector: '#btn' }),
+      getTargetTab: async () => stub<TabWithId>(tab),
+      resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(async () => ({
+        tab,
+        resolvedSelector: '#btn',
+      })),
       resolveFrameTarget: async () => {
         throw new Error('unused in click delivery tests')
       },
-      evaluateInTabContext: async (_tabId: number, expression: string) => {
-        evaluateCalls.push(expression)
-        if (options.navigateDuringReadiness && expression.includes("reason: 'not_visible'")) {
-          const error = new Error('execution context destroyed by navigation') as Error & {
-            code: string
+      evaluateInTabContext: stub<EvaluateInTabContext>(
+        async (_tabId: number, expression: string) => {
+          evaluateCalls.push(expression)
+          if (options.navigateDuringReadiness && expression.includes("reason: 'not_visible'")) {
+            const error = new Error('execution context destroyed by navigation') as Error & {
+              code: string
+            }
+            error.code = 'EVAL_CONTEXT_DESTROYED'
+            throw error
           }
-          error.code = 'EVAL_CONTEXT_DESTROYED'
-          throw error
-        }
-        return {
-          tab,
-          response: { result: undefined },
-          value: dom.run(expression),
-        }
-      },
-      sendDebuggerCommand,
+          return {
+            tab,
+            response: { result: undefined },
+            value: dom.run(expression),
+          }
+        },
+      ),
+      sendDebuggerCommand: stub<SendDebuggerCommand>(sendDebuggerCommand),
       sleep: async (ms: number) => await new Promise((resolve) => setTimeout(resolve, ms)),
-    } as never,
-    {
+    }),
+    stub<Parameters<typeof createPointerCommands>[1]>({
       detectNavigationAfterClick: async () => false,
       waitForPageSettled: async () => ({ settled: true }),
-    } as never,
+    }),
   )
 
   return {

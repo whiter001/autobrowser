@@ -1,6 +1,17 @@
 import { describe, expect, test } from 'bun:test'
 import { createPageInputDomain } from '../extension/background/page-input.js'
+import type { PageInputDependencies } from '../extension/background/page-input-context.js'
 import { createExtensionState } from '../extension/background/state.js'
+import type {
+  EvaluateInTabContext,
+  ResolveElementSelectorForTab,
+} from '../extension/background/types.js'
+import {
+  stub,
+  stubGetFrameExecutionContext,
+  stubResolveFrameTarget,
+  stubTab,
+} from './test-doubles.js'
 
 // 受控组件（Ant Design / React）模拟：
 // 1) 原生 click 激活先切换 DOM checked，再派发 input/change；
@@ -143,24 +154,30 @@ function createHarnessDomain(harness: ControlledCheckbox) {
     'return eval(source)',
   )
 
-  const pageInput = createPageInputDomain({
-    state: createExtensionState(1),
-    getTargetTab: async () => ({ id: 1 }) as never,
-    resolveElementSelectorForTab: async (_tabId: unknown, selector: string) =>
-      ({ tab: { id: 1 }, resolvedSelector: selector }) as never,
-    resolveFrameTarget: async () => ({}) as never,
-    getFrameExecutionContext: async () => ({}) as never,
-    evaluateInTabContext: async (_tabId: unknown, source: string) => {
-      const value = await runInPage(
-        fakeDocument,
-        pageRequestAnimationFrame,
-        pageSetTimeout,
-        FakeEvent,
-        source,
-      )
-      return { value } as never
-    },
-  } as never)
+  const pageInput = createPageInputDomain(
+    stub<PageInputDependencies>({
+      state: createExtensionState(1),
+      getTargetTab: async () => stubTab(1),
+      resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+        async (_tabId: unknown, selector: string) => ({
+          tab: { id: 1 },
+          resolvedSelector: selector,
+        }),
+      ),
+      resolveFrameTarget: stubResolveFrameTarget({}),
+      getFrameExecutionContext: stubGetFrameExecutionContext({}),
+      evaluateInTabContext: stub<EvaluateInTabContext>(async (_tabId: unknown, source: string) => {
+        const value = await runInPage(
+          fakeDocument,
+          pageRequestAnimationFrame,
+          pageSetTimeout,
+          FakeEvent,
+          source,
+        )
+        return { value }
+      }),
+    }),
+  )
 
   return { pageInput, pageTimerCalls }
 }
