@@ -18,11 +18,16 @@ import {
   youtubeFeedAdapter,
 } from '../extension/background/feed-adapters.js'
 import { readFeedItemMedia } from '../extension/background/page-observe-feed.js'
+import type {
+  FeedDomDocument,
+  FeedDomNode,
+  FeedSiteAdapter,
+} from '../extension/background/feed-types.js'
 
 /**
  * 轻量 fake DOM：只实现适配层用到的接口（选择器匹配、文本、closest）。
  */
-class FakeElement {
+class FakeElement implements FeedDomNode {
   tag: string
   attrs: Record<string, string>
   ownText: string
@@ -127,7 +132,7 @@ function matchesSimpleSelector(element: FakeElement, selector: string): boolean 
   return true
 }
 
-function createFakeDocument(root: FakeElement): any {
+function createFakeDocument(root: FakeElement): FeedDomDocument {
   return {
     querySelector: (selector: string) => root.querySelector(selector),
     querySelectorAll: (selector: string) => root.querySelectorAll(selector),
@@ -451,27 +456,31 @@ describe('bilibili adapter extraction', () => {
   })
 })
 
+type SerializedAdapter = Omit<FeedSiteAdapter, 'hosts'>
+
 describe('feed adapter injection safety', () => {
   test('the bilibili adapter can be injected without free variables', () => {
     const source = serializeFeedAdapter(bilibiliFeedAdapter)
-    const build = new Function(`return ${source}`) as () => any
+    const build = new Function(`return ${source}`) as () => SerializedAdapter
     const adapter = build()
 
     expect(adapter.id).toBe('bilibili')
-    expect(adapter.readAuthor(createBilibiliCard())).toBe('老番茄')
-    expect(adapter.readHandle(createBilibiliCard())).toBeNull()
-    expect(adapter.readTime(createBilibiliCard())).toBe('2024-05-01')
-    expect(adapter.readUrl(createBilibiliCard())).toBe(
+    expect(adapter.readAuthor?.(createBilibiliCard())).toBe('老番茄')
+    expect(adapter.readHandle?.(createBilibiliCard())).toBeNull()
+    expect(adapter.readTime?.(createBilibiliCard())).toBe('2024-05-01')
+    expect(adapter.readUrl?.(createBilibiliCard())).toBe(
       'https://www.bilibili.com/video/BV1xx411c7mD',
     )
-    expect(adapter.readAuthorUrl(createBilibiliCard())).toBe('https://space.bilibili.com/123456')
-    expect(adapter.readTrackingUrl(createBilibiliCard())).toBeNull()
-    expect(adapter.readPromoted(createBilibiliCard())).toBe(false)
+    expect(adapter.readAuthorUrl?.(createBilibiliCard())).toBe('https://space.bilibili.com/123456')
+    expect(adapter.readTrackingUrl?.(createBilibiliCard())).toBeNull()
+    expect(adapter.readPromoted?.(createBilibiliCard())).toBe(false)
 
     const adCard = createBilibiliAdCard()
-    expect(adapter.readPromoted(adCard)).toBe(true)
-    expect(adapter.readUrl(adCard)).toBeNull()
-    expect(adapter.readTrackingUrl(adCard)).toBe('https://cm.bilibili.com/x/abc123?utm_source=feed')
+    expect(adapter.readPromoted?.(adCard)).toBe(true)
+    expect(adapter.readUrl?.(adCard)).toBeNull()
+    expect(adapter.readTrackingUrl?.(adCard)).toBe(
+      'https://cm.bilibili.com/x/abc123?utm_source=feed',
+    )
   })
 
   test('serialized adapters are self contained and run without free variables', () => {
@@ -483,13 +492,13 @@ describe('feed adapter injection safety', () => {
     })
 
     // 用注入页面同样的方式重建对象：源码里不能引用模块作用域变量
-    const build = new Function(`return ${source}`) as () => any
+    const build = new Function(`return ${source}`) as () => SerializedAdapter
     const adapter = build()
 
     expect(adapter.id).toBe('youtube')
-    expect(adapter.readAuthor(card)).toBe('Tech Channel')
-    expect(adapter.readHandle(card)).toBe('@techchannel')
-    expect(adapter.readTime(card)).toBe('3 months ago')
+    expect(adapter.readAuthor?.(card)).toBe('Tech Channel')
+    expect(adapter.readHandle?.(card)).toBe('@techchannel')
+    expect(adapter.readTime?.(card)).toBe('3 months ago')
 
     const body = new FakeElement('body')
     body.append(card)
@@ -498,7 +507,7 @@ describe('feed adapter injection safety', () => {
 
   test('candidates without site specific methods keep the generic behaviour', () => {
     const source = serializeFeedAdapter(xFeedAdapter)
-    const build = new Function(`return ${source}`) as () => any
+    const build = new Function(`return ${source}`) as () => SerializedAdapter
     const adapter = build()
 
     expect(adapter.id).toBe('x')

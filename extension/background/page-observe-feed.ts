@@ -1,4 +1,5 @@
 import { getFeedAdapterCandidates, serializeFeedAdapters } from './feed-adapters.js'
+import type { FeedDomNode, FeedDomQueryNode, FeedDomSelectorNode } from './feed-types.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
 import {
   normalizeFeedCount,
@@ -92,7 +93,7 @@ function parseFeedAuthorHandle(value: string): {
   return { author: author || null, handle: handleMatch[0] }
 }
 
-export function readFeedItemUrl(node: any): string | null {
+export function readFeedItemUrl(node: FeedDomSelectorNode): string | null {
   const preferred =
     node.querySelector("a[href*='/status/']") ||
     node.querySelector('h1 a[href], h2 a[href], h3 a[href]')
@@ -109,15 +110,15 @@ export function readFeedItemUrl(node: any): string | null {
   return null
 }
 
-export function readFeedItemAuthor(node: any): string {
+export function readFeedItemAuthor(node: FeedDomSelectorNode): string {
   const explicitSelector =
     "[data-testid='User-Name'], [itemprop='author'], [rel='author'], [class*='author' i]"
 
   // 一个卡片里可能有多个 author 语义节点（头像图标容器、作者链接、其它装饰），
   // 只看第一个会把空图标当成作者，所以要按顺序遍历到第一个真正有文本的节点。
-  const candidates: any[] = []
-  const seen = new Set<any>()
-  const push = (candidate: any): void => {
+  const candidates: FeedDomNode[] = []
+  const seen = new Set<FeedDomNode>()
+  const push = (candidate: FeedDomNode | null | undefined): void => {
     if (!candidate || seen.has(candidate)) return
     seen.add(candidate)
     candidates.push(candidate)
@@ -136,14 +137,14 @@ export function readFeedItemAuthor(node: any): string {
   }
 
   // 部分搜索卡片没有作者链接，只用“粗体作者名 + 冒号”分隔正文。
-  const boldAuthor = (Array.from(node.querySelectorAll('b')) as any[]).find((candidate) => {
+  const boldAuthor = Array.from(node.querySelectorAll('b')).find((candidate) => {
     const name = (candidate.innerText || candidate.textContent || '').trim()
     return name && name.length <= 80 && /^[：:]/.test(candidate.nextSibling?.textContent || '')
   })
   return (boldAuthor?.innerText || boldAuthor?.textContent || '').trim()
 }
 
-export function readFeedItemTime(node: any): string | null {
+export function readFeedItemTime(node: FeedDomQueryNode): string | null {
   const normalize = (value: string) => (value || '').replace(/\s+/g, ' ').trim()
   const timeNode = node.querySelector(
     "time, [itemprop='datePublished'], [datetime], [class*='date' i], [class*='time' i]",
@@ -190,7 +191,7 @@ export function isFeedAvatarMarker(value: string): boolean {
 /**
  * 判断一张图片是否属于头像：URL 特征 → 图片自身语义 → 祖先容器语义。
  */
-export function isFeedAvatarImage(image: any): boolean {
+export function isFeedAvatarImage(image: FeedDomNode): boolean {
   const source = String(image?.currentSrc || image?.src || image?.getAttribute?.('src') || '')
   if (isFeedAvatarUrl(source)) {
     return true
@@ -235,8 +236,8 @@ export function isFeedAvatarImage(image: any): boolean {
  * isAvatarImage 是站点适配层可选的头像判定；不传时行为与之前完全一致。
  */
 export function readFeedItemMedia(
-  node: any,
-  isAvatarImage?: (image: any) => boolean,
+  node: FeedDomNode,
+  isAvatarImage?: (image: FeedDomNode) => boolean,
 ): { mediaUrls: string[]; avatarUrls: string[] } {
   const mediaUrls: string[] = []
   const avatarUrls: string[] = []
@@ -250,7 +251,7 @@ export function readFeedItemMedia(
     }
   }
 
-  const images = Array.from(node.querySelectorAll?.('img[src]') || []) as any[]
+  const images = Array.from(node.querySelectorAll?.('img[src]') || [])
   for (const image of images) {
     const source = image.currentSrc || image.src || image.getAttribute?.('src')
     if ((isAvatarImage && isAvatarImage(image)) || isFeedAvatarImage(image)) {
@@ -260,12 +261,12 @@ export function readFeedItemMedia(
     push(mediaUrls, source)
   }
 
-  const videos = Array.from(node.querySelectorAll?.('video[src]') || []) as any[]
+  const videos = Array.from(node.querySelectorAll?.('video[src]') || [])
   for (const video of videos) {
     push(mediaUrls, video.currentSrc || video.src || video.getAttribute?.('src'))
   }
 
-  const sources = Array.from(node.querySelectorAll?.('video source[src]') || []) as any[]
+  const sources = Array.from(node.querySelectorAll?.('video source[src]') || [])
   for (const source of sources) {
     push(mediaUrls, source.currentSrc || source.src || source.getAttribute?.('src'))
   }
@@ -279,7 +280,7 @@ export function readFeedItemMedia(
  * 优先读 X 的 [data-testid='socialContext']；没有时回退到常见 social-context / repost
  * 语义容器，但绝不读整张卡片，避免把正文当成上下文。
  */
-export function readFeedItemTimelineContext(node: any): string | null {
+export function readFeedItemTimelineContext(node: FeedDomNode): string | null {
   const explicit = node.querySelector?.("[data-testid='socialContext']")
   const explicitText = normalizeFeedTimelineContext(
     explicit?.innerText || explicit?.textContent || '',
@@ -298,7 +299,7 @@ export function readFeedItemTimelineContext(node: any): string | null {
   ].join(', ')
 
   const cardText = normalizeFeedTimelineContext(node.innerText || node.textContent || '') || ''
-  const candidates = Array.from(node.querySelectorAll?.(fallbackSelector) || []) as any[]
+  const candidates = Array.from(node.querySelectorAll?.(fallbackSelector) || [])
   for (const candidate of candidates) {
     // 普通帖子的操作按钮及其包装操作区都不是时间线上下文。
     if (

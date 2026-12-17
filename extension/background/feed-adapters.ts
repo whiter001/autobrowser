@@ -8,30 +8,9 @@
  * 不能引用模块作用域里的其它函数，否则页面里会抛自由变量 ReferenceError。
  */
 
-interface FeedSiteAdapter {
-  /** 适配器 id；出现在 FeedCollectionItem.adapter，未启用时为 null。 */
-  id: string
-  /** 站点主域名（同时匹配其子域）；host 命中才会作为候选注入页面。 */
-  hosts: string[]
-  /** DOM 特征判定；host 与 DOM 都命中才启用。 */
-  matches(document: any): boolean
-  /** 站点专属作者名；提供时优先于通用 author 逻辑。 */
-  readAuthor?(node: any): string | null
-  /** 站点专属 handle；提供时优先于通用 handle 逻辑。 */
-  readHandle?(node: any): string | null
-  /** 站点专属发布时间；提供时以它为准（通用逻辑会从整段描述里猜日期）。 */
-  readTime?(node: any): string | null
-  /** 站点专属条目链接；提供时以它为准（广告跟踪链接不能当条目身份）。 */
-  readUrl?(node: any): string | null
-  /** 作者主页地址；没有作者主页语义时返回 null。 */
-  readAuthorUrl?(node: any): string | null
-  /** 广告跟踪链接；与条目链接分开上报。 */
-  readTrackingUrl?(node: any): string | null
-  /** 是否是广告推广条目。 */
-  readPromoted?(node: any): boolean
-  /** 站点专属头像判定；与通用 isFeedAvatarImage 取并集。 */
-  isAvatar?(image: any): boolean
-}
+import type { FeedDomDocument, FeedDomNode, FeedSiteAdapter } from './feed-types.js'
+
+export type { FeedSiteAdapter } from './feed-types.js'
 
 /**
  * YouTube 作者名：取 ytd-channel-name 里第一个非空的名称行。
@@ -39,7 +18,7 @@ interface FeedSiteAdapter {
  * 同一张卡片里频道名可能在不同布局重复出现，所以只取第一个非空名称行；
  * 不按字符重复猜测缩写，避免截短 "haha"、"快乐快乐" 这类合法名称。
  */
-export function readYouTubeAuthor(node: any): string | null {
+export function readYouTubeAuthor(node: FeedDomNode): string | null {
   const container = node?.querySelector?.('ytd-channel-name')
   if (!container) return null
 
@@ -50,7 +29,7 @@ export function readYouTubeAuthor(node: any): string | null {
   const candidates: string[] = []
 
   // 优先按结构化子节点取名字，避免 innerText 把重复的名字拼在一起。
-  const formatted = Array.from(container.querySelectorAll?.('yt-formatted-string') || []) as any[]
+  const formatted = Array.from(container.querySelectorAll?.('yt-formatted-string') || [])
   for (const element of formatted) {
     const text = normalize(element?.innerText || element?.textContent)
     if (text) candidates.push(text)
@@ -79,7 +58,7 @@ export function readYouTubeAuthor(node: any): string | null {
  *
  * 优先在频道名/作者节点里找，避免把描述正文里提到的其它频道当成作者。
  */
-export function readYouTubeHandle(node: any): string | null {
+export function readYouTubeHandle(node: FeedDomNode): string | null {
   const scopes = [
     node?.querySelector?.('ytd-channel-name'),
     node?.querySelector?.('ytd-video-owner-renderer'),
@@ -87,7 +66,7 @@ export function readYouTubeHandle(node: any): string | null {
 
   for (const scope of scopes) {
     if (!scope) continue
-    const links = Array.from(scope.querySelectorAll?.('a[href]') || []) as any[]
+    const links = Array.from(scope.querySelectorAll?.('a[href]') || [])
     for (const link of links) {
       const href = String(link?.getAttribute?.('href') ?? link?.href ?? '')
       const path = href.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]+/i, '')
@@ -111,7 +90,7 @@ export function readYouTubeHandle(node: any): string | null {
  * 相对时间（中英文都覆盖）优先；找不到就返回 null，
  * 绝不退化成从整段描述里猜一个日期出来。
  */
-export function readYouTubeTime(node: any): string | null {
+export function readYouTubeTime(node: FeedDomNode): string | null {
   const line = node?.querySelector?.('#metadata-line')
   if (!line) return null
 
@@ -138,7 +117,7 @@ export function readYouTubeTime(node: any): string | null {
  *
  * 普通 /watch 视频缩略图不在频道链接内，因此不会被误判成头像。
  */
-export function isYouTubeAvatarImage(image: any): boolean {
+export function isYouTubeAvatarImage(image: FeedDomNode): boolean {
   const anchor = image?.closest?.('a[href]')
   const href = String(anchor?.getAttribute?.('href') ?? anchor?.href ?? '')
   if (!href) return false
@@ -152,7 +131,7 @@ export function isYouTubeAvatarImage(image: any): boolean {
  * owner 容器里常挂着头像 SVG、昵称和分隔符，按行取第一个有文本的行；
  * 整块都空就返回 null，不从标题或描述里猜作者。
  */
-export function readBilibiliAuthor(node: any): string | null {
+export function readBilibiliAuthor(node: FeedDomNode): string | null {
   const owner = node?.querySelector?.('.bili-video-card__info--owner')
   if (!owner) return null
 
@@ -181,7 +160,7 @@ export function readBilibiliAuthor(node: any): string | null {
  *
  * 识别不出就返回 null，绝不从标题或描述里猜日期。
  */
-export function readBilibiliTime(node: any): string | null {
+export function readBilibiliTime(node: FeedDomNode): string | null {
   const normalize = (value: unknown) =>
     String(value ?? '')
       .replace(/\s+/g, ' ')
@@ -193,7 +172,7 @@ export function readBilibiliTime(node: any): string | null {
 
   const dateNode = node?.querySelector?.('.bili-video-card__info--date')
   const owner = node?.querySelector?.('.bili-video-card__info--owner')
-  const scopes = [dateNode, owner].filter(Boolean)
+  const scopes = [dateNode, owner].filter((scope): scope is FeedDomNode => Boolean(scope))
   for (const scope of scopes) {
     const raw =
       scope.innerText !== undefined && scope.innerText !== null
@@ -218,8 +197,8 @@ export function readBilibiliTime(node: any): string | null {
  * 只有广告跟踪链接时返回 null，让去重回退到作者+正文，
  * 不能把超长跟踪参数当成条目身份。
  */
-export function readBilibiliUrl(node: any): string | null {
-  const links = Array.from(node?.querySelectorAll?.('a[href]') || []) as any[]
+export function readBilibiliUrl(node: FeedDomNode): string | null {
+  const links = Array.from(node?.querySelectorAll?.('a[href]') || [])
   for (const link of links) {
     const href = String(link?.getAttribute?.('href') ?? link?.href ?? '')
     let url: URL
@@ -242,11 +221,11 @@ export function readBilibiliUrl(node: any): string | null {
  *
  * 先在作者区域里找，找不到再看整张卡片；只取数字 uid，不猜作者昵称当主页。
  */
-export function readBilibiliAuthorUrl(node: any): string | null {
+export function readBilibiliAuthorUrl(node: FeedDomNode): string | null {
   const scopes = [node?.querySelector?.('.bili-video-card__info--owner'), node]
   for (const scope of scopes) {
     if (!scope) continue
-    const links = Array.from(scope.querySelectorAll?.('a[href]') || []) as any[]
+    const links = Array.from(scope.querySelectorAll?.('a[href]') || [])
     for (const link of links) {
       const href = String(link?.getAttribute?.('href') ?? link?.href ?? '')
       let url: URL
@@ -269,8 +248,8 @@ export function readBilibiliAuthorUrl(node: any): string | null {
  *
  * 它只进 trackingUrl，不作为条目链接。
  */
-export function readBilibiliTrackingUrl(node: any): string | null {
-  const links = Array.from(node?.querySelectorAll?.('a[href]') || []) as any[]
+export function readBilibiliTrackingUrl(node: FeedDomNode): string | null {
+  const links = Array.from(node?.querySelectorAll?.('a[href]') || [])
   for (const link of links) {
     const href = String(link?.getAttribute?.('href') ?? link?.href ?? '')
     let url: URL
@@ -293,8 +272,8 @@ export function readBilibiliTrackingUrl(node: any): string | null {
  *
  * 描述正文里出现"广告"两个字不算，必须是独立标记或广告域名。
  */
-export function readBilibiliPromoted(node: any): boolean {
-  const links = Array.from(node?.querySelectorAll?.('a[href]') || []) as any[]
+export function readBilibiliPromoted(node: FeedDomNode): boolean {
+  const links = Array.from(node?.querySelectorAll?.('a[href]') || [])
   for (const link of links) {
     const href = String(link?.getAttribute?.('href') ?? link?.href ?? '')
     try {
@@ -309,7 +288,7 @@ export function readBilibiliPromoted(node: any): boolean {
     }
   }
 
-  const elements = Array.from(node?.querySelectorAll?.('*') || []) as any[]
+  const elements = Array.from(node?.querySelectorAll?.('*') || [])
   for (const element of elements) {
     const className = String(element?.getAttribute?.('class') || '')
     const text = String(element?.textContent ?? '')
@@ -330,7 +309,7 @@ export function readBilibiliPromoted(node: any): boolean {
 export const xFeedAdapter: FeedSiteAdapter = {
   id: 'x',
   hosts: ['x.com', 'twitter.com'],
-  matches: (document: any) =>
+  matches: (document: FeedDomDocument) =>
     Boolean(document?.querySelector?.('[data-testid="tweet"], [data-testid="User-Name"]')),
 }
 
@@ -340,7 +319,7 @@ export const xFeedAdapter: FeedSiteAdapter = {
 export const youtubeFeedAdapter: FeedSiteAdapter = {
   id: 'youtube',
   hosts: ['youtube.com', 'youtu.be'],
-  matches: (document: any) =>
+  matches: (document: FeedDomDocument) =>
     Boolean(
       document?.querySelector?.('ytd-video-renderer') || document?.querySelector?.('ytd-player'),
     ),
@@ -356,7 +335,7 @@ export const youtubeFeedAdapter: FeedSiteAdapter = {
 export const bilibiliFeedAdapter: FeedSiteAdapter = {
   id: 'bilibili',
   hosts: ['bilibili.com'],
-  matches: (document: any) =>
+  matches: (document: FeedDomDocument) =>
     Boolean(document?.querySelector?.('.bili-video-card, .bpx-player-primary-area')),
   readAuthor: readBilibiliAuthor,
   // B 站没有 handle 概念，明确置 null，不让通用逻辑从昵称里伪造 @handle。

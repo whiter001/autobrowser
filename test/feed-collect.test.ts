@@ -15,6 +15,7 @@ import {
   type FeedCollectionResult,
 } from '../extension/background/page-observe.js'
 import type { ExtensionState, TabWithId } from '../extension/background/types.js'
+import type { FeedDomNode } from '../extension/background/feed-types.js'
 
 const item = { url: null, author: 'Ada', handle: '@ada', text: 'hello' }
 
@@ -122,17 +123,19 @@ describe('feed generic field extraction', () => {
 })
 
 interface FakeElementOptions {
-  parent?: any
+  parent?: FeedDomNode
   innerText?: string
   textContent?: string
 }
+
+type FakeFeedElement = FeedDomNode & { attributes: Record<string, string> }
 
 /** 轻量 DOM 替身：只需要 getAttribute / parentElement / 文本这些采集用到的接口。 */
 function createFakeElement(
   attributes: Record<string, string> = {},
   options: FakeElementOptions = {},
-): any {
-  const element: any = {
+): FeedDomNode {
+  const element: FakeFeedElement = {
     attributes,
     innerText: options.innerText ?? '',
     textContent: options.textContent ?? options.innerText ?? '',
@@ -145,16 +148,16 @@ function createFakeElement(
 }
 
 interface FakeCardOptions {
-  images?: any[]
-  videos?: any[]
-  sources?: any[]
-  socialContext?: any
-  fallbacks?: any[]
+  images?: FeedDomNode[]
+  videos?: FeedDomNode[]
+  sources?: FeedDomNode[]
+  socialContext?: FeedDomNode | null
+  fallbacks?: FeedDomNode[]
   innerText?: string
 }
 
 /** 卡片替身：querySelector 只认 socialContext，querySelectorAll 按选择器返回对应集合。 */
-function createFakeCard(options: FakeCardOptions = {}): any {
+function createFakeCard(options: FakeCardOptions = {}): FeedDomNode {
   return {
     innerText: options.innerText ?? '',
     textContent: options.innerText ?? '',
