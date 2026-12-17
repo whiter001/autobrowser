@@ -21,6 +21,7 @@ interface TabSummarySource {
   id?: number
   title?: string
   url?: string
+  pendingUrl?: string
   active?: boolean
   pinned?: boolean
   status?: string
@@ -139,11 +140,17 @@ export function createStaleTabHandleError(tabId: TabInput): ErrorWithCode {
  * 组装对外稳定的标签摘要（含 handle），保证同一标签在多次响应里可被持续引用。
  */
 export function toTabSummary(state: ExtensionState, tab: TabSummarySource): TabSummary {
+  const committedUrl = tab.url || ''
+  const pendingUrl = typeof tab.pendingUrl === 'string' ? tab.pendingUrl : ''
+  // 新建标签在首次导航提交前 url 仍是 about:blank/空串，这期间用 pendingUrl 暴露目标地址，
+  // 避免调用方看到"空的 about:blank"摘要而误判标签没建对。
+  const displayUrl =
+    committedUrl && committedUrl !== 'about:blank' ? committedUrl : pendingUrl || committedUrl
   return {
     id: typeof tab.id === 'number' ? tab.id : null,
     handle: getOrCreateTabHandle(state, tab.id),
     title: tab.title || '',
-    url: tab.url || '',
+    url: displayUrl,
     active: Boolean(tab.active),
     pinned: Boolean(tab.pinned),
     status: tab.status || '',

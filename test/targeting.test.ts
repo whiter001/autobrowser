@@ -80,6 +80,34 @@ describe('tab targeting', () => {
     expect(anonymous.windowId).toBeNull()
   })
 
+  test('toTabSummary uses pendingUrl while a new tab is still about:blank', () => {
+    const state = createExtensionState(1234)
+
+    expect(
+      toTabSummary(state, {
+        id: 8,
+        url: 'about:blank',
+        pendingUrl: 'https://example.com/',
+        status: 'loading',
+      }).url,
+    ).toBe('https://example.com/')
+    expect(
+      toTabSummary(state, {
+        id: 9,
+        url: '',
+        pendingUrl: 'https://example.com/',
+      }).url,
+    ).toBe('https://example.com/')
+    // 已提交的真实页面优先展示已提交 URL，不被下一次导航的 pendingUrl 覆盖
+    expect(
+      toTabSummary(state, {
+        id: 10,
+        url: 'https://current.example/',
+        pendingUrl: 'https://next.example/',
+      }).url,
+    ).toBe('https://current.example/')
+  })
+
   test('clearRemovedTabHandle drops both directions and ignores unknown tabs', () => {
     const state = createExtensionState(1234)
     expect(getOrCreateTabHandle(state, 12)).toBe('t12')

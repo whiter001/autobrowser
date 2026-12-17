@@ -10,8 +10,10 @@ import {
   tabsGet,
   tabsQuery,
   tabsReload,
+  tabsRemove,
   tabsUpdate,
 } from './background/chrome.js'
+import { createManagedTabFactory } from './background/managed-tab.js'
 import { createCommandRouter } from './background/command-router.js'
 import { createConnectionRuntime } from './background/connection.js'
 import { createDebuggerCommandSender } from './background/debugger-command.js'
@@ -65,16 +67,17 @@ const { sendDebuggerCommand } = createDebuggerCommandSender({
   recoverDebugger: tabSessions.detachDebugger,
 })
 
-async function createManagedTab(url: string): Promise<chrome.tabs.Tab | undefined> {
-  const created = await tabsCreate({ url: 'about:blank' })
-  if (typeof created?.id !== 'number') return created
-
-  // 先 attach 再导航，确保页面最早一批请求也进入网络缓冲。
-  await tabSessions.ensureAttached(created.id)
-  await sendRawDebuggerCommand(created.id, 'Network.enable', {})
-  if (!url || url === 'about:blank') return created
-  return (await tabsUpdate(created.id, { url })) ?? created
-}
+const createManagedTab = createManagedTabFactory({
+  createTab: tabsCreate,
+  updateTab: tabsUpdate,
+  removeTab: tabsRemove,
+  attach: async (tabId) => {
+    await tabSessions.ensureAttached(tabId)
+  },
+  enableNetwork: async (tabId) => {
+    await sendRawDebuggerCommand(tabId, 'Network.enable', {})
+  },
+})
 
 const downloads = createDownloadsDomain(state)
 
