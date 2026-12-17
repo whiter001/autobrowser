@@ -27,6 +27,11 @@ export function createCodedError(
   return Object.assign(new Error(message), { code }, extras)
 }
 
+/** 路由到未知命令时的统一错误：命令名原样透出，便于用户排查。 */
+export function unsupportedCommandError(command: string): Error {
+  return new Error(`unsupported command: ${command}`)
+}
+
 /**
  * 把异常转成 {ok:false, error} 形式的命令响应；若错误 details 里带 result
  *（部分成功时留下的结果），一并透出给调用方。

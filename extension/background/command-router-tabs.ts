@@ -1,4 +1,5 @@
-import { tabsRemove, tabsUpdate, windowsGet, windowsUpdate } from './chrome.js'
+import { tabsRemove, tabsUpdate, windowsGet, windowsUpdate, tabsCreate } from './chrome.js'
+import { unsupportedCommandError } from './errors.js'
 import { isDeadlineExceeded, withHardDeadline } from './operation-context.js'
 import { getOrCreateTabHandle, rememberTargetTab, toTabSummary } from './targeting.js'
 import { paginateList } from './pagination.js'
@@ -44,8 +45,7 @@ export function createTabsCommandHandler({
   extensionControl,
   listTabs,
   getTargetTab,
-  createTab = async (url) =>
-    await import('./chrome.js').then(({ tabsCreate }) => tabsCreate({ url })),
+  createTab = async (url) => await tabsCreate({ url }),
   workspaceManager,
   commandQueue,
   cancelTrackedCommand,
@@ -358,7 +358,7 @@ export function createTabsCommandHandler({
         throw new Error(`unsupported command action: ${action}`)
       }
       default:
-        throw new Error(`unsupported command: ${command}`)
+        throw unsupportedCommandError(command)
     }
   }
 

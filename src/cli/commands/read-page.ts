@@ -10,7 +10,7 @@ import {
   READ_PAGE_MIN_SCREENS,
   READ_PAGE_MIN_TIMEOUT_MS,
 } from '../../core/read-page.js'
-import { helpRequested, parseOrThrow } from './shared.js'
+import { helpRequested, parseOrThrow, writeFailedResult } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'
 
 interface ReadPageCliOptions {
@@ -183,10 +183,7 @@ async function handleReadPage(rest: string[], context: CommandContext): Promise<
   if (options.outputPath !== undefined) args.includeCapturedText = true
 
   const payload = await context.requestCommand(context.flags.server, 'read_page', args)
-  if (payload.ok === false) {
-    context.writeResult(payload)
-    return 1
-  }
+  if (payload.ok === false) return writeFailedResult(payload, context)
 
   if (options.outputPath === undefined) {
     context.writeResult(payload)

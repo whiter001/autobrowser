@@ -4,6 +4,7 @@ import type { PageObserveDependencies } from './page-observe-context.js'
 import { PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE } from './deep-dom.js'
 import { PAGE_CONTEXT_TEXT_HELPERS_SOURCE } from './page-observe-helpers.js'
 import { withFrameSelectorOptions } from './targeting.js'
+import { sleep } from './timers.js'
 import type { FrameSelector, TabInput } from './types.js'
 
 async function pollUntil<TResult>(
@@ -22,7 +23,7 @@ async function pollUntil<TResult>(
     const elapsed = Date.now() - startTime
     if (elapsed >= timeout) break
     // 最后一次睡眠后仍再确认一次：条件可能在预算边界前刚满足，不能在此时直接退出循环。
-    await new Promise((resolve) => setTimeout(resolve, Math.min(100, timeout - elapsed)))
+    await sleep(Math.min(100, timeout - elapsed))
   }
 
   throw createToolError('WAIT_NOT_CONFIRMED', timeoutMessage, { details: { timeoutMs: timeout } })
@@ -371,7 +372,7 @@ ${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}
   }
 
   async function waitWithTimeout(_tabId: TabInput, ms: number) {
-    await new Promise((resolve) => setTimeout(resolve, ms))
+    await sleep(ms)
     return { waited: true, condition: 'time', ms }
   }
 

@@ -7,6 +7,7 @@ import {
 } from './media-dom.js'
 import { getPageEpoch } from './targeting.js'
 import { createCodedError } from './errors.js'
+import { sleep } from './timers.js'
 import type {
   EvaluateInTabContext,
   EvaluateInTabContextOptions,
@@ -224,10 +225,6 @@ const MASTER_PLAYLIST_HINT = /(?:^|[^a-z])(master|manifest)(?:[^a-z]|$)/i
 // 强提示：media/variant/清晰度后缀视为分片（变体）playlist
 const VARIANT_PLAYLIST_HINT =
   /(?:media[_-]?playlist|variant|chunklist|chunk|\d{3,4}p)(?:[^a-z0-9]|$)/i
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
 
 /** 过滤掉 data:/about:/javascript:/空 URL，其余（含 blob:）保留 */
 function normalizeMediaUrl(value: unknown): string | null {

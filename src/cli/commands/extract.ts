@@ -20,7 +20,7 @@ import {
 import { stripBom } from '../../core/text.js'
 import { writeFileAtomically } from '../../core/protocol.js'
 import { isHelpToken } from '../help.js'
-import { parseOrThrow, throwCommandError } from './shared.js'
+import { parseOrThrow, throwCommandError, writeFailedResult } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'
 
 const EXTRACT_SPEC_ERROR_CODE = 'INVALID_EXTRACT_SPEC'
@@ -148,10 +148,7 @@ async function handleExtract(rest: string[], context: CommandContext): Promise<n
       },
     },
   })
-  if (payload.ok === false) {
-    context.writeResult(payload)
-    return 1
-  }
+  if (payload.ok === false) return writeFailedResult(payload, context)
 
   let extracted: ExtractPageResult
   try {

@@ -15,6 +15,7 @@ import {
   readAllowedArg,
   requestAndWrite,
   throwCommandError,
+  writeFailedResult,
   writeJsonlOutput,
 } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'
@@ -567,10 +568,7 @@ async function handleNetwork(rest: string[], context: CommandContext): Promise<n
         pageSize,
       })
 
-      if (payload.ok === false) {
-        context.writeResult(payload)
-        return 1
-      }
+      if (payload.ok === false) return writeFailedResult(payload, context)
 
       const result = isRecord(payload.result) ? (payload.result as Record<string, unknown>) : null
       if (!result) {
@@ -693,10 +691,7 @@ async function handleNetwork(rest: string[], context: CommandContext): Promise<n
         ...timeoutArgs,
       })
 
-      if (payload.ok === false) {
-        context.writeResult(payload)
-        return 1
-      }
+      if (payload.ok === false) return writeFailedResult(payload, context)
 
       const result = isRecord(payload.result) ? (payload.result as NetworkHarStopResult) : undefined
       if (timeoutArgs.captureId !== undefined && result?.captureId !== timeoutArgs.captureId) {

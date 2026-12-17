@@ -1,5 +1,5 @@
 import { getPageEpoch } from './targeting.js'
-import { createCodedError } from './errors.js'
+import { createCodedError, unsupportedCommandError } from './errors.js'
 import { paginateList } from './pagination.js'
 import {
   readNumberArg,
@@ -552,7 +552,7 @@ export function createDiagnosticsCommandHandler({
         return { errors: items, pagination }
       }
       default:
-        throw new Error(`unsupported command: ${command}`)
+        throw unsupportedCommandError(command)
     }
   }
 

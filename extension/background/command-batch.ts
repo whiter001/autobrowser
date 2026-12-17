@@ -5,6 +5,7 @@ import {
 } from '../../src/core/batch.js'
 import { isRecord } from '../../src/core/record.js'
 import { createCodedError, serializeCommandFailure, type SerializedCommandError } from './errors.js'
+import { sleep } from './timers.js'
 import type { CommandExecutionContext } from './command-queue.js'
 import { readBooleanArg, readNumberArg } from './command-router-context.js'
 import type { CommandArgs } from './types.js'
@@ -85,7 +86,7 @@ export function createBatchCommandHandler(executeCommand: BatchCommandExecutor) 
       return
     }
 
-    await new Promise((resolve) => setTimeout(resolve, ms))
+    await sleep(ms)
   }
 
   function createBatchStepResponse(result: unknown): { ok: true; result: unknown } {

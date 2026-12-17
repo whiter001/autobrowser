@@ -4,7 +4,13 @@ import path from 'node:path'
 import { CliUsageError } from '../cli-error.js'
 import { isRecord } from '../client.js'
 import { parseOptionalNumberArg, parsePaginationArgs } from '../parse.js'
-import { createActionCommand, parseOrThrow, requestAndWrite, throwCommandError } from './shared.js'
+import {
+  createActionCommand,
+  parseOrThrow,
+  requestAndWrite,
+  throwCommandError,
+  writeFailedResult,
+} from './shared.js'
 import { COMMAND_ACTIONS } from './actions.js'
 import type { CommandContext, CommandRegistry } from './types.js'
 
@@ -31,10 +37,7 @@ async function handleTracing(rest: string[], context: CommandContext): Promise<n
       const payload = await context.requestCommand(context.flags.server, 'tracing', {
         action: tracingAction,
       })
-      if (payload.ok === false) {
-        context.writeResult(payload)
-        return 1
-      }
+      if (payload.ok === false) return writeFailedResult(payload, context)
       if (!isRecord(payload.result) || typeof payload.result.data !== 'string')
         return throwCommandError('tracing stop returned no trace data')
       const { data, ...summary } = payload.result
@@ -134,10 +137,7 @@ async function handleVideo(rest: string[], context: CommandContext): Promise<num
       const payload = await context.requestCommand(context.flags.server, 'video', {
         action: videoAction,
       })
-      if (payload.ok === false) {
-        context.writeResult(payload)
-        return 1
-      }
+      if (payload.ok === false) return writeFailedResult(payload, context)
       if (!isRecord(payload.result) || typeof payload.result.data !== 'string')
         return throwCommandError('video stop returned no video data')
       const { data, ...summary } = payload.result
@@ -225,11 +225,8 @@ async function handleDiagnose(rest: string[], context: CommandContext): Promise<
   }
 
   const payload = await context.requestCommand(context.flags.server, 'diagnose', { commandId })
-  if (payload.ok === false) {
-    // 失败不落盘：诊断文件必须是一份完整的成功诊断快照
-    context.writeResult(payload)
-    return 1
-  }
+  // 失败不落盘：诊断文件必须是一份完整的成功诊断快照
+  if (payload.ok === false) return writeFailedResult(payload, context)
 
   if (outputPath === undefined) {
     context.writeResult(payload)

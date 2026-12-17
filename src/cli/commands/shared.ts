@@ -1,5 +1,6 @@
 import { CLI_ERROR_CODES, CliUsageError, toCliError } from '../cli-error.js'
 import { isHelpToken } from '../help.js'
+import type { CommandResponse } from '../client.js'
 import { findCommandDefaultAction, isCommandAction, type CommandActionPath } from './actions.js'
 import type { CommandContext, CommandHandler } from './types.js'
 
@@ -132,6 +133,12 @@ export async function requestAndWrite(context: CommandContext, command: string, 
   const payload = await context.requestCommand(context.flags.server, command, args)
   context.writeResult(payload)
   return payload
+}
+
+/** 失败回执：把失败 payload 写出去并返回失败退出码。 */
+export function writeFailedResult(payload: CommandResponse, context: CommandContext): number {
+  context.writeResult(payload)
+  return 1
 }
 
 /**

@@ -24,6 +24,7 @@ import {
   readAllowedArg,
   requestAndWrite,
   throwCommandError,
+  writeFailedResult,
   writeJsonlOutput,
 } from './shared.js'
 import type { CommandContext, CommandHandler, CommandRegistry } from './types.js'
@@ -537,10 +538,7 @@ async function handleSnapshot(rest: string[], context: CommandContext): Promise<
         includeAllFields: true,
       })
 
-      if (payload.ok === false) {
-        context.writeResult(payload)
-        return 1
-      }
+      if (payload.ok === false) return writeFailedResult(payload, context)
 
       const snapshot = isRecord(payload.result) ? (payload.result as Record<string, unknown>) : null
       if (!snapshot) {
@@ -565,10 +563,7 @@ async function handleSnapshot(rest: string[], context: CommandContext): Promise<
         includeAllFields: true,
       })
 
-      if (payload.ok === false) {
-        context.writeResult(payload)
-        return 1
-      }
+      if (payload.ok === false) return writeFailedResult(payload, context)
 
       const snapshot = isRecord(payload.result) ? (payload.result as Record<string, unknown>) : null
       if (!snapshot) {
@@ -648,10 +643,7 @@ async function handleScreenshot(rest: string[], context: CommandContext): Promis
     ...(screenshotArgs.quality !== null ? { quality: screenshotArgs.quality } : {}),
   })
 
-  if (payload.ok === false) {
-    context.writeResult(payload)
-    return 1
-  }
+  if (payload.ok === false) return writeFailedResult(payload, context)
 
   const { data, mimeType } = context.extractScreenshotData(
     payload.result as Record<string, unknown> | undefined,
@@ -783,10 +775,7 @@ async function handleIs(rest: string[], context: CommandContext): Promise<number
     selector,
     state,
   })
-  if (payload.ok === false) {
-    context.writeResult(payload)
-    return 1
-  }
+  if (payload.ok === false) return writeFailedResult(payload, context)
 
   const value = (payload.result as { value?: unknown } | undefined)?.value
   if (value !== undefined) {

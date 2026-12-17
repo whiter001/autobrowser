@@ -1,5 +1,5 @@
 import { tabsQuery, tabsRemove, windowsCreate } from './chrome.js'
-import { createCodedError } from './errors.js'
+import { createCodedError, unsupportedCommandError } from './errors.js'
 import { isRecord } from '../../src/core/record.js'
 import { createToolError } from '../../src/core/tool-error.js'
 import { getPageEpoch, rememberTargetTab } from './targeting.js'
@@ -818,7 +818,7 @@ export function createCommandHandlers({
 
   async function handle(input: CommandHandlerInput): Promise<unknown> {
     const handler = handlers.get(input.scope.command)
-    if (!handler) throw new Error(`unsupported command: ${input.scope.command}`)
+    if (!handler) throw unsupportedCommandError(input.scope.command)
     return await handler(input)
   }
 

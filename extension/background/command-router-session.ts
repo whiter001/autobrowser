@@ -1,4 +1,5 @@
 import { createToolError } from '../../src/core/tool-error.js'
+import { unsupportedCommandError } from './errors.js'
 import {
   readBooleanArg,
   readHeadersArg,
@@ -263,7 +264,7 @@ export function createSessionCommandHandler({ state, session }: SessionCommandDe
         throw new Error(`unsupported state action: ${action}`)
       }
       default:
-        throw new Error(`unsupported command: ${command}`)
+        throw unsupportedCommandError(command)
     }
   }
 

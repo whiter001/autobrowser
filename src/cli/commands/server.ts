@@ -33,7 +33,7 @@ import {
   type SessionRecord,
 } from '../../core/sessions.js'
 import { getCommandDefaultAction, isCommandAction } from './actions.js'
-import { throwCommandError } from './shared.js'
+import { throwCommandError, writeFailedResult } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'
 
 /** 优雅关闭时等待 state 持久化完成的兜底时长；超时则强制退出，避免 --serve 进程挂死 */
@@ -785,10 +785,7 @@ async function handleStatus(rest: string[], context: CommandContext): Promise<nu
 
   if (context.flags.engine !== 'chromium') {
     const payload = await context.requestCommand(context.flags.server, 'status', {})
-    if (payload.ok === false) {
-      context.writeResult(payload)
-      return 1
-    }
+    if (payload.ok === false) return writeFailedResult(payload, context)
     const invocationShell = await detectInvocationShell()
     if (!context.flags.json) {
       process.stdout.write(`invocation shell: ${invocationShell}\n`)
@@ -1029,10 +1026,7 @@ async function handleSession(rest: string[], context: CommandContext): Promise<n
       })
       if (session && context.flags.engine !== 'chromium') {
         const payload = await context.requestCommand(context.flags.server, 'close', { all: true })
-        if (payload.ok === false) {
-          context.writeResult(payload)
-          return 1
-        }
+        if (payload.ok === false) return writeFailedResult(payload, context)
       }
       if (session) await stopSessionRecord(context, session)
       const result = await deleteSessionData(baseHomeDir, name)

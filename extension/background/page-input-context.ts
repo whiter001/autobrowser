@@ -1,4 +1,5 @@
 import { PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE } from './deep-dom.js'
+import { sleep } from './timers.js'
 import type {
   EvaluateInTabContext,
   EvaluateInTabContextOptions,
@@ -84,10 +85,6 @@ export function createPageInputContext({
       `${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}\n${expression}`,
       options,
     )
-  }
-
-  function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms))
   }
 
   return {

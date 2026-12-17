@@ -207,7 +207,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     createTab,
     workspaceManager,
     commandQueue,
-    cancelTrackedCommand,
+    cancelTrackedCommand: commandQueue.cancel,
     resolveCommandQueueKey,
   })
   // 领域依赖整体透传，避免在路由与处理器之间逐个字段重列；handlers 只读取自己声明的字段。
@@ -219,10 +219,6 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     handleSessionCommand,
     handleBatchCommand,
   })
-
-  function cancelTrackedCommand(id: string): boolean {
-    return commandQueue.cancel(id)
-  }
 
   function readFrameSelectorArg(args: CommandArgs, key: string): FrameSelector {
     return typeof args[key] === 'string' ? (args[key] as string) : null
@@ -747,7 +743,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
   }
 
   function cancelCommand(id: string): boolean {
-    return cancelTrackedCommand(id)
+    return commandQueue.cancel(id)
   }
 
   return { handleCommand, cancelCommand }
