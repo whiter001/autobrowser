@@ -26,11 +26,25 @@ interface BatchInput {
   options: BatchOptions
 }
 
+/**
+ * 顶层步骤来自 normalizeBatchStep（BatchStep）；嵌套步骤来自 wire JSON，只保证 command/args 已定型，
+ * 其余字段必须原样透传。用重载区分两者，避免把 Record 断言成 BatchStep interface。
+ */
 function normalizeBatchStepForDispatch(
   step: BatchStep,
   context: CommandContext,
+  depth?: number,
+): BatchStep
+function normalizeBatchStepForDispatch(
+  step: { command: string; args: Record<string, unknown> },
+  context: CommandContext,
+  depth?: number,
+): { command: string; args: Record<string, unknown> } & Record<string, unknown>
+function normalizeBatchStepForDispatch(
+  step: { command: string; args: Record<string, unknown> },
+  context: CommandContext,
   depth = 0,
-): BatchStep {
+): BatchStep | Record<string, unknown> {
   const args: Record<string, unknown> = { ...step.args }
 
   // path 是 CLI-only 的落盘参数，扩展侧参数校验不认识它；转发前剥离，成功后由 CLI 按原 path 写文件。
@@ -97,7 +111,7 @@ function normalizeNestedBatchStep(
 
   return normalizeBatchStepForDispatch(
     {
-      ...(nested as unknown as BatchStep),
+      ...nested,
       command,
       args: args as Record<string, unknown>,
     },

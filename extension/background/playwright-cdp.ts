@@ -1,7 +1,12 @@
-interface DebuggerSession {
-  tabId?: number
-  sessionId?: string
-}
+import {
+  readDebuggerSession,
+  type CDPArgs,
+  type CDPDebuggee,
+  type CDPDebuggerSession,
+  type CDPParams,
+  type CDPResult,
+} from '../../src/core/playwright-cdp-types.js'
+import { isRecord } from '../../src/core/record.js'
 
 interface CdpBridgeMessage {
   type?: string
@@ -17,10 +22,10 @@ interface PlaywrightCdpDependencies {
   getSocket: () => WebSocket | null
   ensureDebuggerAttached: (tabId: number) => Promise<void>
   sendDebuggerSessionCommand: (
-    target: DebuggerSession,
+    target: CDPDebuggerSession,
     method: string,
-    params?: Record<string, unknown>,
-  ) => Promise<unknown>
+    params?: CDPParams,
+  ) => Promise<CDPResult>
   refreshInterceptors: (onlyTabId?: number) => Promise<void>
 }
 
@@ -95,20 +100,20 @@ export function createPlaywrightCdpBridge({
 
       const tabId = runs.get(runId)
       if (tabId === undefined) throw new Error('Playwright bridge has not started')
-      const params = message.params ?? []
+      const params: CDPArgs = Array.isArray(message.params) ? message.params : []
       switch (message.method) {
         case 'chrome.debugger.attach':
           await ensureDebuggerAttached(tabId)
           respond(socket, message, true, {})
           return true
         case 'chrome.debugger.sendCommand': {
-          const [target, method, commandParams] = params as [
-            DebuggerSession,
-            string,
-            Record<string, unknown>?,
-          ]
+          // 逐项索引读取 + 守卫：target 非法时与跨 tab 边界一样拒绝。
+          const target = readDebuggerSession(params[0])
           if (target?.tabId !== tabId)
             throw new Error('CDP command crossed the exclusive tab boundary')
+          const method = params[1]
+          if (typeof method !== 'string') throw new Error('invalid CDP command method')
+          const commandParams = isRecord(params[2]) ? params[2] : undefined
           await ensureDebuggerAttached(tabId)
           const result = await sendDebuggerSessionCommand(
             { tabId, ...(target.sessionId ? { sessionId: target.sessionId } : {}) },
@@ -119,8 +124,8 @@ export function createPlaywrightCdpBridge({
           return true
         }
         case 'chrome.tabs.remove': {
-          const [targetTabId] = params as [number]
-          if (targetTabId !== tabId)
+          const targetTabId = params[0]
+          if (typeof targetTabId !== 'number' || targetTabId !== tabId)
             throw new Error('cannot remove a tab outside the exclusive run')
           await chrome.tabs.remove(targetTabId)
           respond(socket, message, true, {})
@@ -135,20 +140,24 @@ export function createPlaywrightCdpBridge({
     }
   }
 
-  function sendEvent(runId: string, method: string, params: unknown): void {
+  function sendEvent(runId: string, method: string, params: CDPArgs): void {
     const socket = getSocket()
     if (!socket || socket.readyState !== WebSocket.OPEN) return
     socket.send(JSON.stringify({ type: 'cdp.event', runId, method, params }))
   }
 
-  function handleDebuggerEvent(source: DebuggerSession, method: string, params: unknown): void {
+  function handleDebuggerEvent(
+    source: CDPDebuggerSession,
+    method: string,
+    params: CDPParams | undefined,
+  ): void {
     for (const [runId, tabId] of runs) {
       if (tabId === source.tabId)
         sendEvent(runId, 'chrome.debugger.onEvent', [source, method, params])
     }
   }
 
-  function handleDebuggerDetach(source: DebuggerSession): void {
+  function handleDebuggerDetach(source: CDPDebuggee): void {
     for (const [runId, tabId] of runs) {
       if (tabId === source.tabId) sendEvent(runId, 'chrome.debugger.onDetach', [source, 'canceled'])
     }

@@ -16,31 +16,29 @@
  * packages/playwright-core/src/tools/mcp/browserModel.ts
  */
 
+import {
+  readDebuggerTargetInfo,
+  type CDPArgs,
+  type CDPDebuggee,
+  type CDPDebuggerSession,
+  type CDPParams,
+  type CDPResult,
+  type CDPTargetInfo,
+} from './playwright-cdp-types.js'
+
 export type CDPMessage = {
   id?: number
   sessionId?: string
   method?: string
-  params?: unknown
-  result?: unknown
+  params?: CDPParams
+  result?: CDPResult
   error?: { code?: number; message: string }
 }
 
-type SendCommand = (method: string, params: unknown) => Promise<unknown>
+// 第二个参数是按位置传的实参列表（如 [target, method, params]），不是单个 CDP params 对象。
+type SendCommand = (method: string, args: CDPArgs) => Promise<CDPResult>
 type SendToCDPClient = (message: CDPMessage) => void
 
-/** Target.getTargetInfo 的返回结构；未知字段由调用方按原样透传。 */
-export type CDPTargetInfo = {
-  targetId: string
-  [key: string]: unknown
-}
-
-export type DebuggerSession = {
-  tabId?: number
-  extensionId?: string
-  targetId?: string
-  sessionId?: string
-}
-export type Debuggee = { tabId?: number; extensionId?: string; targetId?: string }
 export type PlaywrightTab = {
   id?: number
   index: number
@@ -95,11 +93,11 @@ export class PlaywrightBrowserModel {
     this._detachTab(tabId)
   }
 
-  onDebuggerEvent(source: DebuggerSession, method: string, params: unknown): void {
+  onDebuggerEvent(source: CDPDebuggerSession, method: string, params: CDPParams | undefined): void {
     if (source.tabId === undefined) return
     const tabSession = this._tabSessions.get(source.tabId)
     if (!tabSession) return
-    const childSessionId = (params as { sessionId?: string } | undefined)?.sessionId
+    const childSessionId = typeof params?.sessionId === 'string' ? params.sessionId : undefined
     if (method === 'Target.attachedToTarget' && childSessionId)
       tabSession.childSessions.add(childSessionId)
     else if (method === 'Target.detachedFromTarget' && childSessionId)
@@ -108,7 +106,7 @@ export class PlaywrightBrowserModel {
     this._emit({ sessionId, method, params })
   }
 
-  onDebuggerDetach(source: Debuggee): void {
+  onDebuggerDetach(source: CDPDebuggee): void {
     if (typeof source.tabId === 'number') this._detachTab(source.tabId)
   }
 
@@ -118,7 +116,7 @@ export class PlaywrightBrowserModel {
     await Promise.all(tabIds.map((tabId) => this._attachTab(tabId).catch(reportBridgeError)))
   }
 
-  async closeTarget(targetId: unknown): Promise<{ success: boolean }> {
+  async closeTarget(targetId: string | undefined): Promise<{ success: boolean }> {
     const tabSession = targetId
       ? this._findTabSession((session) => session.targetInfo?.targetId === targetId)
       : undefined
@@ -132,7 +130,7 @@ export class PlaywrightBrowserModel {
     return this._findTabSession((session) => session.sessionId === sessionId)?.targetInfo
   }
 
-  async sendBrowserCommand(method: string, params: unknown): Promise<unknown> {
+  async sendBrowserCommand(method: string, params: CDPParams | undefined): Promise<CDPResult> {
     const tabSession = this._tabSessions.values().next().value
     if (!tabSession) throw new Error(`No attached tab to forward browser-level command: ${method}`)
     return await this._sendToExtension('chrome.debugger.sendCommand', [
@@ -142,7 +140,11 @@ export class PlaywrightBrowserModel {
     ])
   }
 
-  async sendCommand(sessionId: string, method: string, params: unknown): Promise<unknown> {
+  async sendCommand(
+    sessionId: string,
+    method: string,
+    params: CDPParams | undefined,
+  ): Promise<CDPResult> {
     let tabSession = this._findTabSession((session) => session.sessionId === sessionId)
     let cdpSessionId: string | undefined
     if (!tabSession) {
@@ -165,7 +167,7 @@ export class PlaywrightBrowserModel {
       { tabId },
       'Target.getTargetInfo',
     ])
-    const targetInfo = (result as { targetInfo?: CDPTargetInfo } | null | undefined)?.targetInfo
+    const targetInfo = readDebuggerTargetInfo(result?.targetInfo)
     const sessionId = `autobrowser-tab-${this._nextSessionId++}`
     const tabSession: TabSession = { tabId, sessionId, targetInfo, childSessions: new Set() }
     this._tabSessions.set(tabId, tabSession)

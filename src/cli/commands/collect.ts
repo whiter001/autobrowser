@@ -756,8 +756,10 @@ function requireCheckpointItemCount(raw: Record<string, unknown>): number {
 }
 
 function readCheckpointFailures(raw: Record<string, unknown>): CollectFailure[] {
+  // checkpoint 里的失败记录要原样写回（含额外字段与键顺序），这里只做单次断言，
+  // 不做逐字段装配：装配会丢掉未知字段，改变损坏/旧版 checkpoint 的往返结果。
   return Array.isArray(raw.failures)
-    ? (raw.failures.filter(isCollectRecord) as unknown as CollectFailure[])
+    ? (raw.failures.filter(isCollectRecord) as CollectFailure[])
     : []
 }
 

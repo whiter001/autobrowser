@@ -3,16 +3,16 @@ import type { ErrorWithCode, TabInfo } from './runtime-types.js'
 import {
   PlaywrightBrowserModel,
   type CDPMessage,
-  type Debuggee,
-  type DebuggerSession,
   type PlaywrightTab,
 } from './playwright-browser-model.js'
+import { readDebuggerSession, type CDPArgs, type CDPResult } from './playwright-cdp-types.js'
+import { isRecord } from './record.js'
 
 export interface PlaywrightRunTransport {
   start: (tabId: number) => Promise<void>
   stop: () => Promise<void>
-  send: (method: string, params: unknown) => Promise<unknown>
-  onEvent: (listener: (event: { method: string; params: unknown }) => void) => () => void
+  send: (method: string, args: CDPArgs) => Promise<CDPResult>
+  onEvent: (listener: (event: { method: string; params: CDPArgs }) => void) => () => void
   onDisconnect: (listener: () => void) => () => void
   close: () => void
 }
@@ -54,14 +54,18 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, runId: str
   }
 }
 
+function isPageFunction(value: unknown): value is (page: Page) => Promise<unknown> {
+  return typeof value === 'function'
+}
+
 function compilePageFunction(source: string): (page: Page) => Promise<unknown> {
   try {
     // 与 pwcli run 对齐：文件内容是 async (page) => {}，并在持有真实 Page 的 relay 进程执行。
     // 间接 eval 是这里有意的不安全代码入口，同时避免源码捕获编译器的局部变量。
     // eslint-disable-next-line no-eval
     const compiled: unknown = (0, eval)(`(${source}\n)`)
-    if (typeof compiled !== 'function') throw new Error('script did not evaluate to a function')
-    return compiled as (page: Page) => Promise<unknown>
+    if (!isPageFunction(compiled)) throw new Error('script did not evaluate to a function')
+    return compiled
   } catch (error) {
     throw runError(
       `invalid Playwright script; expected an async (page) => { ... } function: ${error instanceof Error ? error.message : String(error)}`,
@@ -97,13 +101,18 @@ export async function runPlaywrightScript({
   let bridgeServer: Bun.Server<unknown> | null = null
   const cdpPath = `/cdp/${crypto.randomUUID()}`
   const unsubscribeEvent = transport.onEvent(({ method, params }) => {
+    // 逐项索引读取 + 类型守卫：事件实参来自 wire，不能假设元组形状合法。
     if (method === 'chrome.debugger.onEvent') {
-      const [eventSource, cdpMethod, cdpParams] = params as [DebuggerSession, string, unknown]
-      model.onDebuggerEvent(eventSource, cdpMethod, cdpParams)
+      const source = readDebuggerSession(params[0])
+      const cdpMethod = typeof params[1] === 'string' ? params[1] : ''
+      const cdpParams = isRecord(params[2]) ? params[2] : undefined
+      if (source) model.onDebuggerEvent(source, cdpMethod, cdpParams)
     } else if (method === 'chrome.debugger.onDetach') {
-      model.onDebuggerDetach((params as [Debuggee])[0])
+      const source = readDebuggerSession(params[0])
+      if (source) model.onDebuggerDetach(source)
     } else if (method === 'chrome.tabs.onRemoved') {
-      model.onTabRemoved((params as [number])[0])
+      const tabId = params[0]
+      if (typeof tabId === 'number') model.onTabRemoved(tabId)
     }
   })
   let rejectDisconnected!: (error: Error) => void
@@ -149,8 +158,7 @@ export async function runPlaywrightScript({
         await model.enableAutoAttach()
         result = {}
       } else if (method === 'Target.closeTarget') {
-        const targetId =
-          params && typeof params === 'object' && 'targetId' in params ? params.targetId : undefined
+        const targetId = typeof params?.targetId === 'string' ? params.targetId : undefined
         result = await model.closeTarget(targetId)
       } else if (method === 'Target.getTargetInfo') {
         result = model.getTargetInfo(sessionId)

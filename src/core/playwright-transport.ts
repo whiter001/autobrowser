@@ -1,11 +1,13 @@
+import type { CDPArgs, CDPResult } from './playwright-cdp-types.js'
 import { createId } from './protocol.js'
+import { isRecord } from './record.js'
 import { createExtensionDisconnectedError } from './runtime-connection.js'
 import type { ErrorWithCode, ExtensionMetadata } from './runtime-types.js'
 import type { PlaywrightRunTransport } from './playwright-runner.js'
 
 interface PendingCdpRequest {
   runId: string
-  resolve: (value: unknown) => void
+  resolve: (value: CDPResult) => void
   reject: (error: Error) => void
 }
 
@@ -27,11 +29,11 @@ export function createPlaywrightTransportHub(
   const pending = new Map<string, PendingCdpRequest>()
   const eventListeners = new Map<
     string,
-    Set<(event: { method: string; params: unknown }) => void>
+    Set<(event: { method: string; params: CDPArgs }) => void>
   >()
   const disconnectListeners = new Map<string, Set<() => void>>()
 
-  function request(runId: string, message: Record<string, unknown>): Promise<unknown> {
+  function request(runId: string, message: Record<string, unknown>): Promise<CDPResult> {
     const socket = getSocket()
     if (!socket || socket.readyState !== WebSocket.OPEN) {
       return Promise.reject(createExtensionDisconnectedError())
@@ -62,7 +64,8 @@ export function createPlaywrightTransportHub(
       stop: async () => {
         await request(runId, { type: 'cdp.control', action: 'stop' })
       },
-      send: async (method, params) => await request(runId, { type: 'cdp.command', method, params }),
+      send: async (method, args) =>
+        await request(runId, { type: 'cdp.command', method, params: args }),
       onEvent(listener) {
         const listeners = eventListeners.get(runId) ?? new Set()
         listeners.add(listener)
@@ -100,7 +103,7 @@ export function createPlaywrightTransportHub(
         error.code = 'CDP_COMMAND_FAILED'
         item.reject(error)
       } else {
-        item.resolve(message.result)
+        item.resolve(isRecord(message.result) ? message.result : undefined)
       }
       return true
     }
@@ -110,7 +113,10 @@ export function createPlaywrightTransportHub(
       typeof message.method === 'string'
     ) {
       for (const listener of eventListeners.get(message.runId) ?? []) {
-        listener({ method: message.method, params: message.params })
+        listener({
+          method: message.method,
+          params: Array.isArray(message.params) ? message.params : [],
+        })
       }
       return true
     }

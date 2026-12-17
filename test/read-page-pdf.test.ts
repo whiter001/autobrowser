@@ -479,7 +479,7 @@ function createPdfHarness(options: PdfHarnessOptions = {}) {
   const browser: PdfBrowserApi = {
     executeScript: async (injection) => {
       injections.push({
-        target: injection.target as unknown as Record<string, unknown>,
+        target: injection.target,
         world: injection.world,
         args: injection.args,
       })
@@ -488,7 +488,7 @@ function createPdfHarness(options: PdfHarnessOptions = {}) {
     },
     executeScriptFiles: async (injection) => {
       fileInjections.push({
-        target: injection.target as unknown as Record<string, unknown>,
+        target: injection.target,
         files: injection.files,
       })
       if (options.filesError) throw options.filesError

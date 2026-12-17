@@ -44,7 +44,8 @@ export interface CollectItem extends Record<string, unknown> {
   _meta: CollectItemMeta
 }
 
-export interface CollectFailure {
+// 用 type alias 而不是 interface：对象类型别名带隐式索引签名，checkpoint 读取处可从 Record 单次断言为 CollectFailure。
+export type CollectFailure = {
   at: string
   page: number
   sourceUrl: string

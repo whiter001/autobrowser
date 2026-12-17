@@ -22,6 +22,8 @@ interface PdfViewerLike {
 interface PdfDocumentLike {
   numPages: number
   getPage(pageNumber: number): Promise<PdfPageLike>
+  /** pdf.js 文档与部分视图器的文档对象提供 destroy；没有时按未定义处理。 */
+  destroy?: () => Promise<void>
 }
 
 interface PdfPageLike {
@@ -80,10 +82,11 @@ interface PdfJsLibraryLike {
 export async function collectPdfViewerText(
   options: PdfCollectOptions,
 ): Promise<PdfViewerCollectResult> {
-  const scope = globalThis as unknown as {
+  type PdfViewerScope = typeof globalThis & {
     PDFViewerApplication?: PdfViewerLike
     pdfjsLib?: PdfJsLibraryLike
   }
+  const scope = globalThis as PdfViewerScope
   const viewer = scope.PDFViewerApplication
   const startedAt = Date.now()
   // executeScript 只注入函数本体，模块作用域不可见：默认值一律写字面量。
@@ -413,7 +416,7 @@ export async function collectPdfViewerText(
     // 只有原始字节路径会创建 loadingTask；视图器的文档由页面自己管理。
     if (loadingTask) {
       try {
-        const destroy = (document as unknown as { destroy?: () => Promise<void> }).destroy
+        const destroy = document.destroy
         if (typeof destroy === 'function') await destroy.call(document)
       } catch {
         // 文档已读出的文本不受销毁失败影响。
@@ -428,12 +431,9 @@ export async function collectPdfViewerText(
 }
 
 /** 注入脚本的目标：frameIds 与 documentIds 互斥，documentId 才能唯一定位 frame。 */
-interface PdfInjectionTarget {
-  tabId: number
-  frameIds?: number[]
-  documentIds?: string[]
-  allFrames?: boolean
-}
+type PdfInjectionTarget =
+  | { tabId: number; documentIds: string[]; frameIds?: undefined }
+  | { tabId: number; frameIds: number[]; documentIds?: undefined }
 
 export interface PdfInjectionResult<TResult = unknown> {
   frameId: number
@@ -488,21 +488,24 @@ export function createDefaultPdfBrowserApi(): PdfBrowserApi {
     executeScript: async <TArgs extends unknown[], TResult>(
       injection: PdfScriptInjection<TArgs, TResult>,
     ): Promise<PdfInjectionResult<TResult>[]> => {
-      const results = await chrome.scripting.executeScript(
-        injection as unknown as chrome.scripting.ScriptInjection<TArgs, TResult>,
-      )
-      return (results ?? []) as unknown as PdfInjectionResult<TResult>[]
+      const results = await chrome.scripting.executeScript({
+        target: injection.target,
+        world: injection.world,
+        func: injection.func,
+        args: injection.args,
+      })
+      return (results ?? []).map((entry) => ({ frameId: entry.frameId, result: entry.result }))
     },
     executeScriptFiles: async (injection) => {
       await chrome.scripting.executeScript({
         target: injection.target,
         world: injection.world,
         files: injection.files.map(extensionRelativePath),
-      } as unknown as chrome.scripting.ScriptInjection<[], unknown>)
+      })
     },
     getAllFrames: async (details) => {
       const frames = await chrome.webNavigation.getAllFrames(details)
-      return (frames ?? []) as unknown as PdfFrameInfo[]
+      return frames ?? []
     },
     getExtensionUrl: (relativePath) => chrome.runtime.getURL(relativePath),
   }
@@ -814,8 +817,9 @@ export function detectDocumentChange(
   previousUrl: string,
 ): boolean {
   if (frames.length === 0) return false
-  if (target.documentIds && target.documentIds.length > 0) {
-    return !frames.some((frame) => target.documentIds!.includes(frame.documentId))
+  const documentIds = target.documentIds
+  if (documentIds && documentIds.length > 0) {
+    return !frames.some((frame) => documentIds.includes(frame.documentId))
   }
   const topFrame = frames.find((frame) => frame.frameId === 0)
   if (!topFrame) return true

@@ -30,6 +30,7 @@ import { createPageInputDomain } from './background/page-input.js'
 import { recordCreatedTab } from './background/page-input-pointer.js'
 import { createPageObserveDomain } from './background/page-observe.js'
 import { createPlaywrightCdpBridge } from './background/playwright-cdp.js'
+import type { CDPResult } from '../src/core/playwright-cdp-types.js'
 import { createSessionDomain } from './background/session.js'
 import { createTracingDomain } from './background/tracing.js'
 import { createVideoDomain } from './background/video.js'
@@ -175,7 +176,7 @@ const playwrightCdp = createPlaywrightCdpBridge({
   getSocket: () => state.connection.socket,
   ensureDebuggerAttached: tabSessions.ensureAttached,
   sendDebuggerSessionCommand: async (target, method, params) =>
-    await debuggerSendCommand(target, method, params),
+    await debuggerSendCommand<CDPResult>(target, method, params),
   refreshInterceptors: network.refreshInterceptors,
 })
 

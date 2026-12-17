@@ -6,15 +6,21 @@ interface RecorderSession {
 
 const sessions = new Map<number, RecorderSession>()
 
+/** Chrome 的 tab 采集走 mandatory 约束，lib.dom 的 MediaTrackConstraints 没有这个成员。 */
+interface TabCaptureVideoConstraints extends MediaTrackConstraints {
+  mandatory?: { chromeMediaSource?: string; chromeMediaSourceId?: string }
+}
+
 async function startRecording(tabId: number, streamId: string): Promise<void> {
   if (sessions.has(tabId)) throw new Error('Recording is already active')
+  const videoConstraints: TabCaptureVideoConstraints = {
+    mandatory: {
+      chromeMediaSource: 'tab',
+      chromeMediaSourceId: streamId,
+    },
+  }
   const stream = await navigator.mediaDevices.getUserMedia({
-    video: {
-      mandatory: {
-        chromeMediaSource: 'tab',
-        chromeMediaSourceId: streamId,
-      },
-    } as unknown as MediaTrackConstraints,
+    video: videoConstraints,
     audio: false,
   })
   const mimeType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((type) =>
