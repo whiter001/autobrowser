@@ -1,4 +1,4 @@
-export interface ManagedTabDependencies {
+interface ManagedTabDependencies {
   createTab: (
     createProperties: chrome.tabs.CreateProperties,
   ) => Promise<chrome.tabs.Tab | undefined>

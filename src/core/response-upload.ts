@@ -2,13 +2,17 @@ import { mkdir, open, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { getStateDir } from './protocol.js'
 import { MAX_RESPONSE_BYTES, ResponseTransferError } from './response-transfer.js'
-import { readWithIdleTimeout, sha256File, writeAllAt } from './upload-common.js'
+import {
+  parseUploadContentRange,
+  readWithIdleTimeout,
+  sha256File,
+  writeAllAt,
+} from './upload-common.js'
 
 const RESPONSE_UPLOAD_IDLE_TIMEOUT_MS = 30_000
 const MAX_UPLOADS = 128
 const TRANSFER_ID_PATTERN = /^[A-Za-z0-9_-]{16,128}$/
 const SHA256_PATTERN = /^[a-f0-9]{64}$/
-const CONTENT_RANGE_PATTERN = /^bytes (\d+)-(\d+)\/(\d+)$/
 
 interface IncomingUpload {
   requestId: string
@@ -154,28 +158,21 @@ export class ResponseUploadStore {
         409,
         upload.receivedBytes,
       )
-    const match = CONTENT_RANGE_PATTERN.exec(contentRange || '')
-    if (!match) throw new ResponseUploadError('Invalid response Content-Range')
-    const start = Number(match[1])
-    const end = Number(match[2])
-    const total = Number(match[3])
-    if (
-      !Number.isSafeInteger(start) ||
-      !Number.isSafeInteger(end) ||
-      !Number.isSafeInteger(total) ||
-      start < 0 ||
-      end < start ||
-      end >= total ||
-      total !== upload.totalBytes
-    )
-      throw new ResponseUploadError('Invalid response byte range')
-    if (start !== upload.receivedBytes)
+    const range = parseUploadContentRange(contentRange, upload.totalBytes)
+    if (!range.ok) {
+      throw new ResponseUploadError(
+        range.code === 'content-range'
+          ? 'Invalid response Content-Range'
+          : 'Invalid response byte range',
+      )
+    }
+    if (range.start !== upload.receivedBytes)
       throw new ResponseUploadError(
         'Response upload offset does not match',
         409,
         upload.receivedBytes,
       )
-    const expectedBytes = end - start + 1
+    const expectedBytes = range.expectedBytes
     if (contentLength !== null && Number(contentLength) !== expectedBytes)
       throw new ResponseUploadError('Response Content-Length does not match its byte range')
     if (!body) throw new ResponseUploadError('Missing response upload body')
@@ -184,7 +181,7 @@ export class ResponseUploadStore {
     let file: Awaited<ReturnType<typeof open>> | undefined
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
     try {
-      file = await open(upload.filePath, start === 0 ? 'w' : 'r+', 0o600)
+      file = await open(upload.filePath, range.start === 0 ? 'w' : 'r+', 0o600)
       reader = body.getReader()
       let remaining = expectedBytes
       while (remaining > 0) {

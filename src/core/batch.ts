@@ -19,7 +19,7 @@ export interface BatchStep {
   skipRemainingOnFailure?: boolean
 }
 
-export interface NormalizeBatchStepOptions {
+interface NormalizeBatchStepOptions {
   /**
    * 兼容 CLI 旧行为：数组也按对象处理，随后因缺少 command 报 `missing command`；
    * 默认按扩展行为把数组视为非对象，报 `expected a command string or object`。
@@ -36,7 +36,7 @@ interface BatchStepObject {
   skipRemainingOnFailure?: unknown
 }
 
-export function normalizeBatchStepCondition(value: unknown, index: number): BatchStepCondition {
+function normalizeBatchStepCondition(value: unknown, index: number): BatchStepCondition {
   if (!isRecord(value)) {
     throw new Error(`invalid batch step ${index + 1}: when must be an object`)
   }

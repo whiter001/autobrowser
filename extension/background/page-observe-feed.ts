@@ -4,6 +4,7 @@ import {
   normalizeFeedCount,
   PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE,
   PAGE_CONTEXT_TEXT_HELPERS_SOURCE,
+  PAGE_CONTEXT_VISIBILITY_HELPERS_SOURCE,
 } from './page-observe-helpers.js'
 import { getPageEpoch, withFrameSelectorOptions } from './targeting.js'
 import type { FrameSelector, TabInput } from './types.js'
@@ -405,23 +406,10 @@ export function createFeedFeature({
 
 ${PAGE_CONTEXT_TEXT_HELPERS_SOURCE}
 ${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}
+${PAGE_CONTEXT_VISIBILITY_HELPERS_SOURCE}
 
         const normalize = (value) => collapseWhitespace(value || '').trim();
         const feedItemDedupeKey = ${feedItemDedupeKey.toString()};
-
-        const isVisible = (node) => {
-          if (!(node instanceof HTMLElement)) {
-            return false;
-          }
-
-          const rect = node.getBoundingClientRect();
-          if (rect.width <= 0 || rect.height <= 0) {
-            return false;
-          }
-
-          const style = node.ownerDocument.defaultView.getComputedStyle(node);
-          return style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity || '1') !== 0;
-        };
 
         const readText = (node) => normalize(node.querySelector("[data-testid='tweetText']")?.innerText || node.innerText || node.textContent || '');
 
@@ -470,7 +458,7 @@ ${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}
               break;
             }
 
-            if (!(node instanceof HTMLElement) || !isVisible(node)) {
+            if (!(node instanceof HTMLElement) || !isPageContextVisible(node)) {
               continue;
             }
 

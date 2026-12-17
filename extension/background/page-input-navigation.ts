@@ -450,6 +450,58 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     return false
   }
 
+  function dispatchNoteOf(dispatch: { dispatchTimedOut: boolean; usedTabsApi: boolean }) {
+    return {
+      ...(dispatch.dispatchTimedOut ? { dispatchTimedOut: true } : {}),
+      ...(dispatch.usedTabsApi ? { dispatchChannel: 'tabs' } : {}),
+    }
+  }
+
+  /** 等导航 commit；只有 relay deadline 才降级为未提交，其它取消/错误原样抛出。 */
+  async function awaitNavigationCommit(
+    tab: { id: number },
+    dispatch: { usedTabsApi: boolean },
+    commitTimeoutMs: number,
+    baselineEpoch: number,
+    requestedUrl: string | undefined,
+    previousUrl: string | undefined,
+    context: CommandExecutionContext | undefined,
+  ): Promise<{ commit: boolean; commitDeadlineStop: boolean }> {
+    let commit: boolean
+    let commitDeadlineStop = false
+    try {
+      commit = dispatch.usedTabsApi
+        ? await waitForTabsApiCommit(tab.id, commitTimeoutMs, requestedUrl, previousUrl, context)
+        : await waitForNavigationCommit(tab.id, baselineEpoch, commitTimeoutMs, context)
+    } catch (error) {
+      if (!isRelayDeadlineStop(error, context)) throw error
+      commit = false
+      commitDeadlineStop = true
+    }
+    if (!commitDeadlineStop) context?.throwIfCancelled()
+    return { commit, commitDeadlineStop }
+  }
+
+  /** 等页面稳定；relay deadline 降级为 unsettled，并标记给调用方跳过后置取消检查。 */
+  async function awaitPageSettled(
+    tabId: number,
+    options: WaitForPageSettledOptions & { commandContext?: CommandExecutionContext },
+    context: CommandExecutionContext | undefined,
+  ): Promise<{
+    settle: Awaited<ReturnType<typeof waitForPageSettled>>
+    settleDeadlineStop: boolean
+  }> {
+    try {
+      return { settle: await waitForPageSettled(tabId, options), settleDeadlineStop: false }
+    } catch (error) {
+      if (!isRelayDeadlineStop(error, context)) throw error
+      return {
+        settle: { settled: false, settleReason: 'relay deadline reached' },
+        settleDeadlineStop: true,
+      }
+    }
+  }
+
   function isHashOnlyNavigation(previousUrl: string | undefined, requestedUrl: string): boolean {
     if (!previousUrl) return false
     try {
@@ -526,10 +578,7 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       context,
     )
     // 指令没回执时不改写 outcome，只在结果里留痕，避免把"可能已导航"伪装成"没发出去"
-    const dispatchNote = {
-      ...(dispatch.dispatchTimedOut ? { dispatchTimedOut: true } : {}),
-      ...(dispatch.usedTabsApi ? { dispatchChannel: 'tabs' } : {}),
-    }
+    const dispatchNote = dispatchNoteOf(dispatch)
     // --wait false 恢复旧的"发完即返回"行为
     if (waitUntil === 'none') {
       context?.throwIfCancelled()
@@ -544,18 +593,15 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     }
 
     // 先等导航 commit 再判稳定，避免旧 document 存活期间把旧页误判成新页面已加载
-    let commit: boolean
-    let commitDeadlineStop = false
-    try {
-      commit = dispatch.usedTabsApi
-        ? await waitForTabsApiCommit(tab.id, commitTimeoutMs, url, tab.url, context)
-        : await waitForNavigationCommit(tab.id, baselineEpoch, commitTimeoutMs, context)
-    } catch (error) {
-      if (!isRelayDeadlineStop(error, context)) throw error
-      commit = false
-      commitDeadlineStop = true
-    }
-    if (!commitDeadlineStop) context?.throwIfCancelled()
+    const { commit, commitDeadlineStop } = await awaitNavigationCommit(
+      tab,
+      dispatch,
+      commitTimeoutMs,
+      baselineEpoch,
+      url,
+      tab.url,
+      context,
+    )
     if (!commit) {
       const observed = commitDeadlineStop ? null : await getTargetTab(tab.id).catch(() => null)
       if (!commitDeadlineStop) context?.throwIfCancelled()
@@ -622,20 +668,16 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         settleReason: 'relay deadline reached',
       }
     }
-    let settle: Awaited<ReturnType<typeof waitForPageSettled>>
-    let settleDeadlineStop = false
-    try {
-      settle = await waitForPageSettled(tab.id, {
+    const { settle, settleDeadlineStop } = await awaitPageSettled(
+      tab.id,
+      {
         timeoutMs: settleTimeoutMs,
         waitUntil,
         domQuietMs: options.domQuietMs,
         commandContext: context,
-      })
-    } catch (error) {
-      if (!isRelayDeadlineStop(error, context)) throw error
-      settle = { settled: false, settleReason: 'relay deadline reached' }
-      settleDeadlineStop = true
-    }
+      },
+      context,
+    )
     const observed = await getTargetTab(tab.id).catch(() => null)
     if (!settleDeadlineStop) context?.throwIfCancelled()
     return {
@@ -782,10 +824,7 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       reloadTab ? async () => await reloadTab(tab.id) : undefined,
       context,
     )
-    const dispatchNote = {
-      ...(dispatch.dispatchTimedOut ? { dispatchTimedOut: true } : {}),
-      ...(dispatch.usedTabsApi ? { dispatchChannel: 'tabs' } : {}),
-    }
+    const dispatchNote = dispatchNoteOf(dispatch)
     // 与 navigateTo 同理：先等导航 commit（epoch 变化）再判稳定，避免旧文档误判
     if (waitUntil === 'none') {
       context?.throwIfCancelled()
@@ -796,18 +835,16 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         ...dispatchNote,
       }
     }
-    let commit: boolean
-    let commitDeadlineStop = false
-    try {
-      commit = dispatch.usedTabsApi
-        ? await waitForTabsApiCommit(tab.id, commitTimeoutMs, undefined, undefined, context)
-        : await waitForNavigationCommit(tab.id, baselineEpoch, commitTimeoutMs, context)
-    } catch (error) {
-      if (!isRelayDeadlineStop(error, context)) throw error
-      commit = false
-      commitDeadlineStop = true
-    }
-    if (!commitDeadlineStop) context?.throwIfCancelled()
+    // reload 没有目标地址，tabs 兜底只需确认加载态结束且 URL 发生变化。
+    const { commit, commitDeadlineStop } = await awaitNavigationCommit(
+      tab,
+      dispatch,
+      commitTimeoutMs,
+      baselineEpoch,
+      undefined,
+      undefined,
+      context,
+    )
     // 所有分支都回显实际观测到的 URL / epoch：调用方才能回答"刷新到底发生了没有"，
     // 而不是在 partial 之后盲目重发 reload。committed 把"没提交"和"提交了但没稳定"分开。
     const observed = commitDeadlineStop ? null : await getTargetTab(tab.id).catch(() => null)
@@ -855,19 +892,15 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         settleReason: 'relay deadline reached',
       }
     }
-    let settle: Awaited<ReturnType<typeof waitForPageSettled>>
-    let settleDeadlineStop = false
-    try {
-      settle = await waitForPageSettled(tab.id, {
+    const { settle, settleDeadlineStop } = await awaitPageSettled(
+      tab.id,
+      {
         timeoutMs: settleTimeoutMs,
         waitUntil,
         commandContext: context,
-      })
-    } catch (error) {
-      if (!isRelayDeadlineStop(error, context)) throw error
-      settle = { settled: false, settleReason: 'relay deadline reached' }
-      settleDeadlineStop = true
-    }
+      },
+      context,
+    )
     if (!settleDeadlineStop) context?.throwIfCancelled()
     return {
       reloaded: true,

@@ -123,6 +123,26 @@ export function createPageNameIndex(nodes: Iterable<Element>, coveredRoot?: obje
 // 先切 UTF-16 长度再编码，避免为巨型属性分配同样巨大的编码缓冲区。
 
 /**
+ * 判定节点是否可见：必须是 HTMLElement、有正尺寸，且样式未隐藏/透明。
+ * 通过 toString() 注入页面执行，必须自包含。
+ */
+export function isPageContextVisible(node: unknown): boolean {
+  if (!(node instanceof HTMLElement)) {
+    return false
+  }
+
+  const rect = node.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) {
+    return false
+  }
+
+  const style = node.ownerDocument.defaultView!.getComputedStyle(node)
+  return (
+    style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity || '1') !== 0
+  )
+}
+
+/**
  * 按 UTF-8 字节数截断文本（不是按字符数），用二分查找安全切点，
  * 避免把多字节字符切断成乱码。
  */

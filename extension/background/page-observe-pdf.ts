@@ -101,13 +101,27 @@ export async function collectPdfViewerText(
       : Number.POSITIVE_INFINITY
   const source = options?.source
 
-  const unavailable = (reason: string): PdfViewerCollectResult => ({
-    status: 'unavailable',
-    pages: 0,
-    pagesRead: 0,
-    text: '',
-    reason,
+  // 结果工厂只在函数体内定义，executeScript 只注入函数本体，页面里不需要模块作用域。
+  type PdfResultFields = Partial<
+    Pick<
+      PdfViewerCollectResult,
+      'pages' | 'pagesRead' | 'text' | 'truncated' | 'timedOut' | 'reason'
+    >
+  >
+  const result = (
+    status: ReadPagePdfStatus,
+    { pages = 0, pagesRead = 0, text = '', ...extras }: PdfResultFields = {},
+  ): PdfViewerCollectResult => ({
+    status,
+    pages,
+    pagesRead,
+    text,
+    ...extras,
   })
+  const unavailable = (reason: string, extras: PdfResultFields = {}): PdfViewerCollectResult =>
+    result('unavailable', { reason, ...extras })
+  const passwordProtected = (fields: PdfResultFields = {}): PdfViewerCollectResult =>
+    result('password', { ...fields, reason: 'the PDF is password protected' })
   const viewerUnreachable = (): PdfViewerCollectResult =>
     unavailable('PDFViewerApplication is not reachable in this frame')
   const isPasswordError = (error: unknown): boolean => {
@@ -127,13 +141,7 @@ export async function collectPdfViewerText(
 
     // 密码保护的 PDF 不会产出 pdfDocument，先判定可以省掉整个初始化等待。
     if (isPasswordRequired()) {
-      return {
-        status: 'password',
-        pages: 0,
-        pagesRead: 0,
-        text: '',
-        reason: 'the PDF is password protected',
-      }
+      return passwordProtected()
     }
 
     // 视图器已挂载但文档还没就绪时，最多等 initTimeoutMs；超时就按 loading 返回，
@@ -146,15 +154,11 @@ export async function collectPdfViewerText(
 
     if (!viewer.pdfDocument) {
       const passwordRequired = isPasswordRequired()
-      return {
-        status: passwordRequired ? 'password' : 'loading',
-        pages: 0,
-        pagesRead: 0,
-        text: '',
-        reason: passwordRequired
-          ? 'the PDF is password protected'
-          : 'the PDF document was not ready before the deadline',
-      }
+      return passwordRequired
+        ? passwordProtected()
+        : result('loading', {
+            reason: 'the PDF document was not ready before the deadline',
+          })
     }
     pdfDocument = viewer.pdfDocument
   } else if (source) {
@@ -194,13 +198,9 @@ export async function collectPdfViewerText(
       }
       const declaredLength = Number(response.headers.get('content-length'))
       if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
-        return {
-          status: 'too_large',
-          pages: 0,
-          pagesRead: 0,
-          text: '',
+        return result('too_large', {
           reason: `the PDF is larger than the ${maxBytes} byte download limit`,
-        }
+        })
       }
       if (!response.body) return unavailable('the PDF response has no body')
 
@@ -219,13 +219,9 @@ export async function collectPdfViewerText(
           } catch {
             // 取消失败不改变超限结论。
           }
-          return {
-            status: 'too_large',
-            pages: 0,
-            pagesRead: 0,
-            text: '',
+          return result('too_large', {
             reason: `the PDF stream exceeded the ${maxBytes} byte download limit`,
-          }
+          })
         }
         chunks.push(chunk)
       }
@@ -246,10 +242,9 @@ export async function collectPdfViewerText(
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       if (timedOut || (error instanceof Error && error.name === 'AbortError')) {
-        return {
-          ...unavailable('the PDF download did not finish before the deadline'),
+        return unavailable('the PDF download did not finish before the deadline', {
           timedOut: true,
-        }
+        })
       }
       return unavailable(`failed to download the PDF: ${message}`)
     } finally {
@@ -288,16 +283,10 @@ export async function collectPdfViewerText(
         // 清理失败不覆盖真正的解析错误。
       }
       if (isPasswordError(error)) {
-        return {
-          status: 'password',
-          pages: 0,
-          pagesRead: 0,
-          text: '',
-          reason: 'the PDF is password protected',
-        }
+        return passwordProtected()
       }
       if (/deadline/i.test(message)) {
-        return { ...unavailable(message), timedOut: true }
+        return unavailable(message, { timedOut: true })
       }
       return unavailable(`failed to parse the PDF: ${message}`)
     } finally {
@@ -311,13 +300,10 @@ export async function collectPdfViewerText(
   try {
     const totalPages = Number(document.numPages) || 0
     if (totalPages > maxPages) {
-      return {
-        status: 'too_large',
+      return result('too_large', {
         pages: totalPages,
-        pagesRead: 0,
-        text: '',
         reason: `the PDF has ${totalPages} pages, above the ${maxPages} page limit`,
-      }
+      })
     }
 
     const chunks: string[] = []
@@ -338,22 +324,15 @@ export async function collectPdfViewerText(
         page = await document.getPage(pageNumber)
       } catch (error) {
         if (isPasswordError(error)) {
-          return {
-            status: 'password',
-            pages: totalPages,
-            pagesRead,
-            text: chunks.join(''),
-            reason: 'the PDF is password protected',
-          }
+          return passwordProtected({ pages: totalPages, pagesRead, text: chunks.join('') })
         }
         const message = error instanceof Error ? error.message : String(error)
-        return {
-          status: 'unavailable',
+        return result('unavailable', {
           pages: totalPages,
           pagesRead,
           text: chunks.join(''),
           reason: `failed to read page ${pageNumber}: ${message}`,
-        }
+        })
       }
 
       let content: { items?: PdfTextItem[] }
@@ -361,22 +340,15 @@ export async function collectPdfViewerText(
         content = await page.getTextContent()
       } catch (error) {
         if (isPasswordError(error)) {
-          return {
-            status: 'password',
-            pages: totalPages,
-            pagesRead,
-            text: chunks.join(''),
-            reason: 'the PDF is password protected',
-          }
+          return passwordProtected({ pages: totalPages, pagesRead, text: chunks.join('') })
         }
         const message = error instanceof Error ? error.message : String(error)
-        return {
-          status: 'unavailable',
+        return result('unavailable', {
           pages: totalPages,
           pagesRead,
           text: chunks.join(''),
           reason: `failed to read the text layer of page ${pageNumber}: ${message}`,
-        }
+        })
       }
 
       let pageText = ''
@@ -403,15 +375,14 @@ export async function collectPdfViewerText(
 
     let text = chunks.join('')
     if (timedOut) {
-      return {
-        status: 'ok',
+      return result('ok', {
         pages: totalPages,
         pagesRead,
         text,
         truncated: true,
         timedOut: true,
         reason: 'the PDF read hit the command budget before all pages were read',
-      }
+      })
     }
     if (truncated) {
       // 截断不能切开代理对，否则落盘后会出现半个字符。
@@ -420,27 +391,24 @@ export async function collectPdfViewerText(
         const last = text.charCodeAt(text.length - 1)
         if (last >= 0xd800 && last <= 0xdbff) text = text.slice(0, text.length - 1)
       }
-      return {
-        status: 'ok',
+      return result('ok', {
         pages: totalPages,
         pagesRead,
         text,
         truncated: true,
         reason: 'the extracted PDF text exceeded the capture limit',
-      }
+      })
     }
 
     if (!hasText) {
-      return {
-        status: 'no_text',
+      return result('no_text', {
         pages: totalPages,
         pagesRead,
-        text: '',
         reason: 'the PDF has no text layer',
-      }
+      })
     }
 
-    return { status: 'ok', pages: totalPages, pagesRead, text }
+    return result('ok', { pages: totalPages, pagesRead, text })
   } finally {
     // 只有原始字节路径会创建 loadingTask；视图器的文档由页面自己管理。
     if (loadingTask) {
@@ -712,6 +680,14 @@ export function createPdfFeature({ browser }: PdfFeatureDependencies) {
     }
   }
 
+  const unavailableResult = (reason: string | undefined): PdfViewerCollectResult => ({
+    status: 'unavailable',
+    pages: 0,
+    pagesRead: 0,
+    text: '',
+    reason,
+  })
+
   /**
    * 原始字节回退。
    *
@@ -725,13 +701,7 @@ export function createPdfFeature({ browser }: PdfFeatureDependencies) {
   ): Promise<PdfViewerCollectResult> {
     const resolution = resolvePdfSourceUrl(frameUrl)
     if (!resolution.url) {
-      return {
-        status: 'unavailable',
-        pages: 0,
-        pagesRead: 0,
-        text: '',
-        reason: resolution.reason,
-      }
+      return unavailableResult(resolution.reason)
     }
 
     const files = [PDFJS_LIB_FILENAME, PDFJS_WORKER_FILENAME].map((name) =>
@@ -743,13 +713,7 @@ export function createPdfFeature({ browser }: PdfFeatureDependencies) {
       await browser.executeScriptFiles({ target, world: 'MAIN', files })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      return {
-        status: 'unavailable',
-        pages: 0,
-        pagesRead: 0,
-        text: '',
-        reason: `failed to inject pdf.js into the PDF frame: ${message}`,
-      }
+      return unavailableResult(`failed to inject pdf.js into the PDF frame: ${message}`)
     }
 
     try {
@@ -770,22 +734,10 @@ export function createPdfFeature({ browser }: PdfFeatureDependencies) {
       })
       const collected = results.find((entry) => Boolean(entry.result?.status))?.result
       if (collected) return collected
-      return {
-        status: 'unavailable',
-        pages: 0,
-        pagesRead: 0,
-        text: '',
-        reason: 'the PDF parser returned no result',
-      }
+      return unavailableResult('the PDF parser returned no result')
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      return {
-        status: 'unavailable',
-        pages: 0,
-        pagesRead: 0,
-        text: '',
-        reason: `failed to parse the PDF bytes: ${message}`,
-      }
+      return unavailableResult(`failed to parse the PDF bytes: ${message}`)
     }
   }
 
@@ -838,13 +790,7 @@ export function createPdfFeature({ browser }: PdfFeatureDependencies) {
       collected = await readRawPdfBytes(target, frameUrl, args)
     }
     if (!collected) {
-      collected = {
-        status: 'unavailable',
-        pages: 0,
-        pagesRead: 0,
-        text: '',
-        reason: 'the PDF viewer returned no result',
-      }
+      collected = unavailableResult('the PDF viewer returned no result')
     }
 
     const framesAfter = await listFrames(request.tabId)

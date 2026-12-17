@@ -167,8 +167,40 @@ function parseJsonValue(value: string): unknown {
   }
 }
 
+interface PaginationFields {
+  pageIdx?: number
+  pageSize?: number
+  limit?: number
+}
+
+/**
+ * 解析 --page-idx/--page 与 --page-size/--limit；命中后写入 target 并返回 true，
+ * 由调用方推进索引并 continue。
+ */
+function parsePaginationOption(
+  target: PaginationFields,
+  value: string,
+  next: string | undefined,
+): boolean {
+  if (value === '--page-idx' || value === '--page') {
+    target.pageIdx = parseNumberArg(next, 'page idx', { min: 0, integer: true })
+    return true
+  }
+  if (value === '--page-size' || value === '--limit') {
+    const size = parseNumberArg(next, value === '--limit' ? 'limit' : 'page size', {
+      min: 1,
+      max: value === '--limit' ? 100 : 200,
+      integer: true,
+    })
+    if (value === '--limit') target.limit = size
+    else target.pageSize = size
+    return true
+  }
+  return false
+}
+
 export function parseNetworkRequestsArgs(rest: string[]): Record<string, unknown> {
-  const result: Record<string, unknown> = {}
+  const result: Record<string, unknown> & PaginationFields = {}
   for (let index = 0; index < rest.length; index += 1) {
     const value = rest[index]
     if (value === '--filter') {
@@ -215,26 +247,13 @@ export function parseNetworkRequestsArgs(rest: string[]): Record<string, unknown
       continue
     }
 
-    if (value === '--page-idx' || value === '--page') {
-      result.pageIdx = parseNumberArg(rest[index + 1], 'page idx', { min: 0, integer: true })
+    if (parsePaginationOption(result, value, rest[index + 1])) {
       index += 1
       continue
     }
 
     if (value === '--all-tabs' || value === '--all-epochs' || value === '--include-details') {
       result[value.slice(2).replace(/-([a-z])/g, (_match, letter) => letter.toUpperCase())] = true
-      continue
-    }
-
-    if (value === '--page-size' || value === '--limit') {
-      const size = parseNumberArg(rest[index + 1], value === '--limit' ? 'limit' : 'page size', {
-        min: 1,
-        max: value === '--limit' ? 100 : 200,
-        integer: true,
-      })
-      if (value === '--limit') result.limit = size
-      else result.pageSize = size
-      index += 1
       continue
     }
 
@@ -483,9 +502,7 @@ export function parseConsoleArgs(rest: string[]): {
   allEpochs?: boolean
 } {
   let level: ConsoleLevel | null = null
-  let pageIdx: number | undefined
-  let pageSize: number | undefined
-  let limit: number | undefined
+  const pagination: PaginationFields = {}
   let cursor: string | undefined
   let action: 'list' | 'clear' | undefined
   let since: number | undefined
@@ -517,8 +534,7 @@ export function parseConsoleArgs(rest: string[]): {
       continue
     }
 
-    if (value === '--page-idx' || value === '--page') {
-      pageIdx = parseNumberArg(rest[index + 1], 'page idx', { min: 0, integer: true })
+    if (parsePaginationOption(pagination, value, rest[index + 1])) {
       index += 1
       continue
     }
@@ -531,18 +547,6 @@ export function parseConsoleArgs(rest: string[]): {
 
     if (value === '--all-epochs') {
       allEpochs = true
-      continue
-    }
-
-    if (value === '--page-size' || value === '--limit') {
-      const size = parseNumberArg(rest[index + 1], value === '--limit' ? 'limit' : 'page size', {
-        min: 1,
-        max: value === '--limit' ? 100 : 200,
-        integer: true,
-      })
-      if (value === '--limit') limit = size
-      else pageSize = size
-      index += 1
       continue
     }
 
@@ -567,9 +571,9 @@ export function parseConsoleArgs(rest: string[]): {
     ...(action ? { action } : {}),
     ...(since !== undefined ? { since } : {}),
     ...(allEpochs ? { allEpochs: true } : {}),
-    ...(pageIdx !== undefined ? { pageIdx } : {}),
-    ...(pageSize !== undefined ? { pageSize } : {}),
-    ...(limit !== undefined ? { limit } : {}),
+    ...(pagination.pageIdx !== undefined ? { pageIdx: pagination.pageIdx } : {}),
+    ...(pagination.pageSize !== undefined ? { pageSize: pagination.pageSize } : {}),
+    ...(pagination.limit !== undefined ? { limit: pagination.limit } : {}),
     ...(cursor !== undefined ? { cursor } : {}),
   }
 }
@@ -583,18 +587,8 @@ export function parsePaginationArgs(rest: string[]): {
   const result: ReturnType<typeof parsePaginationArgs> = {}
   for (let index = 0; index < rest.length; index += 1) {
     const value = rest[index]
-    if (value === '--page' || value === '--page-idx') {
-      result.pageIdx = parseNumberArg(rest[++index], 'page idx', { min: 0, integer: true })
-      continue
-    }
-    if (value === '--page-size' || value === '--limit') {
-      const size = parseNumberArg(rest[++index], value === '--limit' ? 'limit' : 'page size', {
-        min: 1,
-        max: value === '--limit' ? 100 : 200,
-        integer: true,
-      })
-      if (value === '--limit') result.limit = size
-      else result.pageSize = size
+    if (parsePaginationOption(result, value, rest[index + 1])) {
+      index += 1
       continue
     }
     if (value === '--cursor') {
@@ -660,18 +654,8 @@ export function parseCommandListArgs(rest: string[]): CommandListArgs {
       index += 1
       continue
     }
-    if (value === '--page' || value === '--page-idx') {
-      result.pageIdx = parseNumberArg(rest[++index], 'page idx', { min: 0, integer: true })
-      continue
-    }
-    if (value === '--page-size' || value === '--limit') {
-      const size = parseNumberArg(rest[++index], value === '--limit' ? 'limit' : 'page size', {
-        min: 1,
-        max: value === '--limit' ? 100 : 200,
-        integer: true,
-      })
-      if (value === '--limit') result.limit = size
-      else result.pageSize = size
+    if (parsePaginationOption(result, value, rest[index + 1])) {
+      index += 1
       continue
     }
     if (value === '--cursor') {

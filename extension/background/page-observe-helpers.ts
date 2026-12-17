@@ -4,6 +4,7 @@ import {
   collapseWhitespace,
   createPageNameIndex,
   getPageObservationState,
+  isPageContextVisible,
   parsePageContextElementRefIndex,
   splitWhitespaceTokens,
 } from './page-context-helpers.js'
@@ -115,9 +116,13 @@ export const PAGE_CONTEXT_TEXT_HELPERS_SOURCE = [
 
 export const PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE = buildDeepDomTraversalHelpersSource()
 
+/** 可见性判定单独成源，供只注入 text/deep-dom 的脚本（如 feed）按需拼接。 */
+export const PAGE_CONTEXT_VISIBILITY_HELPERS_SOURCE = isPageContextVisible.toString()
+
 export const PAGE_CONTEXT_FIND_HELPERS_SOURCE = [
   PAGE_CONTEXT_TEXT_HELPERS_SOURCE,
   PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE,
+  PAGE_CONTEXT_VISIBILITY_HELPERS_SOURCE,
   parsePageContextElementRefIndex.toString(),
   computeStableRefIndexes.toString(),
   getPageObservationState.toString(),

@@ -18,7 +18,7 @@ interface ExtensionEnabledResult {
 }
 
 /** 重载 autobrowser 自身时的异步回执；带 extension-id 重载其他扩展则等待禁用→启用完成。 */
-export type ExtensionReloadResult =
+type ExtensionReloadResult =
   | { reloading: true; reconnectExpected: true }
   | { id: string; reloaded: true; installType: 'development' }
 

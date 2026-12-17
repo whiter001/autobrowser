@@ -214,20 +214,6 @@ ${PAGE_CONTEXT_FIND_HELPERS_SOURCE}
             : normalizedCandidate.includes(normalizedNeedle);
         };
 
-        const isVisible = (node) => {
-          if (!(node instanceof HTMLElement)) {
-            return false;
-          }
-
-          const rect = node.getBoundingClientRect();
-          if (rect.width <= 0 || rect.height <= 0) {
-            return false;
-          }
-
-          const style = node.ownerDocument.defaultView.getComputedStyle(node);
-          return style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity || '1') !== 0;
-        };
-
         const isPassword = (node) => node instanceof HTMLInputElement && node.type.toLowerCase() === 'password';
         // 与 snapshot 一致：密码不参与名称或文本兜底，也不读取 value getter。
         const readValue = (node) => !isPassword(node) && typeof node.value === 'string' ? normalizeText(node.value) : '';
@@ -399,14 +385,14 @@ ${PAGE_CONTEXT_FIND_HELPERS_SOURCE}
         const uniqueCandidates = (selectors) => {
           const selector = selectors.join(',');
           if (!scopeRoot) {
-            return deepQuerySelectorAll(document, selector).filter(isVisible);
+            return deepQuerySelectorAll(document, selector).filter(isPageContextVisible);
           }
           const matches = deepQuerySelectorAll(scopeRoot, selector);
           const scopedMatches =
             scopeRoot instanceof HTMLElement && scopeRoot.matches(selector)
               ? [scopeRoot, ...matches]
               : matches;
-          return scopedMatches.filter(isVisible);
+          return scopedMatches.filter(isPageContextVisible);
         };
 
         const interactiveCandidates = uniqueCandidates([
@@ -421,13 +407,13 @@ ${PAGE_CONTEXT_FIND_HELPERS_SOURCE}
           antTreeNodeSelector,
         ]);
 
-        // 惰性计算：broadTextCandidates 需要逐节点 isVisible（强制同步布局），
+        // 惰性计算：broadTextCandidates 需要逐节点 isPageContextVisible（强制同步布局），
         // 只有 text 策略的兜底分支才真正用到
         let broadTextCandidates = null;
         const getBroadTextCandidates = () => {
           if (!broadTextCandidates) {
             broadTextCandidates = scopedElements().filter(
-              (node) => node instanceof HTMLElement && isVisible(node),
+              (node) => node instanceof HTMLElement && isPageContextVisible(node),
             );
           }
           return broadTextCandidates;

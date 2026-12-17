@@ -639,6 +639,36 @@ async function evaluateFinalGate(
 }
 
 /**
+ * 构造最终质量闸门的响应：通过时附 gate，失败时把 expect/actual 放进 details。
+ * suggestedAction 由调用方按评估的权威数据给出（v1 是 checkpoint.items，v2 是输出文件）。
+ */
+function finalGateResponse(
+  resultSummary: Record<string, unknown>,
+  evaluation: FinalQualityEvaluation,
+  expect: CollectFinalExpect,
+  suggestedAction: string,
+): CommandResponse {
+  if (!evaluation.ok) {
+    return {
+      ok: false,
+      error: {
+        code: QUALITY_GATE_FAILED,
+        message: `collect final quality gate failed: ${describeQualityFailures(evaluation.failures)}`,
+        retryable: false,
+        suggestedAction,
+        details: {
+          ...resultSummary,
+          expect,
+          actual: describeFinalQualityActual(evaluation),
+        },
+      },
+      result: { ...resultSummary, gate: evaluation },
+    }
+  }
+  return { ok: true, result: { ...resultSummary, gate: evaluation } }
+}
+
+/**
  * 采集完成后的收尾：跑最终闸门，通过才算成功。
  *
  * 最终闸门失败不改 completed、不重写输出：数据已经采完，失败的是"质量"而不是"采集"，
@@ -649,25 +679,7 @@ async function finishCollect(session: CollectSession): Promise<CommandResponse> 
   if (!expect) return { ok: true, result: summary(session) }
 
   const evaluation = await evaluateFinalGate(session.outputPath, expect)
-  const currentSummary = summary(session)
-  if (!evaluation.ok) {
-    return {
-      ok: false,
-      error: {
-        code: QUALITY_GATE_FAILED,
-        message: `collect final quality gate failed: ${describeQualityFailures(evaluation.failures)}`,
-        retryable: false,
-        suggestedAction: FINAL_GATE_ACTION_OUTPUT,
-        details: {
-          ...currentSummary,
-          expect,
-          actual: describeFinalQualityActual(evaluation),
-        },
-      },
-      result: { ...currentSummary, gate: evaluation },
-    }
-  }
-  return { ok: true, result: { ...currentSummary, gate: evaluation } }
+  return finalGateResponse(summary(session), evaluation, expect, FINAL_GATE_ACTION_OUTPUT)
 }
 
 async function executeCollect(
@@ -823,27 +835,16 @@ async function resumeCollect(
       const finalExpect = spec.expect?.final
       if (finalExpect) {
         const evaluation = evaluateFinalQuality(items, finalExpect)
-        if (!evaluation.ok) {
-          context.writeResult({
-            ok: false,
-            error: {
-              code: QUALITY_GATE_FAILED,
-              message: `collect final quality gate failed: ${describeQualityFailures(evaluation.failures)}`,
-              retryable: false,
-              // 建议必须指向 checkpoint.items：v1 评的不是输出文件。
-              suggestedAction: FINAL_GATE_ACTION_V1_CHECKPOINT,
-              details: {
-                ...completedResult,
-                expect: finalExpect,
-                actual: describeFinalQualityActual(evaluation),
-              },
-            },
-            result: { ...completedResult, gate: evaluation },
-          })
-          return 1
-        }
-        context.writeResult({ ok: true, result: { ...completedResult, gate: evaluation } })
-        return 0
+        context.writeResult(
+          finalGateResponse(
+            completedResult,
+            evaluation,
+            finalExpect,
+            // 建议必须指向 checkpoint.items：v1 评的不是输出文件。
+            FINAL_GATE_ACTION_V1_CHECKPOINT,
+          ),
+        )
+        return evaluation.ok ? 0 : 1
       }
       context.writeResult({ ok: true, result: completedResult })
       return 0
@@ -889,26 +890,10 @@ async function resumeCollect(
     const finalExpect = spec.expect?.final
     if (finalExpect) {
       const evaluation = await evaluateFinalGate(outputPath, finalExpect)
-      if (!evaluation.ok) {
-        context.writeResult({
-          ok: false,
-          error: {
-            code: QUALITY_GATE_FAILED,
-            message: `collect final quality gate failed: ${describeQualityFailures(evaluation.failures)}`,
-            retryable: false,
-            suggestedAction: FINAL_GATE_ACTION_OUTPUT,
-            details: {
-              ...completedResult,
-              expect: finalExpect,
-              actual: describeFinalQualityActual(evaluation),
-            },
-          },
-          result: { ...completedResult, gate: evaluation },
-        })
-        return 1
-      }
-      context.writeResult({ ok: true, result: { ...completedResult, gate: evaluation } })
-      return 0
+      context.writeResult(
+        finalGateResponse(completedResult, evaluation, finalExpect, FINAL_GATE_ACTION_OUTPUT),
+      )
+      return evaluation.ok ? 0 : 1
     }
     context.writeResult({ ok: true, result: completedResult })
     return 0

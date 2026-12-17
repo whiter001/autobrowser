@@ -9,11 +9,14 @@ import {
   FILE_UPLOAD_IDLE_TIMEOUT_MS,
   MAX_FILE_UPLOAD_BYTES,
 } from './file-transfer.js'
-import { readWithIdleTimeout, sha256File, writeAllAt } from './upload-common.js'
+import {
+  parseUploadContentRange,
+  readWithIdleTimeout,
+  sha256File,
+  writeAllAt,
+} from './upload-common.js'
 
 const MAX_FILE_UPLOADS = 128
-
-const CONTENT_RANGE_PATTERN = /^bytes (\d+)-(\d+)\/(\d+)$/
 
 export interface FileUploadProgress {
   requestId: string
@@ -208,23 +211,11 @@ export class FileUploadStore {
           upload.receivedBytes += payload.byteLength
         } else {
           let remaining = expectedBytes
-          while (remaining > 0) {
+          const throwIfReleased = () => {
             if (upload.released) throw new FileUploadError('File upload was cancelled', 404)
-            let next: Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>>
-            try {
-              next = await readWithIdleTimeout(
-                reader,
-                this.idleTimeoutMs,
-                () => new FileUploadError('File upload made no progress', 408),
-              )
-            } catch (error) {
-              throw transferError(error, 408)
-            }
-            if (next.done) throw new FileUploadError('File upload body ended early', 408)
-            const chunk = next.value
-            if (!chunk.byteLength) continue
-            if (chunk.byteLength > remaining)
-              throw new FileUploadError('File upload exceeds its declared byte range')
+          }
+          while (remaining > 0) {
+            const chunk = await this.readChunk(reader, remaining, throwIfReleased)
             await writeAllAt(
               file,
               chunk,
@@ -280,14 +271,17 @@ export class FileUploadStore {
     }
   }
 
-  /** 收齐一段请求体再交出去校验；超长或提前结束都会直接失败 */
-  private async readSegment(
+  /**
+   * 读一个非空 chunk；空闲超时按 408 包装，提前结束与超长按声明字节数拒绝。
+   * 空 chunk 会被跳过，beforeRead 在每次底层读取前调用（write 用它维持每轮 released 检查）。
+   */
+  private async readChunk(
     reader: ReadableStreamDefaultReader<Uint8Array>,
-    expectedBytes: number,
+    maxBytes: number,
+    beforeRead?: () => void,
   ): Promise<Uint8Array> {
-    const parts: Uint8Array[] = []
-    let size = 0
-    while (size < expectedBytes) {
+    for (;;) {
+      beforeRead?.()
       let next: Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>>
       try {
         next = await readWithIdleTimeout(
@@ -301,8 +295,21 @@ export class FileUploadStore {
       if (next.done) throw new FileUploadError('File upload body ended early', 408)
       const chunk = next.value
       if (!chunk.byteLength) continue
-      if (chunk.byteLength > expectedBytes - size)
+      if (chunk.byteLength > maxBytes)
         throw new FileUploadError('File upload exceeds its declared byte range')
+      return chunk
+    }
+  }
+
+  /** 收齐一段请求体再交出去校验；超长或提前结束都会直接失败 */
+  private async readSegment(
+    reader: ReadableStreamDefaultReader<Uint8Array>,
+    expectedBytes: number,
+  ): Promise<Uint8Array> {
+    const parts: Uint8Array[] = []
+    let size = 0
+    while (size < expectedBytes) {
+      const chunk = await this.readChunk(reader, expectedBytes - size)
       parts.push(chunk)
       size += chunk.byteLength
     }
@@ -357,22 +364,15 @@ function resolveExpectedBytes(upload: IncomingFileUpload, contentRange: string |
       throw new FileUploadError('Invalid file Content-Range', 400, upload.receivedBytes)
     return 0
   }
-  const match = CONTENT_RANGE_PATTERN.exec(contentRange || '')
-  if (!match) throw new FileUploadError('Invalid file Content-Range', 400, upload.receivedBytes)
-  const start = Number(match[1])
-  const end = Number(match[2])
-  const total = Number(match[3])
-  if (
-    !Number.isSafeInteger(start) ||
-    !Number.isSafeInteger(end) ||
-    !Number.isSafeInteger(total) ||
-    start < 0 ||
-    end < start ||
-    end >= total ||
-    total !== upload.totalBytes
-  )
-    throw new FileUploadError('Invalid file byte range', 400, upload.receivedBytes)
-  if (start !== upload.receivedBytes)
+  const range = parseUploadContentRange(contentRange, upload.totalBytes)
+  if (!range.ok) {
+    throw new FileUploadError(
+      range.code === 'content-range' ? 'Invalid file Content-Range' : 'Invalid file byte range',
+      400,
+      upload.receivedBytes,
+    )
+  }
+  if (range.start !== upload.receivedBytes)
     throw new FileUploadError('File upload offset does not match', 409, upload.receivedBytes)
-  return end - start + 1
+  return range.expectedBytes
 }
