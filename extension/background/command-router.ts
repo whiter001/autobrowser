@@ -19,7 +19,13 @@ import { createNetworkCommandHandler } from './command-router-network.js'
 import { createSessionCommandHandler } from './command-router-session.js'
 import { createTabsCommandHandler } from './command-router-tabs.js'
 import { createWorkspaceManager } from './workspaces.js'
-import type { CommandRunScope } from './command-router-context.js'
+import {
+  readNumberArg,
+  readOptionalNumberArg,
+  readStringArg,
+  readTabInputArg,
+  type CommandRunScope,
+} from './command-router-context.js'
 import { getCommandRequestBudgetMs } from '../../src/core/command-budget.js'
 import {
   commandSupportsTabTargetForAction,
@@ -215,28 +221,6 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
 
   function cancelTrackedCommand(id: string): boolean {
     return commandQueue.cancel(id)
-  }
-
-  function readStringArg(args: CommandArgs, key: string, fallback = ''): string {
-    const value = args[key]
-    return typeof value === 'string' ? value : fallback
-  }
-
-  function readNumberArg(args: CommandArgs, key: string, fallback = 0): number {
-    const value = args[key]
-    return typeof value === 'number' && Number.isFinite(value) ? value : fallback
-  }
-
-  function readOptionalNumberArg(args: CommandArgs, key: string): number | undefined {
-    const value = args[key]
-    return typeof value === 'number' && Number.isFinite(value) ? value : undefined
-  }
-
-  function readTabInputArg(args: CommandArgs, key: string): TabInput {
-    const value = args[key]
-    return typeof value === 'number' || typeof value === 'string' || value == null
-      ? value
-      : undefined
   }
 
   function readFrameSelectorArg(args: CommandArgs, key: string): FrameSelector {

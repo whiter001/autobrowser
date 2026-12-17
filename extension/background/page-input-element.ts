@@ -4,7 +4,7 @@ import type { CommandExecutionContext } from './command-queue.js'
 import type { FrameSelector, TabInput } from './types.js'
 import type { ElementActionResult, FillFormField, PageInputContext } from './page-input-context.js'
 import { createElementNotFoundError, FILL_VALUE_HELPER_SOURCE } from './page-input-helpers.js'
-import { PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE } from './page-input-context.js'
+import { PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE } from './deep-dom.js'
 import { MONACO_INPUT_HELPER_SOURCE } from './page-input-monaco.js'
 
 // 元素读取与填写：属性读取、状态判定、焦点/选中/勾选、填充与滚动

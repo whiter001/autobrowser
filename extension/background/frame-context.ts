@@ -3,7 +3,7 @@ import {
   formatAgentFrameRef,
   resolveAgentFrameSelector,
 } from '../../src/core/agent-handles.js'
-import { buildDeepDomTraversalHelpersSource } from './deep-dom.js'
+import { PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE } from './deep-dom.js'
 import { unwrapEvaluationResult } from './page-evaluation.js'
 import { assertFreshFrameRef, getPageEpoch, resolveEffectiveFrameSelector } from './targeting.js'
 import type {
@@ -18,7 +18,6 @@ import type {
 } from './types.js'
 
 const FRAME_WORLD_NAME = 'autobrowser-frame'
-const PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE = buildDeepDomTraversalHelpersSource()
 
 interface FrameTargetEvaluation {
   refValue: string | null

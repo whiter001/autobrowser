@@ -422,3 +422,6 @@ export function buildDeepDomTraversalHelpersSource(): string {
     isDeepActiveElement.toString(),
   ].join('\n\n')
 }
+
+/** 注入页面的深度遍历 helper 源码：多处注入点共用同一份，避免各建一份漂移。 */
+export const PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE = buildDeepDomTraversalHelpersSource()

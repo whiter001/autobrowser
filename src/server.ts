@@ -5,6 +5,7 @@ import { ResponseUploadError } from './core/response-upload.js'
 import { FileUploadError } from './core/file-upload.js'
 import { errorRetryable } from './core/tool-error.js'
 import { describeErrorCode } from './core/error-actions.js'
+import type { ErrorWithCode } from './core/runtime-types.js'
 
 function escapeHtml(value: string): string {
   return String(value)
@@ -252,13 +253,6 @@ interface RelaySocketData {
   extensionId: string | null
   userAgent: string | null
   version: string | null
-}
-
-interface ErrorWithCode extends Error {
-  code?: string
-  retryable?: boolean
-  details?: unknown
-  suggestedAction?: string
 }
 
 function readBearerToken(request: Request): string {

@@ -1,9 +1,9 @@
 import { getFeedAdapterCandidates, serializeFeedAdapters } from './feed-adapters.js'
 import type { FeedDomNode, FeedDomQueryNode, FeedDomSelectorNode } from './feed-types.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
+import { PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE } from './deep-dom.js'
 import {
   normalizeFeedCount,
-  PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE,
   PAGE_CONTEXT_TEXT_HELPERS_SOURCE,
   PAGE_CONTEXT_VISIBILITY_HELPERS_SOURCE,
 } from './page-observe-helpers.js'

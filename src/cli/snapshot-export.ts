@@ -1,4 +1,4 @@
-import { isRecord } from './client.js'
+import { normalizePageEpoch, toRecord } from './export-common.js'
 
 interface SnapshotJsonlExportResult {
   content: string
@@ -39,14 +39,6 @@ function inferMatchStrategy(record: Record<string, unknown>, kind: string): stri
   }
 
   return 'tag'
-}
-
-function normalizePageEpoch(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : null
-}
-
-function toRecord(value: unknown): Record<string, unknown> | null {
-  return isRecord(value) ? (value as Record<string, unknown>) : null
 }
 
 function appendSnapshotGroupRecords(

@@ -87,6 +87,14 @@ export function readSavedStateArg(args: CommandArgs, key: string): SavedStateDat
 }
 
 /**
+ * 读取 tab 目标参数；数字与字符串都算合法，null/undefined 表示未指定。
+ */
+export function readTabInputArg(args: CommandArgs, key: string): TabInput {
+  const value = args[key]
+  return typeof value === 'number' || typeof value === 'string' || value == null ? value : undefined
+}
+
+/**
  * 单次命令执行的共享上下文：把命令级只读参数一次性算好后交给各域 handler，
  * 这样拆出去的域不再反向依赖路由器，也不会各自重复读参数导致口径漂移。
  */

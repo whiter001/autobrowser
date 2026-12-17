@@ -2,7 +2,7 @@ import { createElementNotFoundError } from './page-input-helpers.js'
 import type { CommandExecutionContext } from './command-queue.js'
 import { isDeadlineExceeded } from './operation-context.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
-import { PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE } from './page-observe-helpers.js'
+import { PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE } from './deep-dom.js'
 import { resolveEffectiveFrameSelector, withFrameSelectorOptions } from './targeting.js'
 import type { FrameSelector, ScreenshotCaptureOptions, TabInput } from './types.js'
 

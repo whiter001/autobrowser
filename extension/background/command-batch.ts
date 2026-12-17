@@ -6,6 +6,7 @@ import {
 import { isRecord } from '../../src/core/record.js'
 import { serializeCommandFailure, type SerializedCommandError } from './errors.js'
 import type { CommandExecutionContext } from './command-queue.js'
+import { readBooleanArg, readNumberArg } from './command-router-context.js'
 import type { CommandArgs, ErrorWithCode } from './types.js'
 
 /** batch 步骤的条件：引用前置步骤的结果，再按 path/谓词匹配 */
@@ -56,16 +57,6 @@ type BatchCommandExecutor = (
     context?: CommandExecutionContext
   },
 ) => Promise<unknown>
-
-function readBooleanArg(args: CommandArgs, key: string, fallback = false): boolean {
-  const value = args[key]
-  return typeof value === 'boolean' ? value : fallback
-}
-
-function readNumberArg(args: CommandArgs, key: string, fallback = 0): number {
-  const value = args[key]
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
-}
 
 /**
  * batch 命令处理器：步骤的规范化、条件求值、重试与汇总都收敛在这里，

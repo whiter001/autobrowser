@@ -1,6 +1,7 @@
 import { getOrCreateTabHandle, getPageEpoch, resolveEffectiveFrameSelector } from './targeting.js'
 import { commandSupportsTabTarget } from '../../src/core/command-spec.js'
 import { isRecord } from '../../src/core/record.js'
+import { readTabInputArg } from './command-router-context.js'
 import type {
   CommandArgs,
   CommandMeta,
@@ -13,12 +14,6 @@ import type {
 interface CommandMetaDependencies {
   state: ExtensionState
   getTargetTab: GetTargetTab
-}
-
-/** 读取 tab 目标参数；与路由器的 readTabInputArg 保持同一口径 */
-function readTabInputArg(args: CommandArgs, key: string): TabInput {
-  const value = args[key]
-  return typeof value === 'number' || typeof value === 'string' || value == null ? value : undefined
 }
 
 /**

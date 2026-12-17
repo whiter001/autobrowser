@@ -1,4 +1,4 @@
-import { buildDeepDomTraversalHelpersSource } from './deep-dom.js'
+import { PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE } from './deep-dom.js'
 import type {
   EvaluateInTabContext,
   EvaluateInTabContextOptions,
@@ -41,9 +41,6 @@ export interface PageInputDependencies {
   updateTab?: (tabId: number, url: string) => Promise<unknown>
   reloadTab?: (tabId: number) => Promise<void>
 }
-
-// 页面表达式前统一注入的深 DOM 遍历 helper 源码
-export const PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE = buildDeepDomTraversalHelpersSource()
 
 // 各子域命令（导航 / eval / 元素 / 键鼠）共享的上下文：
 // 依赖、页面求值入口和等待工具都从这里注入，子模块之间只通过参数互相依赖，不互相 import

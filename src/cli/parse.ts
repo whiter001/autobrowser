@@ -1,6 +1,7 @@
 import { parseSearchQueryRegex } from '../core/search.js'
 import { stripBom } from '../core/text.js'
 import { optionHintSuffix } from './option-hints.js'
+import type { MockResponseOptions } from '../core/mock-response.js'
 
 // 参数白名单只用于"报错时给最近邻"，不参与校验本身
 const NETWORK_REQUEST_OPTIONS = [
@@ -351,16 +352,12 @@ export function parseNetworkHarStartArgs(rest: string[]): NetworkHarStartArgs {
   return result
 }
 
-interface NetworkRouteArgs {
+interface NetworkRouteArgs extends MockResponseOptions {
   url: string
   abort: boolean
   body?: unknown
   /** 响应体 JSON 的文件路径；实际读取在命令层完成，解析层保持同步与无 I/O */
   bodyFile?: string
-  status?: number
-  contentType?: string
-  headers?: Record<string, string>
-  removeHeaders?: string[]
 }
 
 export function parseNetworkRouteArgs(rest: string[]): NetworkRouteArgs {

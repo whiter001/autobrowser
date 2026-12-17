@@ -1,10 +1,8 @@
 import { createToolError } from '../../src/core/tool-error.js'
 import { escapeRegExp } from '../../src/core/text.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
-import {
-  PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE,
-  PAGE_CONTEXT_TEXT_HELPERS_SOURCE,
-} from './page-observe-helpers.js'
+import { PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE } from './deep-dom.js'
+import { PAGE_CONTEXT_TEXT_HELPERS_SOURCE } from './page-observe-helpers.js'
 import { withFrameSelectorOptions } from './targeting.js'
 import type { FrameSelector, TabInput } from './types.js'
 

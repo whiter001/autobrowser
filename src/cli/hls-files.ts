@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { createReadStream, type Dirent } from 'node:fs'
+import type { Dirent } from 'node:fs'
 import {
   constants,
   copyFile,
@@ -14,6 +14,7 @@ import {
 } from 'node:fs/promises'
 import path from 'node:path'
 import { HlsDownloadError } from './hls-error.js'
+import { sha256File } from '../core/upload-common.js'
 
 export const CHECKPOINT_VERSION = 1
 
@@ -46,15 +47,6 @@ export async function fileExists(filePath: string): Promise<boolean> {
   } catch {
     return false
   }
-}
-
-export async function sha256File(filePath: string): Promise<string> {
-  const hash = createHash('sha256')
-  const stream = createReadStream(filePath)
-  for await (const chunk of stream) {
-    hash.update(chunk as Buffer)
-  }
-  return hash.digest('hex')
 }
 
 export async function findDuplicateBookBySha256(

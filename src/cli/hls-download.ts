@@ -19,11 +19,11 @@ import {
   loadCheckpoint,
   readHead,
   removeTempFiles,
-  sha256File,
   shortHash,
   type CheckpointEntry,
   type CheckpointFile,
 } from './hls-files.js'
+import { sha256File } from '../core/upload-common.js'
 import {
   buildLocalPlaylist,
   createDefaultToolRunner,

@@ -6,15 +6,12 @@ import {
   readStringArrayArg,
   type CommandRunScope,
 } from './command-router-context.js'
+import type { MockResponseOptions } from '../../src/core/mock-response.js'
 import type { CommandArgs, ExtensionState, TabInput } from './types.js'
 
-interface NetworkRouteCommandOptions {
+interface NetworkRouteCommandOptions extends MockResponseOptions {
   abort?: boolean
   body?: unknown
-  status?: number
-  contentType?: string
-  headers?: Record<string, string>
-  removeHeaders?: string[]
 }
 
 export interface NetworkDomain {

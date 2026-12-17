@@ -1,4 +1,4 @@
-import { isRecord } from './client.js'
+import { normalizePageEpoch, toRecord } from './export-common.js'
 
 interface SnapshotFieldJsonlExportResult {
   content: string
@@ -12,14 +12,6 @@ export interface SnapshotFieldSelection {
 interface FieldSource {
   kind: 'snapshot'
   ref: string | null
-}
-
-function normalizePageEpoch(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : null
-}
-
-function toRecord(value: unknown): Record<string, unknown> | null {
-  return isRecord(value) ? (value as Record<string, unknown>) : null
 }
 
 function appendFieldRecord(

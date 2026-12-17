@@ -7,6 +7,7 @@ import type {
   TabInput,
 } from './types.js'
 import { compareHarRecords } from '../../src/core/har.js'
+import type { MockResponseOptions } from '../../src/core/mock-response.js'
 import { paginateList } from './pagination.js'
 import { getPageEpoch } from './targeting.js'
 import { buildHar, buildHarEntry } from './network-har.js'
@@ -78,13 +79,9 @@ interface FetchRequestPausedParams {
   timestamp?: number
 }
 
-interface NetworkRouteOptions {
+interface NetworkRouteOptions extends MockResponseOptions {
   abort?: boolean
   body?: unknown
-  status?: number
-  contentType?: string
-  headers?: Record<string, string>
-  removeHeaders?: string[]
 }
 
 /**

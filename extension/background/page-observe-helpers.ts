@@ -1,4 +1,4 @@
-import { buildDeepDomTraversalHelpersSource } from './deep-dom.js'
+import { PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE } from './deep-dom.js'
 import {
   boundPageText,
   collapseWhitespace,
@@ -113,8 +113,6 @@ export const PAGE_CONTEXT_TEXT_HELPERS_SOURCE = [
   collapseWhitespace.toString(),
   splitWhitespaceTokens.toString(),
 ].join('\n')
-
-export const PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE = buildDeepDomTraversalHelpersSource()
 
 /** 可见性判定单独成源，供只注入 text/deep-dom 的脚本（如 feed）按需拼接。 */
 export const PAGE_CONTEXT_VISIBILITY_HELPERS_SOURCE = isPageContextVisible.toString()

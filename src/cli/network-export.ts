@@ -1,4 +1,5 @@
 import { isRecord } from './client.js'
+import { normalizePageEpoch, toRecord } from './export-common.js'
 
 interface NetworkRequestsJsonlExportResult {
   content: string
@@ -92,14 +93,6 @@ function normalizeBodyPreview(value: unknown): string | null {
   }
 
   return value
-}
-
-function normalizePageEpoch(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : null
-}
-
-function toRecord(value: unknown): Record<string, unknown> | null {
-  return isRecord(value) ? (value as Record<string, unknown>) : null
 }
 
 export function buildNetworkRequestsJsonl(
