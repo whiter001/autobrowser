@@ -18,11 +18,7 @@ import {
   type ReadPageStopReason,
   type ReadPageStrategy,
 } from '../../src/core/read-page.js'
-import {
-  createDefaultPdfBrowserApi,
-  createPdfFeature,
-  type PdfBrowserApi,
-} from './page-observe-pdf.js'
+import { createDefaultPdfBrowserApi, createPdfFeature } from './page-observe-pdf.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
 import { createCodedError } from './errors.js'
 import { getPageEpoch, withFrameSelectorOptions } from './targeting.js'
@@ -418,10 +414,7 @@ function createReadPageMaxCharsError(maxChars: number): ErrorWithCode {
   return error
 }
 
-export interface ReadPageFeatureDependencies extends PageObserveDependencies {
-  /** 浏览器 API 封装；测试可以注入假实现。 */
-  pdfBrowser?: PdfBrowserApi
-}
+export type ReadPageFeatureDependencies = PageObserveDependencies
 
 /**
  * 创建长文读取域：DOM 滚动扫描 + PDF 文本抽取 + 可续读的观察缓存。

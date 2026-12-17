@@ -12,8 +12,8 @@ import { buildHarEntry } from './network-har.js'
 import { createBodyFetcher } from './network-body.js'
 import { createHarCaptureController } from './network-capture.js'
 import {
+  buildNetworkRequestList,
   getNetworkRequestById,
-  matchesNetworkRequestFilters,
   summarizeNetworkRequest,
 } from './network-records.js'
 import { storageLocalGetOrEmpty, storageLocalSetIfAvailable } from './chrome.js'
@@ -155,101 +155,7 @@ export function createNetworkDomain({
   }
 
   function listRequests(filters: Record<string, unknown> = {}): Record<string, unknown> {
-    const filtered = state.network.requests.filter((record) =>
-      matchesNetworkRequestFilters(record, filters),
-    )
-    // newest 只在过滤之后反转，未排序时保持记录写入顺序（oldest）；不改动源数组
-    const requests = filters.sort === 'newest' ? [...filtered].reverse() : filtered
-    const summarized = requests.map((record) =>
-      summarizeNetworkRequest(record, filters.includeDetails === true),
-    )
-    // 分页作用在过滤/摘要之后；越界 pageIdx 回退第一页并带 invalidPage 标记
-    const { pageIdx, pageSize, limit, cursor, ...queryKey } = filters
-    const { items, pagination } = paginateList(
-      summarized,
-      pageIdx as number | undefined,
-      pageSize as number | undefined,
-      {
-        limit: limit as number | undefined,
-        cursor: cursor as string | undefined,
-        queryKey,
-        getKey: (item) => String(item.ref || item.id),
-      },
-    )
-    const scopedTabId = typeof filters.tabId === 'number' ? filters.tabId : null
-    const hasTabHistory =
-      scopedTabId !== null && state.network.requests.some((record) => record.tabId === scopedTabId)
-    const hasEpochHistory =
-      scopedTabId !== null &&
-      (typeof filters.pageEpoch === 'number' || filters.currentEpochs !== undefined) &&
-      state.network.requests.some(
-        (record) =>
-          record.tabId === scopedTabId &&
-          !matchesNetworkRequestFilters(record, filters) &&
-          matchesNetworkRequestFilters(record, {
-            ...filters,
-            pageEpoch: undefined,
-            currentEpochs: undefined,
-          }),
-      )
-    const emptyReason =
-      items.length > 0
-        ? null
-        : scopedTabId !== null && !hasTabHistory && !state.targeting.attachedTabs.has(scopedTabId)
-          ? 'NOT_ATTACHED'
-          : hasEpochHistory
-            ? 'EPOCH_FILTERED'
-            : state.network.requests.length === 0
-              ? 'NO_DATA'
-              : 'FILTERED_OUT'
-    const result: Record<string, unknown> = {
-      total: requests.length,
-      requests: items,
-      empty: items.length === 0,
-      ...(emptyReason ? { emptyReason } : {}),
-      pagination,
-    }
-    const unscopedFilters = { ...filters }
-    delete unscopedFilters.tabId
-    delete unscopedFilters.pageEpoch
-    delete unscopedFilters.currentEpochs
-    // 保留文本、类型等过滤条件，只有确因 tab/epoch 范围而隐藏记录时才提示扩范围。
-    const hasRequestsOutsideScope = state.network.requests.some(
-      (record) =>
-        !matchesNetworkRequestFilters(record, filters) &&
-        matchesNetworkRequestFilters(record, unscopedFilters),
-    )
-    if (emptyReason === 'NOT_ATTACHED') {
-      result.meta = {
-        suggestedAction:
-          'The tab was not attached when requests occurred; missed requests cannot be recovered. Create managed tabs with tab new, or start HAR capture before triggering the action.',
-      }
-    } else if (emptyReason === 'EPOCH_FILTERED') {
-      result.meta = {
-        suggestedAction:
-          'Requests exist in another page epoch. Run network requests --all-epochs to inspect them.',
-      }
-    } else if (
-      (requests.length === 0 || hasRequestsOutsideScope) &&
-      filters.allTabs !== true &&
-      filters.allEpochs !== true
-    ) {
-      const crossTabScope = scopedTabId === null
-      const scopeMessage =
-        requests.length === 0
-          ? crossTabScope
-            ? 'No requests matched across all tabs/page epochs.'
-            : 'No requests matched the current tab/current page epoch.'
-          : 'Additional requests matching the filters exist outside the current tab/current page epoch.'
-      result.meta = {
-        suggestedAction:
-          `${scopeMessage} Run network requests --all-tabs --all-epochs to inspect historical or cross-tab requests.` +
-          (crossTabScope
-            ? ' Results are aggregated across tabs; filter requests[].tabId or pass --tab <tN> to narrow.'
-            : ''),
-      }
-    }
-    return result
+    return buildNetworkRequestList(state, filters)
   }
 
   async function getRequestDetail(
