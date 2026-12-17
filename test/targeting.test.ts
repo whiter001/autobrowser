@@ -20,6 +20,7 @@ import {
   withFrameSelectorOptions,
 } from '../extension/background/targeting.js'
 import type { ErrorWithCode, ExtensionState } from '../extension/background/types.js'
+import { stub } from './test-doubles.js'
 
 function captureError(run: () => void): ErrorWithCode {
   try {
@@ -354,9 +355,12 @@ describe('element ref frame registry', () => {
   })
 
   test('a hand-built state without the field never throws on cleanup', () => {
-    const manualState = {
-      targeting: { selectedFrames: new Map(), pageEpochs: new Map() },
-    } as unknown as ExtensionState
+    const manualState = stub<ExtensionState>({
+      targeting: stub<ExtensionState['targeting']>({
+        selectedFrames: new Map(),
+        pageEpochs: new Map(),
+      }),
+    })
 
     expect(() => invalidatePageRefs(manualState, 9)).not.toThrow()
     expect(() => clearRemovedPageEpoch(manualState, 9)).not.toThrow()

@@ -476,11 +476,7 @@ describe('downloads buffer tracking', () => {
       })
     }
 
-    const page = downloads.listDownloads(1, 2) as unknown as {
-      downloads: Array<{ id: number }>
-      total: number
-      pagination: Record<string, unknown>
-    }
+    const page = downloads.listDownloads(1, 2)
     expect(page.downloads.map((item) => item.id)).toEqual([3, 4])
     expect(page.total).toBe(5)
     expect(page.pagination).toMatchObject({
@@ -495,10 +491,7 @@ describe('downloads buffer tracking', () => {
     expect(page.pagination.nextCursor).toBeString()
 
     // 越界 pageIdx 回退第一页并标记 invalidPage
-    const invalid = downloads.listDownloads(9, 2) as unknown as {
-      downloads: Array<{ id: number }>
-      pagination: { invalidPage: boolean; currentPage: number }
-    }
+    const invalid = downloads.listDownloads(9, 2)
     expect(invalid.downloads.map((item) => item.id)).toEqual([1, 2])
     expect(invalid.pagination).toMatchObject({ currentPage: 0, invalidPage: true })
   })

@@ -229,12 +229,11 @@ describe('server command authentication', () => {
     expect(revealHtml).not.toContain('href="chrome-extension://')
     expect(revealHtml).toContain('id="copy-extension-url"')
     expect((await fetch(`http://127.0.0.1:${relayPort}/ws?token=wrong`)).status).toBe(401)
-    const BunWebSocket = WebSocket as unknown as {
-      new (url: string, options: Bun.WebSocketOptions): WebSocket
-    }
-    const socket = new BunWebSocket(`ws://127.0.0.1:${relayPort}/ws?token=host-token`, {
-      headers: { origin },
-    })
+    // lib.dom 的 WebSocket 构造签名不含 Bun 扩展的 options（headers），用 Reflect.construct 透传
+    const socket: WebSocket = Reflect.construct(WebSocket, [
+      `ws://127.0.0.1:${relayPort}/ws?token=host-token`,
+      { headers: { origin } },
+    ])
     try {
       const hello = await new Promise<string>((resolve, reject) => {
         socket.onmessage = (event) => resolve(String(event.data))

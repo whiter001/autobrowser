@@ -6,6 +6,7 @@ import {
 import type { CommandRunScope } from '../extension/background/command-router-context.js'
 import { createSessionDomain } from '../extension/background/session.js'
 import type { ExtensionState, TabInput, TabWithId } from '../extension/background/types.js'
+import { stub } from './test-doubles.js'
 import { runCli } from './command-line-test-utils.js'
 
 interface DebuggerCall {
@@ -18,9 +19,9 @@ function createFocusHarness(options: { tabId?: number; tabUrl?: string } = {}) {
   const tabId = options.tabId ?? 7
   const debuggerCalls: DebuggerCall[] = []
   const targetTabInputs: TabInput[] = []
-  const state = {
-    session: { emulation: new Map<number, Record<string, unknown>>() },
-  } as unknown as ExtensionState
+  const state = stub<ExtensionState>({
+    session: stub<ExtensionState['session']>({ emulation: new Map() }),
+  })
 
   const session = createSessionDomain({
     state,
@@ -128,27 +129,27 @@ describe('session setFocus emulation overrides', () => {
 describe('command router routes type=focus', () => {
   function createRoutingHarness() {
     const calls: Array<{ tabId: TabInput; enabled: boolean }> = []
-    const session = {
+    const session = stub<SessionDomain>({
       setFocus: async (tabId: TabInput, enabled: boolean) => {
         calls.push({ tabId, enabled })
         return { focus: enabled }
       },
-    } as unknown as SessionDomain
+    })
     const { handleSessionCommand } = createSessionCommandHandler({
-      state: { session: {} } as unknown as ExtensionState,
+      state: stub<ExtensionState>({ session: stub<ExtensionState['session']>({}) }),
       session,
     })
     return { handleSessionCommand, calls }
   }
 
   function scope(args: Record<string, unknown>, tabId: TabInput): CommandRunScope {
-    return {
+    return stub<CommandRunScope>({
       command: 'set',
       args,
       action: '',
       tabId,
       frameSelector: null,
-    } as unknown as CommandRunScope
+    })
   }
 
   test('type=focus 调用 setFocus 并透传 tab 与 enabled', async () => {

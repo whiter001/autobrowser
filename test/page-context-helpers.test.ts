@@ -46,7 +46,13 @@ function stubNameNode(
   }
   // legacy 模拟老 DOM stub 缺少 getRootNode 的情况
   if (!options.legacy) node.getRootNode = () => options.root ?? null
-  return node as unknown as Element
+  if (!isElement(node)) throw new Error('stub name node must be element-shaped')
+  return node
+}
+
+/** 名称 stub 只实现了 Element 的少数成员，用要素形状谓词把类型收窄到 Element。 */
+function isElement(node: StubNameNode): node is StubNameNode & Element {
+  return typeof node.id === 'string' && typeof node.tagName === 'string'
 }
 
 describe('page context helpers', () => {

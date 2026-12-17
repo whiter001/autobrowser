@@ -6,6 +6,16 @@ import {
   recordElementRefFrame,
 } from '../extension/background/targeting.js'
 import type { DialogState, ExtensionState } from '../extension/background/types.js'
+import { stub } from './test-doubles.js'
+
+/** 路由测试只构造了部分 state；targeting helper 只需要 targeting，用共享替身补齐类型并保留同一引用。 */
+function asExtensionState(state: {
+  targeting: Partial<ExtensionState['targeting']>
+}): ExtensionState {
+  return stub<ExtensionState>({
+    targeting: stub<ExtensionState['targeting']>(state.targeting),
+  })
+}
 
 // tab-target 命令的元数据：mock getTargetTab 返回 { id: 1 }，无 url/title
 const TAB_META = {
@@ -3017,7 +3027,7 @@ describe('element ref source frame routing', () => {
     })
 
     await router.handleCommand({ command: 'snapshot', args: { tabId: 1 } })
-    invalidatePageRefs(state as unknown as ExtensionState, 1)
+    invalidatePageRefs(asExtensionState(state), 1)
 
     const result = await router.handleCommand({
       command: 'click',
@@ -3064,7 +3074,7 @@ describe('element ref source frame routing', () => {
       clickSelector: async (_tabId, _selector, frame) => ({ routedFrame: frame ?? null }),
     })
     // 入队前来源是 A；排在前面的 snapshot 会在等待期间把它改成 B（通过 selectedFrames 作为执行 frame）
-    recordElementRefFrame(state as unknown as ExtensionState, 1, '@e7#p1', '#A')
+    recordElementRefFrame(asExtensionState(state), 1, '@e7#p1', '#A')
     state.targeting.selectedFrames.set(1, '#B')
 
     const observation = router.handleCommand({ command: 'snapshot', args: { tabId: 1 } })
@@ -3079,8 +3089,8 @@ describe('element ref source frame routing', () => {
 
   test('conflicting ref source frames fail closed before any page input', async () => {
     const { router, state, fillFieldsCalls } = createMinimalRouter()
-    recordElementRefFrame(state as unknown as ExtensionState, 1, '@e1#p1', null)
-    recordElementRefFrame(state as unknown as ExtensionState, 1, '@e2#p1', '#sub')
+    recordElementRefFrame(asExtensionState(state), 1, '@e1#p1', null)
+    recordElementRefFrame(asExtensionState(state), 1, '@e2#p1', '#sub')
 
     const failure = router.handleCommand({
       command: 'fillform',

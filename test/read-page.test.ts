@@ -864,9 +864,12 @@ describe('read_page 命令接入', () => {
       engine: 'firefox',
       driverUrl: 'http://127.0.0.1:4723',
       homeDir: home,
-      fetchImpl: (async () => {
-        throw new Error('the driver must not be contacted for an unsupported command')
-      }) as unknown as typeof fetch,
+      fetchImpl: Object.assign(
+        async () => {
+          throw new Error('the driver must not be contacted for an unsupported command')
+        },
+        { preconnect: () => {} },
+      ),
     })
 
     const response = await handler('read_page', {})

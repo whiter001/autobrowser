@@ -1,5 +1,6 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import { createExtensionControl } from '../extension/background/extension-control.js'
+import { stubArray } from './test-doubles.js'
 
 const nextTurn = () => new Promise((resolve) => setTimeout(resolve, 0))
 const extensionInfo = {
@@ -9,7 +10,7 @@ const extensionInfo = {
   commit: 'abcdef1',
   userAgent: 'test-browser',
 }
-const installedExtensions = [
+const installedExtensions = stubArray<chrome.management.ExtensionInfo>([
   {
     id: 'test-extension',
     name: 'autobrowser bridge',
@@ -26,7 +27,7 @@ const installedExtensions = [
     mayDisable: true,
     type: 'extension',
   },
-] as unknown as chrome.management.ExtensionInfo[]
+])
 const info = async () => extensionInfo
 const list = async () => installedExtensions
 
@@ -257,7 +258,7 @@ describe('extension control', () => {
     const control = createExtensionControl({
       info,
       list: async () =>
-        [
+        stubArray<chrome.management.ExtensionInfo>([
           {
             id: 'dev-extension',
             name: 'dev sample',
@@ -266,7 +267,7 @@ describe('extension control', () => {
             mayDisable: true,
             installType: 'development',
           },
-        ] as unknown as chrome.management.ExtensionInfo[],
+        ]),
       reload: () => {
         throw new Error('unexpected self reload')
       },
@@ -344,7 +345,7 @@ describe('extension control', () => {
       const calls: string[] = []
       const control = createExtensionControl({
         info,
-        list: async () => [fixture] as unknown as chrome.management.ExtensionInfo[],
+        list: async () => stubArray<chrome.management.ExtensionInfo>([fixture]),
         reload: () => {},
         reconnect: () => {},
         selfId: 'test-extension',
@@ -365,7 +366,7 @@ describe('extension control', () => {
     const control = createExtensionControl({
       info,
       list: async () =>
-        [
+        stubArray<chrome.management.ExtensionInfo>([
           {
             id: 'dev-extension',
             name: 'dev sample',
@@ -374,7 +375,7 @@ describe('extension control', () => {
             mayDisable: true,
             installType: 'development',
           },
-        ] as unknown as chrome.management.ExtensionInfo[],
+        ]),
       reload: () => {},
       reconnect: () => {},
       selfId: 'test-extension',

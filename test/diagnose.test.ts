@@ -26,6 +26,7 @@ import { createRuntime } from '../src/core/runtime.js'
 import { createStaleTabHandleError } from '../extension/background/targeting.js'
 import { cliErrorPayload, runCli } from './command-line-test-utils.js'
 import { createMinimalRouter } from './command-router.test.js'
+import { stub } from './test-doubles.js'
 
 interface DiagnoseReport {
   command: Record<string, unknown>
@@ -224,16 +225,18 @@ describe('relay 在失败详情里给出 diagnose 指针', () => {
     const homeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-diagnose-runtime-'))
     const runtime = await createRuntime({ homeDir, requestTimeoutMs })
     let currentId = ''
-    runtime.attachExtension({
-      readyState: WebSocket.OPEN,
-      send(payload: string) {
-        const message = JSON.parse(payload) as { id?: string }
-        if (message.id) {
-          currentId = message.id
-        }
-        return 1
-      },
-    } as unknown as Bun.ServerWebSocket<{}>)
+    runtime.attachExtension(
+      stub<Bun.ServerWebSocket<{}>>({
+        readyState: WebSocket.OPEN,
+        send(payload: string) {
+          const message = JSON.parse(payload) as { id?: string }
+          if (message.id) {
+            currentId = message.id
+          }
+          return 1
+        },
+      }),
+    )
     return {
       homeDir,
       runtime,
@@ -274,10 +277,12 @@ describe('relay 在失败详情里给出 diagnose 指针', () => {
   test('超时同样带上指针', async () => {
     const homeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-diagnose-timeout-'))
     const runtime = await createRuntime({ homeDir, requestTimeoutMs: 50 })
-    runtime.attachExtension({
-      readyState: WebSocket.OPEN,
-      send: () => 1,
-    } as unknown as Bun.ServerWebSocket<{}>)
+    runtime.attachExtension(
+      stub<Bun.ServerWebSocket<{}>>({
+        readyState: WebSocket.OPEN,
+        send: () => 1,
+      }),
+    )
 
     const error = (await runtime
       .dispatchCommand('goto', { url: 'https://example.com' })

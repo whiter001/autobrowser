@@ -4,7 +4,9 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { mediaCommandRegistry } from '../src/cli/commands/media.js'
+import type { CommandResponse } from '../src/cli/client.js'
 import type { CommandContext } from '../src/cli/commands/types.js'
+import { stub } from './test-doubles.js'
 
 const directories: string[] = []
 
@@ -18,7 +20,7 @@ async function createContext(
     mediaResult?: Record<string, unknown>
     files?: Record<string, string>
     failUrl?: string
-    failError?: Record<string, unknown>
+    failError?: NonNullable<CommandResponse['error']>
     suggestedFilename?: string
     sha256?: string
   } = {},
@@ -27,8 +29,8 @@ async function createContext(
   directories.push(directory)
   const requestCalls: Array<{ command: string; args: Record<string, unknown> }> = []
   const written: unknown[] = []
-  const context = {
-    flags: {
+  const context = stub<CommandContext>({
+    flags: stub<CommandContext['flags']>({
       json: true,
       server: 'http://127.0.0.1:3000',
       relayPort: 3000,
@@ -42,7 +44,7 @@ async function createContext(
       base64: false,
       tab: null,
       frame: null,
-    },
+    }),
     homeDir: directory,
     dependencies: {},
     writeHelp: () => 0,
@@ -51,7 +53,7 @@ async function createContext(
       _baseUrl: string,
       command: string,
       args: Record<string, unknown> = {},
-    ) => {
+    ): Promise<CommandResponse> => {
       requestCalls.push({ command, args })
       if (command === 'media') {
         return {
@@ -97,7 +99,7 @@ async function createContext(
     resolveScreenshotOutputPath: async () => '',
     collectHarFromNetwork: async () => ({}),
     writeHarFile: async () => '',
-  } as unknown as CommandContext
+  })
   return { context, directory, requestCalls, written }
 }
 

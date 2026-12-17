@@ -4,6 +4,7 @@ import { createFileTransferDomain } from '../extension/background/file-transfer.
 import { createFileUploadRegistry, uploadFileBytes } from '../extension/background/file-upload.js'
 import type { CommandExecutionContext } from '../extension/background/command-queue.js'
 import type { ExtensionState } from '../extension/background/types.js'
+import { stub, stubFetch } from './test-doubles.js'
 
 const RELAY_PORT = 57978
 const TOKEN = 'file-transfer-token'
@@ -20,7 +21,10 @@ interface SentMessage {
   sha256?: string
 }
 
-function createSocket(sent: SentMessage[]) {
+/** createSocket 与“无 relay 连接”用例共用的窄 socket 形状，保留原对象身份供测试继续改写 send。 */
+type FakeSocket = { readyState: WebSocket['readyState']; send(data: string): void }
+
+function createSocket(sent: SentMessage[]): FakeSocket {
   return {
     readyState: 1,
     send(data: string) {
@@ -29,10 +33,15 @@ function createSocket(sent: SentMessage[]) {
   }
 }
 
-function createState(socket: unknown, fileUploadSupported = true): ExtensionState {
-  return {
-    connection: { socket, relayPort: RELAY_PORT, token: TOKEN, fileUploadSupported },
-  } as unknown as ExtensionState
+function createState(socket: FakeSocket, fileUploadSupported = true): ExtensionState {
+  return stub<ExtensionState>({
+    connection: stub<ExtensionState['connection']>({
+      socket: stub<WebSocket>(socket),
+      relayPort: RELAY_PORT,
+      token: TOKEN,
+      fileUploadSupported,
+    }),
+  })
 }
 
 function createCancelledContext(cancelledAfterMs: number): CommandExecutionContext {
@@ -342,8 +351,9 @@ describe('extension file transfer', () => {
     const sent: SentMessage[] = []
     const socket = createSocket(sent)
     const state = createState(socket)
-    const fetchImpl = (async () =>
-      new Response('nope', { status: 404, statusText: 'Not Found' })) as unknown as typeof fetch
+    const fetchImpl = stubFetch(
+      async () => new Response('nope', { status: 404, statusText: 'Not Found' }),
+    )
 
     const fileTransfer = createFileTransferDomain({ state, fetchImpl })
     await expect(
@@ -569,10 +579,10 @@ describe('extension file transfer registration failures', () => {
     }
     process.on('unhandledRejection', onUnhandled)
     let fetchCalls = 0
-    const fetchImpl = (async () => {
+    const fetchImpl = stubFetch(async () => {
       fetchCalls += 1
       return new Response('')
-    }) as unknown as typeof fetch
+    })
     const socket = {
       readyState: 1,
       send() {

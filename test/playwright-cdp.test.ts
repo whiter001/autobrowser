@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { createPlaywrightCdpBridge } from '../extension/background/playwright-cdp.js'
+import { stub } from './test-doubles.js'
 
 interface CdpResponsePayload {
   type?: string
@@ -19,12 +20,12 @@ function responsePayloads(sent: string[]): CdpResponsePayload[] {
 describe('Playwright CDP extension bridge', () => {
   test('scopes commands and events to the exclusive tab and restores routes on stop', async () => {
     const sent: string[] = []
-    const socket = {
+    const socket = stub<WebSocket>({
       readyState: WebSocket.OPEN,
       send(message: string) {
         sent.push(message)
       },
-    } as unknown as WebSocket
+    })
     const attached: number[] = []
     const commands: unknown[] = []
     let refreshes = 0
@@ -90,12 +91,12 @@ describe('Playwright CDP extension bridge', () => {
 
   test('rejects crossing the run tab boundary', async () => {
     const sent: string[] = []
-    const socket = {
+    const socket = stub<WebSocket>({
       readyState: WebSocket.OPEN,
       send(message: string) {
         sent.push(message)
       },
-    } as unknown as WebSocket
+    })
     const bridge = createPlaywrightCdpBridge({
       getSocket: () => socket,
       ensureDebuggerAttached: async () => {},

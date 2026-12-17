@@ -129,12 +129,12 @@ async function countWritesToPath<T>(
 ): Promise<{ result: T; writeCount: number }> {
   const originalWriteFile = fsPromises.writeFile
   let writeCount = 0
-  const spy = spyOn(fsPromises, 'writeFile').mockImplementation((async (...args: unknown[]) => {
-    if (String(args[0]) === targetPath) {
+  const spy = spyOn(fsPromises, 'writeFile').mockImplementation(async (file, data, options) => {
+    if (String(file) === targetPath) {
       writeCount += 1
     }
-    await (originalWriteFile as (...writeArgs: unknown[]) => Promise<void>)(...args)
-  }) as unknown as typeof fsPromises.writeFile)
+    await originalWriteFile(file, data, options)
+  })
   try {
     return { result: await action(), writeCount }
   } finally {

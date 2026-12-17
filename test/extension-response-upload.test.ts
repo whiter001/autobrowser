@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createUploadResponseSender } from '../extension/background/response-upload.js'
 import { RESPONSE_INLINE_BYTES } from '../src/core/response-transfer.js'
+import { stubFetch } from './test-doubles.js'
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -40,9 +41,9 @@ function largeResponse(id = 'large') {
 
 describe('extension HTTP response sender', () => {
   test('keeps small responses inline and legacy relays on WebSocket chunks', async () => {
-    const unusedFetch = (() => {
+    const unusedFetch = stubFetch(() => {
       throw new Error('fetch should not be called')
-    }) as unknown as typeof fetch
+    })
     const smallSocket = mockSocket()
     const smallSender = createUploadResponseSender(smallSocket, options(smallSocket, unusedFetch))
     const small = { type: 'response' as const, id: 'small', ok: true, result: 'ok' }

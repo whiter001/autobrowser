@@ -7,6 +7,7 @@ import {
   RELAY_PORT_STORAGE_KEY,
   STORAGE_KEY,
 } from '../extension/shared.js'
+import { storageValue } from './test-doubles.js'
 
 class MockWebSocket {
   static CONNECTING = 0
@@ -276,16 +277,18 @@ describe('extension background connection', () => {
         keys: string | string[] | null,
       ): Promise<T> => {
         if (Array.isArray(keys)) {
-          return Object.fromEntries(
-            keys.map((key) => [key, key === STORAGE_KEY ? 'test-token' : 57978]),
-          ) as unknown as T
+          return storageValue<T>(
+            Object.fromEntries(
+              keys.map((key) => [key, key === STORAGE_KEY ? 'test-token' : 57978]),
+            ),
+          )
         }
 
         if (typeof keys === 'string') {
-          return { [keys]: storageValues[keys as keyof typeof storageValues] } as unknown as T
+          return storageValue<T>({ [keys]: storageValues[keys as keyof typeof storageValues] })
         }
 
-        return storageValues as unknown as T
+        return storageValue<T>(storageValues)
       },
       storageLocalSet: async () => {},
       clearTabRuntimeState: () => {},
@@ -430,19 +433,21 @@ describe('extension background connection', () => {
         keys: string | string[] | null,
       ): Promise<T> => {
         if (Array.isArray(keys)) {
-          return Object.fromEntries(
-            keys.map((key) => [key, key === STORAGE_KEY ? 'test-token' : 57978]),
-          ) as unknown as T
+          return storageValue<T>(
+            Object.fromEntries(
+              keys.map((key) => [key, key === STORAGE_KEY ? 'test-token' : 57978]),
+            ),
+          )
         }
 
         if (typeof keys === 'string') {
-          return { [keys]: keys === STORAGE_KEY ? 'test-token' : 57978 } as unknown as T
+          return storageValue<T>({ [keys]: keys === STORAGE_KEY ? 'test-token' : 57978 })
         }
 
-        return {
+        return storageValue<T>({
           [STORAGE_KEY]: 'test-token',
           [RELAY_PORT_STORAGE_KEY]: 57978,
-        } as unknown as T
+        })
       },
       storageLocalSet: async () => {},
       clearTabRuntimeState: () => {},
@@ -756,7 +761,7 @@ describe('extension background connection', () => {
         }),
       })
 
-      expect(state.connection.socket as unknown as MockWebSocket).toBe(currentSocket)
+      expect<unknown>(state.connection.socket).toBe(currentSocket)
       expect(state.connection.status).toBe('connected')
       expect(state.connection.lastHeartbeatAt).toBe('2026-05-09T12:00:00.000Z')
 
@@ -771,7 +776,7 @@ describe('extension background connection', () => {
       // 旧 socket 迟到的 close：不得清掉新连接、新心跳、上传/Playwright 状态，也不得安排重连
       staleSocket.dispatch('close', { code: 1006, reason: 'late relay close', wasClean: false })
 
-      expect(state.connection.socket as unknown as MockWebSocket).toBe(currentSocket)
+      expect<unknown>(state.connection.socket).toBe(currentSocket)
       expect(state.connection.status).toBe('connected')
       expect(state.connection.error).toBeNull()
       expect(state.connection.heartbeatTimer).toBe(heartbeatTimer)
@@ -808,14 +813,14 @@ describe('extension background connection', () => {
 
       // 旧 socket 迟到的 open 不能重置重连计数、状态或接管心跳
       staleSocket.dispatch('open')
-      expect(state.connection.socket as unknown as MockWebSocket).toBe(currentSocket)
+      expect<unknown>(state.connection.socket).toBe(currentSocket)
       expect(state.connection.status).toBe('connected')
       expect(state.connection.heartbeatTimer).toBe(heartbeatTimer)
       expect(state.connection.reconnectAttempts).toBe(4)
 
       // 旧 socket 迟到的 error 同样只清理自己
       staleSocket.dispatch('error')
-      expect(state.connection.socket as unknown as MockWebSocket).toBe(currentSocket)
+      expect<unknown>(state.connection.socket).toBe(currentSocket)
       expect(state.connection.status).toBe('connected')
       expect(state.connection.error).toBeNull()
       expect(state.connection.heartbeatTimer).toBe(heartbeatTimer)
@@ -828,7 +833,7 @@ describe('extension background connection', () => {
       })
       await flushMicrotasks()
       expect(commandInvocations).toContain('new-command')
-      expect(state.connection.socket as unknown as MockWebSocket).toBe(currentSocket)
+      expect<unknown>(state.connection.socket).toBe(currentSocket)
       expect(playwrightClears).toBe(0)
     } finally {
       state.connection.shouldReconnect = false

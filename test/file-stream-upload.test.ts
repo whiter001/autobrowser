@@ -8,6 +8,7 @@ import { createFileTransferDomain } from '../extension/background/file-transfer.
 import { createFileUploadRegistry, uploadFileStream } from '../extension/background/file-upload.js'
 import type { ExtensionState } from '../extension/background/types.js'
 import { startServers } from '../src/server.js'
+import { stub } from './test-doubles.js'
 
 const RELAY_PORT = 57979
 const TOKEN = 'file-stream-token'
@@ -150,7 +151,10 @@ function createRelayMock(
   return { fetchImpl, posts, state }
 }
 
-function createSocket(sent: unknown[]): { readyState: number; send(data: string): void } {
+function createSocket(sent: unknown[]): {
+  readyState: WebSocket['readyState']
+  send(data: string): void
+} {
   return {
     readyState: 1,
     send(data: string) {
@@ -159,10 +163,18 @@ function createSocket(sent: unknown[]): { readyState: number; send(data: string)
   }
 }
 
-function createState(socket: unknown): ExtensionState {
-  return {
-    connection: { socket, relayPort: RELAY_PORT, token: TOKEN, fileUploadSupported: true },
-  } as unknown as ExtensionState
+function createState(socket: {
+  readyState: WebSocket['readyState']
+  send(data: string): void
+}): ExtensionState {
+  return stub<ExtensionState>({
+    connection: stub<ExtensionState['connection']>({
+      socket: stub<WebSocket>(socket),
+      relayPort: RELAY_PORT,
+      token: TOKEN,
+      fileUploadSupported: true,
+    }),
+  })
 }
 
 async function getFreePort(): Promise<number> {
@@ -408,9 +420,14 @@ describe('streaming file download integration', () => {
         socket.send(data)
       },
     }
-    const state = {
-      connection: { socket: socketProxy, relayPort, token, fileUploadSupported: true },
-    } as unknown as ExtensionState
+    const state = stub<ExtensionState>({
+      connection: stub<ExtensionState['connection']>({
+        socket: stub<WebSocket>(socketProxy),
+        relayPort,
+        token,
+        fileUploadSupported: true,
+      }),
+    })
     const fileTransfer = createFileTransferDomain({ state, retryDelayMs: 0 })
 
     socket.onmessage = (event) => {

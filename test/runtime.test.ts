@@ -9,6 +9,7 @@ import {
   responseByteLength,
   responseChunks,
 } from '../src/core/response-transfer.js'
+import { stub } from './test-doubles.js'
 
 interface BatchStepRecord {
   id?: string
@@ -80,14 +81,14 @@ describe('runtime snapshot', () => {
       heartbeatTimeoutMs: 0,
     })
     const sent: Array<{ type: string; id: string }> = []
-    const socket = {
+    const socket = stub<Bun.ServerWebSocket<{}>>({
       readyState: WebSocket.OPEN,
       send(payload: string) {
         sent.push(JSON.parse(payload))
         return 1
       },
       close() {},
-    } as unknown as Bun.ServerWebSocket<{}>
+    })
     runtime.attachExtension(socket)
     const start = (id: string, totalBytes = MAX_RESPONSE_BYTES) =>
       runtime.handleExtensionMessage({ type: 'response.start', id, sequence: 0, totalBytes })
@@ -163,14 +164,16 @@ describe('runtime snapshot', () => {
     tempDirs.push(homeDir)
     const runtime = await createTestRuntime({ homeDir, requestTimeoutMs: 200 })
     let currentId = ''
-    runtime.attachExtension({
-      readyState: WebSocket.OPEN,
-      send(payload: string) {
-        const message = JSON.parse(payload)
-        if (message.type === 'command') currentId = message.id
-        return 1
-      },
-    } as unknown as Bun.ServerWebSocket<{}>)
+    runtime.attachExtension(
+      stub<Bun.ServerWebSocket<{}>>({
+        readyState: WebSocket.OPEN,
+        send(payload: string) {
+          const message = JSON.parse(payload)
+          if (message.type === 'command') currentId = message.id
+          return 1
+        },
+      }),
+    )
     for (const invalid of [false, true]) {
       const outcome = runtime.dispatchCommand('snapshot').catch((error: unknown) => error)
       await Promise.resolve()
@@ -284,7 +287,9 @@ describe('runtime snapshot', () => {
     const runtime = await createTestRuntime({ homeDir, requestTimeoutMs: 200 })
     const sentMessages: Array<Record<string, unknown>> = []
 
-    const socket = {
+    const socket = stub<
+      Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    >({
       readyState: WebSocket.OPEN,
       send(payload: string) {
         const message = JSON.parse(payload) as { id?: string }
@@ -302,8 +307,9 @@ describe('runtime snapshot', () => {
             )
           }, 0)
         }
+        return 1
       },
-    } as unknown as Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    })
 
     const commandPromise = runtime.dispatchCommand('goto', { url: 'https://example.com' })
 
@@ -346,12 +352,15 @@ describe('runtime snapshot', () => {
     const runtime = await createTestRuntime({ homeDir })
     const sentMessages: string[] = []
 
-    const socket = {
+    const socket = stub<
+      Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    >({
       readyState: WebSocket.OPEN,
       send(payload: string) {
         sentMessages.push(payload)
+        return 1
       },
-    } as unknown as Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    })
 
     runtime.attachExtension(socket, {
       extensionId: 'bfccnpkjkbhceghimfjgnkigilidldep',
@@ -601,18 +610,22 @@ describe('runtime snapshot', () => {
     const runtime = await createTestRuntime({ homeDir })
 
     let oldSocketClosed = false
-    const oldSocket = {
+    const oldSocket = stub<
+      Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    >({
       readyState: WebSocket.OPEN,
       send: () => 1,
       close: () => {
         oldSocketClosed = true
       },
-    } as unknown as Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    })
 
-    const newSocket = {
+    const newSocket = stub<
+      Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    >({
       readyState: WebSocket.OPEN,
       send: () => 1,
-    } as unknown as Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    })
 
     runtime.attachExtension(oldSocket)
     runtime.attachExtension(newSocket)
@@ -634,11 +647,13 @@ describe('runtime snapshot', () => {
     tempDirs.push(homeDir)
 
     const runtime = await createTestRuntime({ homeDir })
-    const socket = {
+    const socket = stub<
+      Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    >({
       readyState: WebSocket.CONNECTING,
       send: () => 1,
       close: () => {},
-    } as unknown as Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    })
 
     runtime.attachExtension(socket)
     expect(runtime.snapshot().extensionConnected).toBe(false)
@@ -662,19 +677,23 @@ describe('runtime snapshot', () => {
     const runtime = await createTestRuntime({ homeDir })
 
     const sentPayloads: string[] = []
-    const oldSocket = {
+    const oldSocket = stub<
+      Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    >({
       readyState: WebSocket.OPEN,
       send: (payload: string) => {
         sentPayloads.push(payload)
         return 1
       },
       close: () => {},
-    } as unknown as Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    })
 
-    const newSocket = {
+    const newSocket = stub<
+      Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    >({
       readyState: WebSocket.OPEN,
       send: () => 1,
-    } as unknown as Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    })
 
     runtime.attachExtension(oldSocket)
     runtime.attachExtension(newSocket)
@@ -714,10 +733,12 @@ describe('runtime snapshot', () => {
     const runtime = await createTestRuntime({ homeDir, requestTimeoutMs: 5_000 })
 
     // 模拟已半关闭的 socket：readyState 仍为 OPEN，但 send 返回 0（Bun 不抛异常）
-    const socket = {
+    const socket = stub<
+      Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    >({
       readyState: WebSocket.OPEN,
       send: () => 0,
-    } as unknown as Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    })
 
     runtime.attachExtension(socket)
 
@@ -738,24 +759,26 @@ describe('runtime snapshot', () => {
       const delivered = new Promise<void>((resolve) => {
         sent = resolve
       })
-      const socket = {
+      const socket = stub<Bun.ServerWebSocket<{}>>({
         readyState: WebSocket.OPEN,
         send: () => {
           sent()
           return -1
         },
         close: () => {},
-      } as unknown as Bun.ServerWebSocket<{}>
+      })
       runtime.attachExtension(socket)
       const outcome = runtime
         .dispatchCommand('click', { selector: '#submit' })
         .catch((error) => error)
       await delivered
       if (replace)
-        runtime.attachExtension({
-          readyState: WebSocket.OPEN,
-          send: () => 1,
-        } as unknown as Bun.ServerWebSocket<{}>)
+        runtime.attachExtension(
+          stub<Bun.ServerWebSocket<{}>>({
+            readyState: WebSocket.OPEN,
+            send: () => 1,
+          }),
+        )
       else runtime.detachExtension(socket)
       const error = (await outcome) as Error & { code?: string }
       expect(error).toMatchObject({
@@ -776,7 +799,7 @@ describe('runtime snapshot', () => {
     const homeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-runtime-test-'))
     tempDirs.push(homeDir)
     const runtime = await createTestRuntime({ homeDir, requestTimeoutMs: 100 })
-    const socket = {
+    const socket = stub<Bun.ServerWebSocket<{}>>({
       readyState: WebSocket.OPEN,
       send(payload: string) {
         const message = JSON.parse(payload)
@@ -792,7 +815,7 @@ describe('runtime snapshot', () => {
         )
         return -1
       },
-    } as unknown as Bun.ServerWebSocket<{}>
+    })
     runtime.attachExtension(socket)
     await expect(runtime.dispatchCommand('snapshot')).resolves.toBe('delivered')
   })
@@ -802,7 +825,7 @@ describe('runtime snapshot', () => {
     tempDirs.push(homeDir)
     const runtime = await createTestRuntime({ homeDir, requestTimeoutMs: 100 })
     const budgets: number[] = []
-    const socket = {
+    const socket = stub<Bun.ServerWebSocket<{}>>({
       readyState: WebSocket.OPEN,
       send(payload: string) {
         const message = JSON.parse(payload)
@@ -817,7 +840,7 @@ describe('runtime snapshot', () => {
         )
         return 1
       },
-    } as unknown as Bun.ServerWebSocket<{}>
+    })
     runtime.attachExtension(socket)
     await runtime.dispatchCommand('eval', { script: '1', timeoutMs: 35_000 })
     await runtime.dispatchCommand('wait', { type: 'time', ms: 40_000 })
@@ -838,7 +861,7 @@ describe('runtime snapshot', () => {
     tempDirs.push(homeDir)
     const runtime = await createTestRuntime({ homeDir, requestTimeoutMs: 100 })
     const budgets: number[] = []
-    const socket = {
+    const socket = stub<Bun.ServerWebSocket<{}>>({
       readyState: WebSocket.OPEN,
       send(payload: string) {
         const message = JSON.parse(payload)
@@ -853,7 +876,7 @@ describe('runtime snapshot', () => {
         )
         return 1
       },
-    } as unknown as Bun.ServerWebSocket<{}>
+    })
     runtime.attachExtension(socket)
 
     await runtime.dispatchCommand('download', {
@@ -872,13 +895,15 @@ describe('runtime snapshot', () => {
     const runtime = await createTestRuntime({ homeDir, requestTimeoutMs: 150 })
 
     const sent: string[] = []
-    const socket = {
+    const socket = stub<
+      Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    >({
       readyState: WebSocket.OPEN,
       send: (message: string) => {
         sent.push(message)
         return 1
       },
-    } as unknown as Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    })
 
     runtime.attachExtension(socket)
 
@@ -920,7 +945,7 @@ describe('runtime snapshot', () => {
     tempDirs.push(homeDir)
 
     const runtime = await createTestRuntime({ homeDir, requestTimeoutMs: 500 })
-    const socket = {
+    const socket = stub<Bun.ServerWebSocket<{}>>({
       readyState: WebSocket.OPEN,
       send(payload: string) {
         const message = JSON.parse(payload)
@@ -934,7 +959,7 @@ describe('runtime snapshot', () => {
         )
         return 1
       },
-    } as unknown as Bun.ServerWebSocket<{}>
+    })
     runtime.attachExtension(socket)
 
     expect(runtime.snapshot().snapshot.lastSuccessAt).toBeNull()
@@ -975,7 +1000,7 @@ describe('runtime snapshot', () => {
     tempDirs.push(homeDir)
 
     const runtime = await createTestRuntime({ homeDir, requestTimeoutMs: 500 })
-    const socket = {
+    const socket = stub<Bun.ServerWebSocket<{}>>({
       readyState: WebSocket.OPEN,
       send(payload: string) {
         const message = JSON.parse(payload)
@@ -989,7 +1014,7 @@ describe('runtime snapshot', () => {
         )
         return 1
       },
-    } as unknown as Bun.ServerWebSocket<{}>
+    })
     runtime.attachExtension(socket)
 
     await expect(runtime.dispatchCommand('snapshot')).rejects.toMatchObject({
@@ -1014,7 +1039,7 @@ describe('runtime snapshot', () => {
     tempDirs.push(homeDir)
 
     const runtime = await createTestRuntime({ homeDir, requestTimeoutMs: 500 })
-    const socket = {
+    const socket = stub<Bun.ServerWebSocket<{}>>({
       readyState: WebSocket.OPEN,
       send(payload: string) {
         const message = JSON.parse(payload)
@@ -1028,7 +1053,7 @@ describe('runtime snapshot', () => {
         )
         return 1
       },
-    } as unknown as Bun.ServerWebSocket<{}>
+    })
     runtime.attachExtension(socket)
     await runtime.dispatchCommand('snapshot')
     const successAt = runtime.snapshot().snapshot.lastSuccessAt
@@ -1054,13 +1079,15 @@ describe('runtime snapshot', () => {
 
     const runtime = await createTestRuntime({ homeDir, heartbeatTimeoutMs: 50 })
 
-    const socket = {
+    const socket = stub<
+      Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    >({
       readyState: WebSocket.OPEN,
       send: () => 1,
       close: () => {
         ;(socket as { readyState: number }).readyState = WebSocket.CLOSED
       },
-    } as unknown as Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    })
 
     runtime.attachExtension(socket)
     expect(runtime.snapshot().extensionConnected).toBe(true)
@@ -1077,13 +1104,15 @@ describe('runtime snapshot', () => {
 
     const runtime = await createTestRuntime({ homeDir, heartbeatTimeoutMs: 60 })
 
-    const socket = {
+    const socket = stub<
+      Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    >({
       readyState: WebSocket.OPEN,
       send: () => 1,
       close: () => {
         ;(socket as { readyState: number }).readyState = WebSocket.CLOSED
       },
-    } as unknown as Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    })
 
     runtime.attachExtension(socket)
 
@@ -1114,13 +1143,15 @@ describe('runtime snapshot', () => {
       heartbeatTimeoutMs: 60,
     })
 
-    const socket = {
+    const socket = stub<
+      Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    >({
       readyState: WebSocket.OPEN,
       send: () => 1,
       close: () => {
         ;(socket as { readyState: number }).readyState = WebSocket.CLOSED
       },
-    } as unknown as Bun.ServerWebSocket<{ extensionId?: string | null; userAgent?: string | null }>
+    })
 
     runtime.attachExtension(socket)
 

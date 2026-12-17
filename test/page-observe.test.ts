@@ -46,11 +46,18 @@ describe('page observe waitForExpression', () => {
     let now = 0
     let calls = 0
     Date.now = () => now
-    globalThis.setTimeout = ((callback: () => void, delay?: number) => {
+    const mockSetTimeout = (
+      callback: TimerHandler,
+      delay?: number,
+    ): ReturnType<typeof setTimeout> => {
       now += Number(delay) || 0
-      callback()
-      return 0
-    }) as unknown as typeof setTimeout
+      if (typeof callback !== 'function') throw new TypeError('callback is not a function')
+      Reflect.apply(callback, undefined, [])
+      return originalSetTimeout(() => {}, 0)
+    }
+    // 合并后的 setTimeout 同时含 DOM(number) 与 Node(Timeout) 重载，直接赋值无法兼顾两种返回类型；
+    // 用 Reflect.set 写入同一属性，运行时与 globalThis.setTimeout = mockSetTimeout 等价。
+    Reflect.set(globalThis, 'setTimeout', mockSetTimeout)
 
     const pageObserve = createPageObserveDomain({
       state: {} as never,
@@ -1660,10 +1667,14 @@ describe('executed observation expressions', () => {
     const doc = Object.assign(new ObserveDocument([new ObserveNode()]), { hidden: true })
     const originalSetTimeout = globalThis.setTimeout
     let timerCalls = 0
-    globalThis.setTimeout = (() => {
+    const mockSetTimeout = (
+      _callback: TimerHandler,
+      _delay?: number,
+    ): ReturnType<typeof setTimeout> => {
       timerCalls++
       throw new Error('hidden document timer must not be scheduled')
-    }) as unknown as typeof setTimeout
+    }
+    Reflect.set(globalThis, 'setTimeout', mockSetTimeout)
     try {
       const result = (await expressionHarness(doc).domain.snapshotTab(1, null)) as ObservedSnapshot
       expect(result.elements).toHaveLength(1)
@@ -1677,10 +1688,14 @@ describe('executed observation expressions', () => {
     const doc = Object.assign(new ObserveDocument([new ObserveNode()]), { hidden: true })
     const originalSetTimeout = globalThis.setTimeout
     let timerCalls = 0
-    globalThis.setTimeout = (() => {
+    const mockSetTimeout = (
+      _callback: TimerHandler,
+      _delay?: number,
+    ): ReturnType<typeof setTimeout> => {
       timerCalls++
       throw new Error('hidden document timer must not be scheduled')
-    }) as unknown as typeof setTimeout
+    }
+    Reflect.set(globalThis, 'setTimeout', mockSetTimeout)
     try {
       const found = await expressionHarness(doc).domain.findSemanticTarget(
         1,

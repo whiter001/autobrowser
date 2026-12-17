@@ -3,16 +3,17 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { createRuntime } from '../src/core/runtime.js'
+import { stub } from './test-doubles.js'
 
 function openSocket(send: (message: Record<string, unknown>) => void) {
-  return {
+  return stub<Bun.ServerWebSocket<{}>>({
     readyState: WebSocket.OPEN,
     send(payload: string) {
       send(JSON.parse(payload) as Record<string, unknown>)
       return 1
     },
     close() {},
-  } as unknown as Bun.ServerWebSocket<{}>
+  })
 }
 
 function respond(

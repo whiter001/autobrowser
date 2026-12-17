@@ -13,6 +13,7 @@ import {
 } from '../src/core/recipe.js'
 import type { CommandResponse } from '../src/cli/client.js'
 import type { CommandContext } from '../src/cli/commands/types.js'
+import { stub } from './test-doubles.js'
 import { cliErrorPayload, runCli } from './command-line-test-utils.js'
 
 // ---------- 通用工具 ----------
@@ -61,8 +62,8 @@ function createContext(
   const written: unknown[] = []
   let currentUrl = options.currentUrl ?? ''
 
-  const context = {
-    flags: { server: 'http://mock', engine: 'chromium' },
+  const context = stub<CommandContext>({
+    flags: stub<CommandContext['flags']>({ server: 'http://mock', engine: 'chromium' }),
     homeDir,
     requestCommand: async (_baseUrl: string, command: string, args: object = {}) => {
       const record = args as Record<string, unknown>
@@ -88,11 +89,11 @@ function createContext(
       }
       return { ok: true, result: {} }
     },
-    writeResult: (payload: unknown) => {
+    writeResult: (payload) => {
       written.push(payload)
     },
     writeHelp: () => 0,
-  } as unknown as CommandContext
+  })
 
   return { context, calls, written }
 }

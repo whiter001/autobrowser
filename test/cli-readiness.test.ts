@@ -5,6 +5,7 @@ import path from 'node:path'
 import { tabCommandRegistry } from '../src/cli/commands/tabs.js'
 import type { CommandContext } from '../src/cli/commands/types.js'
 import { cliErrorPayload } from './command-line-test-utils.js'
+import { stub } from './test-doubles.js'
 
 // Run real CLI processes so ambient targets, response exit codes and multi-request output
 // are tested without replacing process-global streams in other CLI suites.
@@ -341,16 +342,16 @@ describe('CLI navigation and media readiness', () => {
   test('a thrown wait transport error retains the created handle in the final failure', async () => {
     const output: unknown[] = []
     const requests: string[] = []
-    const context = {
-      flags: { server: 'http://test' },
+    const context = stub<CommandContext>({
+      flags: stub<CommandContext['flags']>({ server: 'http://test' }),
       writeHelp: () => 0,
-      writeResult: (payload: unknown) => output.push(payload),
+      writeResult: (payload) => output.push(payload),
       requestCommand: async (_server: string, command: string) => {
         requests.push(command)
         if (command === 'tab.new') return created
         throw new Error('transport disconnected')
       },
-    } as unknown as CommandContext
+    })
     expect(
       await tabCommandRegistry.tab!(['new', '--wait-for', 'selector', 'article'], context),
     ).toBe(1)

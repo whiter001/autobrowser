@@ -7,6 +7,7 @@ import path from 'node:path'
 import { createFileTransferDomain } from '../extension/background/file-transfer.js'
 import type { ExtensionState } from '../extension/background/types.js'
 import { startServers } from '../src/server.js'
+import { stub } from './test-doubles.js'
 
 async function getFreePort(): Promise<number> {
   return await new Promise((resolve, reject) => {
@@ -82,23 +83,16 @@ describe('file download integration', () => {
     })
     expect(hello.capabilities).toMatchObject({ responseUpload: 1, fileUpload: 1 })
 
-    const harness: Harness = {
-      relayPort,
-      ipcPort,
-      token,
-      originUrl: `http://127.0.0.1:${originPort}/image.bin`,
-      bytes,
-      outputPath: path.join(homeDir, 'downloads', 'image.bin'),
-      posts: 0,
-      truncateFirstPost: options.truncateFirstPost ?? 0,
-      socket,
-      fileTransfer: undefined as unknown as ReturnType<typeof createFileTransferDomain>,
-    }
+    const state = stub<ExtensionState>({
+      connection: stub<ExtensionState['connection']>({
+        socket,
+        relayPort,
+        token,
+        fileUploadSupported: true,
+      }),
+    })
 
-    const state = {
-      connection: { socket, relayPort, token, fileUploadSupported: true },
-    } as unknown as ExtensionState
-
+    let harness!: Harness
     const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (!url.includes('/files/') || init?.method !== 'POST') return await fetch(input, init)
@@ -116,7 +110,18 @@ describe('file download integration', () => {
       return await fetch(input, { ...init, headers, body: truncated })
     }) as typeof fetch
 
-    harness.fileTransfer = createFileTransferDomain({ state, fetchImpl, retryDelayMs: 0 })
+    harness = {
+      relayPort,
+      ipcPort,
+      token,
+      originUrl: `http://127.0.0.1:${originPort}/image.bin`,
+      bytes,
+      outputPath: path.join(homeDir, 'downloads', 'image.bin'),
+      posts: 0,
+      truncateFirstPost: options.truncateFirstPost ?? 0,
+      socket,
+      fileTransfer: createFileTransferDomain({ state, fetchImpl, retryDelayMs: 0 }),
+    }
 
     socket.onmessage = (event) => {
       const message = JSON.parse(String(event.data))

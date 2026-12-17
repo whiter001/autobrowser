@@ -10,6 +10,7 @@ import {
 import { readJsonPath } from '../src/core/collect.js'
 import type { CommandResponse } from '../src/cli/client.js'
 import type { CommandContext } from '../src/cli/commands/types.js'
+import { stub } from './test-doubles.js'
 
 async function fileExists(filePath: string): Promise<boolean> {
   try {
@@ -33,8 +34,8 @@ function createContext(
   handler: (command: string, args: Record<string, unknown>) => unknown,
   written: CommandResponse[],
 ): CommandContext {
-  return {
-    flags: { server: 'http://mock', engine: 'chromium' },
+  return stub<CommandContext>({
+    flags: stub<CommandContext['flags']>({ server: 'http://mock', engine: 'chromium' }),
     requestCommand: async (_baseUrl: string, command: string, args: object = {}) => {
       const result = handler(command, args as Record<string, unknown>)
       if (result instanceof Error) {
@@ -45,10 +46,10 @@ function createContext(
       }
       return { ok: true, result }
     },
-    writeResult: (payload: CommandResponse) => {
+    writeResult: (payload) => {
       written.push(payload as CommandResponse)
     },
-  } as unknown as CommandContext
+  })
 }
 
 /** 造一个假的可见卡片节点，用于在 Node 里直接跑页面侧签名脚本。 */

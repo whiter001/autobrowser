@@ -16,6 +16,7 @@ import {
 } from '../extension/background/page-observe.js'
 import type { ExtensionState, TabWithId } from '../extension/background/types.js'
 import type { FeedDomNode } from '../extension/background/feed-types.js'
+import { stub } from './test-doubles.js'
 
 const item = { url: null, author: 'Ada', handle: '@ada', text: 'hello' }
 
@@ -274,9 +275,9 @@ describe('feed timeline context and repost author', () => {
 })
 
 function createFeedHarness(changeEpoch: boolean) {
-  const state = {
-    targeting: { pageEpochs: new Map([[7, 1]]) },
-  } as unknown as ExtensionState
+  const state = stub<ExtensionState>({
+    targeting: stub<ExtensionState['targeting']>({ pageEpochs: new Map([[7, 1]]) }),
+  })
   const result: FeedCollectionResult = {
     pageEpoch: 1,
     selector: 'article',

@@ -1,24 +1,19 @@
 import { describe, expect, test } from 'bun:test'
 import { fillFormCommandRegistry } from '../src/cli/commands/fillform.js'
+import type { CommandResponse } from '../src/cli/client.js'
 import type { CommandContext } from '../src/cli/commands/types.js'
+import { stub } from './test-doubles.js'
 
 function createContext(overrides?: {
   rawInput?: string
-  requestCommand?: (
-    command: string,
-    args: Record<string, unknown>,
-  ) => Promise<{
-    ok: boolean
-    result?: unknown
-    error?: { message?: string }
-  }>
+  requestCommand?: (command: string, args: Record<string, unknown>) => Promise<CommandResponse>
 }): {
   context: CommandContext
   requestCalls: Array<{ command: string; args: Record<string, unknown> }>
 } {
   const requestCalls: Array<{ command: string; args: Record<string, unknown> }> = []
-  const context = {
-    flags: {
+  const context = stub<CommandContext>({
+    flags: stub<CommandContext['flags']>({
       json: false,
       server: 'http://127.0.0.1:3000',
       relayPort: 3000,
@@ -32,7 +27,7 @@ function createContext(overrides?: {
       base64: false,
       tab: null,
       frame: null,
-    },
+    }),
     homeDir: '/tmp/autobrowser',
     dependencies: {},
     writeHelp: () => 0,
@@ -58,7 +53,7 @@ function createContext(overrides?: {
     resolveScreenshotOutputPath: async () => '',
     collectHarFromNetwork: async () => ({}),
     writeHarFile: async () => '',
-  } as unknown as CommandContext
+  })
   return { context, requestCalls }
 }
 

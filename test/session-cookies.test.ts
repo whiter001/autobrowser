@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createSessionDomain } from '../extension/background/session.js'
 import type { ExtensionState, TabWithId } from '../extension/background/types.js'
+import { stub } from './test-doubles.js'
 
 interface DebuggerCall {
   tabId: number
@@ -12,9 +13,9 @@ function createCookiesClearHarness(tabUrl: string, cookies: unknown[]) {
   const debuggerCalls: DebuggerCall[] = []
   const session = createSessionDomain({
     // 只给 session.emulation 最小结构：set 系列命令会记录覆盖摘要
-    state: {
-      session: { emulation: new Map<number, Record<string, unknown>>() },
-    } as unknown as ExtensionState,
+    state: stub<ExtensionState>({
+      session: stub<ExtensionState['session']>({ emulation: new Map() }),
+    }),
     getTargetTab: async () => ({ id: 7, url: tabUrl }) as TabWithId,
     evaluateInTabContext: async () => {
       throw new Error('not used in this test')
@@ -145,9 +146,9 @@ describe('session cookiesGet filters', () => {
 function createCookiesSetHarness(tabUrl: string, setCookieResult?: Record<string, unknown>) {
   const debuggerCalls: DebuggerCall[] = []
   const session = createSessionDomain({
-    state: {
-      session: { emulation: new Map<number, Record<string, unknown>>() },
-    } as unknown as ExtensionState,
+    state: stub<ExtensionState>({
+      session: stub<ExtensionState['session']>({ emulation: new Map() }),
+    }),
     getTargetTab: async () => ({ id: 7, url: tabUrl }) as TabWithId,
     evaluateInTabContext: async () => {
       throw new Error('not used in this test')
@@ -226,10 +227,9 @@ function createSessionEvalHarness(options: SessionEvalHarnessOptions = {}) {
   const evalCalls: Array<{ tabId: unknown; expression: string }> = []
   const debuggerCalls: DebuggerCall[] = []
   const session = createSessionDomain({
-    // 只给 session.emulation 最小结构：set 系列命令会记录覆盖摘要
-    state: {
-      session: { emulation: new Map<number, Record<string, unknown>>() },
-    } as unknown as ExtensionState,
+    state: stub<ExtensionState>({
+      session: stub<ExtensionState['session']>({ emulation: new Map() }),
+    }),
     getTargetTab: async () =>
       ({ id: 7, url: options.tabUrl || 'https://app.example.com/' }) as TabWithId,
     evaluateInTabContext: async <TValue = unknown>(
@@ -423,9 +423,9 @@ describe('session set permission/ua/timezone/locale', () => {
 })
 
 function createEmulationHarness() {
-  const state = {
-    session: { emulation: new Map<number, Record<string, unknown>>() },
-  } as unknown as ExtensionState
+  const state = stub<ExtensionState>({
+    session: stub<ExtensionState['session']>({ emulation: new Map() }),
+  })
   const session = createSessionDomain({
     state,
     getTargetTab: async () => ({ id: 7 }) as TabWithId,

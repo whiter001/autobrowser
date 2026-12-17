@@ -4,6 +4,7 @@ import { createSessionDomain } from '../extension/background/session.js'
 import { createExtensionState } from '../extension/background/state.js'
 import { invalidatePageRefs } from '../extension/background/targeting.js'
 import type { DialogState, ExtensionState, TabWithId } from '../extension/background/types.js'
+import { stub } from './test-doubles.js'
 
 class MockWebSocket {
   static CONNECTING = 0
@@ -84,25 +85,25 @@ interface SessionHarnessOptions {
 function createSessionHarness(options: SessionHarnessOptions = {}) {
   const debuggerCalls: Array<{ tabId: number; method: string; params?: Record<string, unknown> }> =
     []
-  const state = {
-    targeting: {
+  const state = stub<ExtensionState>({
+    targeting: stub<ExtensionState['targeting']>({
       targetTabId: options.targetTabId ?? null,
       tabIdsByHandle: options.tabIdsByHandle ?? new Map<string, number>(),
-    },
-    session: {
+    }),
+    session: stub<ExtensionState['session']>({
       dialogs: new Map<number, DialogState>(),
-      lastDialog: null as Record<string, unknown> | null,
-      consoleMessages: [] as unknown[],
-      pageErrors: [] as unknown[],
+      lastDialog: null,
+      consoleMessages: [],
+      pageErrors: [],
       dialogAutoAccept: true,
-    },
-  }
+    }),
+  })
   if (options.dialog) {
     state.session.dialogs.set(7, options.dialog)
   }
 
   const session = createSessionDomain({
-    state: state as unknown as ExtensionState,
+    state,
     getTargetTab: async () => ({ id: 7 }) as TabWithId,
     evaluateInTabContext: async () => {
       throw new Error('not used in this test')

@@ -527,9 +527,12 @@ describe('WebDriver engine adapter', () => {
         engine: 'webkit',
         driverUrl: 'http://127.0.0.1:4723',
         homeDir: home,
-        fetchImpl: (async () => {
-          throw new Error('connection refused')
-        }) as unknown as typeof fetch,
+        fetchImpl: Object.assign(
+          async () => {
+            throw new Error('connection refused')
+          },
+          { preconnect: () => {} },
+        ),
       })
       expect(await handler('status', {})).toMatchObject({
         ok: false,

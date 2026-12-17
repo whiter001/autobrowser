@@ -84,20 +84,22 @@ async function withGlobals<TValue>(
   overrides: GlobalOverrides,
   run: () => Promise<TValue>,
 ): Promise<TValue> {
-  const scope = globalThis as unknown as Record<string, unknown>
+  // typeof globalThis 与任意字符串键的交集；只需一次收窄即可按动态 key 读写测试全局
+  const scope = globalThis as typeof globalThis & Record<string, unknown>
   const keys = ['PDFViewerApplication', 'pdfjsLib', 'fetch'] as const
   const previous = keys.map((key) => scope[key])
   if ('viewer' in overrides) scope.PDFViewerApplication = overrides.viewer
   else delete scope.PDFViewerApplication
   if ('pdfjsLib' in overrides) scope.pdfjsLib = overrides.pdfjsLib
   else delete scope.pdfjsLib
-  if ('fetch' in overrides) scope.fetch = overrides.fetch
+  // globalThis 本身已有 fetch 属性，直接赋值无法接受 unknown 替身，用 Reflect 写入同一属性
+  if ('fetch' in overrides) Reflect.set(globalThis, 'fetch', overrides.fetch)
   try {
     return await run()
   } finally {
     keys.forEach((key, index) => {
       if (previous[index] === undefined) delete scope[key]
-      else scope[key] = previous[index]
+      else Reflect.set(globalThis, key, previous[index])
     })
   }
 }
