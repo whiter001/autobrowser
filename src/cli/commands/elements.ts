@@ -13,6 +13,7 @@ import {
   readAllowedArg,
   readRequiredArg,
   requestAndWrite,
+  runActionCommand,
   throwCommandError,
 } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'
@@ -260,9 +261,7 @@ async function handleFind(rest: string[], context: CommandContext): Promise<numb
 
   const findArgs = parseOrThrow(() => parseFindArgs(rest))
 
-  const payload = await context.requestCommand(context.flags.server, 'find', findArgs)
-  context.writeResult(payload)
-  return payload.ok === false ? 1 : 0
+  return await runActionCommand(context, 'find', findArgs)
 }
 
 const handleHover = createSingleArgRequestCommand({

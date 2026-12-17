@@ -370,41 +370,28 @@ export function parseFeedRepostBy(context: string | null): string | null {
   return name
 }
 
-/**
- * 创建 feed 采集域：滚动收集条目、按策略去重并维护翻页状态。
- */
-export function createFeedFeature({
-  state,
-  getTargetTab,
-  evaluateInTabContext,
-}: PageObserveDependencies) {
-  async function collectFeed(
-    tabId: TabInput,
-    options: CollectFeedOptions,
-    frameSelector: FrameSelector,
-  ): Promise<FeedCollectionResult> {
-    const tab = await getTargetTab(tabId)
-    const pageEpoch = getPageEpoch(state, tab.id)
-    const selector = String(options.selector || '').trim() || 'article'
-    const limit = Math.min(FEED_MAX_ITEMS, normalizeFeedCount(options.limit, 30))
-    const maxScrolls = Math.min(FEED_MAX_SCROLLS, normalizeFeedCount(options.maxScrolls, 20))
-    const pauseMs = normalizeFeedCount(options.pauseMs, 900)
-    const stallRounds = normalizeFeedCount(options.stallRounds, 3)
-    const dedupe = options.dedupe
-    // 先按 host 粗筛候选；真正启用还要看页面 DOM 是否命中适配器特征。
-    const adapterCandidates = getFeedAdapterCandidates(tab.url)
+interface FeedCollectionExpressionParams {
+  selector: string
+  limit: number
+  maxScrolls: number
+  pauseMs: number
+  stallRounds: number
+  dedupe: FeedDedupeStrategy
+  pageEpoch: number
+  serializedFeedAdapters: string
+}
 
-    const { value } = await evaluateInTabContext<FeedCollectionResult>(
-      tab.id,
-      `(async () => {
-        const selector = ${JSON.stringify(selector)};
-        const limit = ${limit};
-        const maxScrolls = ${maxScrolls};
-        const pauseMs = ${pauseMs};
-        const stallRounds = ${stallRounds};
-        const dedupe = ${JSON.stringify(dedupe)};
-        const pageEpoch = ${pageEpoch};
-        const feedAdapterCandidates = ${serializeFeedAdapters(adapterCandidates)};
+/** 构造 feed 采集的页面内脚本：只做参数插值，脚本本体不依赖任何闭包状态。 */
+function buildFeedCollectionExpression(params: FeedCollectionExpressionParams): string {
+  return `(async () => {
+        const selector = ${JSON.stringify(params.selector)};
+        const limit = ${params.limit};
+        const maxScrolls = ${params.maxScrolls};
+        const pauseMs = ${params.pauseMs};
+        const stallRounds = ${params.stallRounds};
+        const dedupe = ${JSON.stringify(params.dedupe)};
+        const pageEpoch = ${params.pageEpoch};
+        const feedAdapterCandidates = ${params.serializedFeedAdapters};
 
 ${PAGE_CONTEXT_TEXT_HELPERS_SOURCE}
 ${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}
@@ -604,7 +591,47 @@ ${PAGE_CONTEXT_VISIBILITY_HELPERS_SOURCE}
           count: items.length,
           items,
         };
-      })()`,
+      })()`
+}
+
+/**
+ * 创建 feed 采集域：滚动收集条目、按策略去重并维护翻页状态。
+ */
+export function createFeedFeature({
+  state,
+  getTargetTab,
+  evaluateInTabContext,
+}: PageObserveDependencies) {
+  async function collectFeed(
+    tabId: TabInput,
+    options: CollectFeedOptions,
+    frameSelector: FrameSelector,
+  ): Promise<FeedCollectionResult> {
+    const tab = await getTargetTab(tabId)
+    const pageEpoch = getPageEpoch(state, tab.id)
+    const selector = String(options.selector || '').trim() || 'article'
+    const limit = Math.min(FEED_MAX_ITEMS, normalizeFeedCount(options.limit, 30))
+    const maxScrolls = Math.min(FEED_MAX_SCROLLS, normalizeFeedCount(options.maxScrolls, 20))
+    const pauseMs = normalizeFeedCount(options.pauseMs, 900)
+    const stallRounds = normalizeFeedCount(options.stallRounds, 3)
+    const dedupe = options.dedupe
+    // 先按 host 粗筛候选；真正启用还要看页面 DOM 是否命中适配器特征。
+    const adapterCandidates = getFeedAdapterCandidates(tab.url)
+
+    // 适配器序列化在扩展侧完成，页面脚本只接收注入后的源码字符串。
+    const serializedFeedAdapters = serializeFeedAdapters(adapterCandidates)
+    const { value } = await evaluateInTabContext<FeedCollectionResult>(
+      tab.id,
+      buildFeedCollectionExpression({
+        selector,
+        limit,
+        maxScrolls,
+        pauseMs,
+        stallRounds,
+        dedupe,
+        pageEpoch,
+        serializedFeedAdapters,
+      }),
       // 滚动采集可能远超默认 60s（maxScrolls * pauseMs），显式放宽 evaluate 上限避免被掐断
       withFrameSelectorOptions(frameSelector, { timeoutMs: maxScrolls * pauseMs + 60_000 }),
     )

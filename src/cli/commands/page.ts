@@ -23,6 +23,7 @@ import {
   parseOrThrow,
   readAllowedArg,
   requestAndWrite,
+  runActionCommand,
   throwCommandError,
   writeFailedResult,
   writeJsonlOutput,
@@ -610,9 +611,7 @@ async function handleSearch(rest: string[], context: CommandContext): Promise<nu
     parseSearchArgs(rest, context.flags.responseFormat === 'concise' ? 10 : 20),
   )
 
-  const payload = await context.requestCommand(context.flags.server, 'search', searchArgs)
-  context.writeResult(payload)
-  return payload.ok === false ? 1 : 0
+  return await runActionCommand(context, 'search', searchArgs)
 }
 
 async function handleFeed(rest: string[], context: CommandContext): Promise<number | void> {

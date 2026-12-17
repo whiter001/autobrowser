@@ -33,7 +33,7 @@ import {
   type SessionRecord,
 } from '../../core/sessions.js'
 import { getCommandDefaultAction, isCommandAction } from './actions.js'
-import { throwCommandError, writeFailedResult } from './shared.js'
+import { runActionCommand, throwCommandError, writeFailedResult } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'
 
 /** 优雅关闭时等待 state 持久化完成的兜底时长；超时则强制退出，避免 --serve 进程挂死 */
@@ -536,9 +536,7 @@ async function handleConnect(rest: string[], context: CommandContext): Promise<n
   }
 
   if (context.flags.engine !== 'chromium') {
-    const payload = await context.requestCommand(context.flags.server, 'status', {})
-    context.writeResult(payload)
-    return payload.ok === false ? 1 : 0
+    return await runActionCommand(context, 'status', {})
   }
 
   let status = await context.getStatus(context.flags.server).catch(() => null)
@@ -989,9 +987,7 @@ async function handleSession(rest: string[], context: CommandContext): Promise<n
 
       if (sessionAction === 'attach') {
         if (context.flags.engine !== 'chromium') {
-          const payload = await context.requestCommand(context.flags.server, 'status', {})
-          context.writeResult(payload)
-          return payload.ok === false ? 1 : 0
+          return await runActionCommand(context, 'status', {})
         }
         const server = await ensureBackgroundServer(context, { announceAlreadyRunning: false })
         if (!server) return 1
@@ -1016,9 +1012,7 @@ async function handleSession(rest: string[], context: CommandContext): Promise<n
         return 0
       }
       if (sessionAction === 'close-all') {
-        const payload = await context.requestCommand(context.flags.server, 'close', { all: true })
-        context.writeResult(payload)
-        return payload.ok === false ? 1 : 0
+        return await runActionCommand(context, 'close', { all: true })
       }
       const session = await readSession(baseHomeDir, name).catch((error) => {
         if ((error as { code?: string }).code === 'SESSION_NOT_FOUND') return null

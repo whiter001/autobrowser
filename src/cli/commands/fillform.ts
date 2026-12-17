@@ -1,5 +1,5 @@
 import { isRecord } from '../client.js'
-import { helpRequested, parseOrThrow } from './shared.js'
+import { helpRequested, parseOrThrow, runActionCommand } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'
 
 interface FillFormField {
@@ -54,9 +54,7 @@ async function handleFillForm(rest: string[], context: CommandContext): Promise<
   const rawInput = await context.resolveEvalScript(rest)
   const fields = parseOrThrow(() => parseFillFormInput(rawInput))
 
-  const payload = await context.requestCommand(context.flags.server, 'fillform', { fields })
-  context.writeResult(payload)
-  return payload.ok === false ? 1 : 0
+  return await runActionCommand(context, 'fillform', { fields })
 }
 
 export const fillFormCommandRegistry: CommandRegistry = {

@@ -109,6 +109,15 @@ export function normalizeFeedCount(value: number | undefined, fallback: number):
   return Math.max(0, Math.floor(value))
 }
 
+/**
+ * 与 snapshot 共用同一套语义：Ant Design Vue TreeSelect 节点没有显式 role，按 treeitem 处理。
+ *
+ * Ant Design Vue TreeSelect 的节点文本容器只有 title、没有显式 role，
+ * 但它在组件语义上是树选项：加入候选并按 treeitem 推断后，snapshot/find 才能用 role/name 定位。
+ * 这是组件语义适配，不做站点 URL 特判；显式 role 仍然优先。
+ */
+export const ANT_TREE_NODE_SELECTOR = '.ant-select-tree-node-content-wrapper[title]'
+
 export const PAGE_CONTEXT_TEXT_HELPERS_SOURCE = [
   collapseWhitespace.toString(),
   splitWhitespaceTokens.toString(),

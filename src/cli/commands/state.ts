@@ -37,33 +37,45 @@ interface NetworkHarStopResult {
   checkpoint?: { saved?: boolean; error?: string; recovery?: Record<string, unknown> }
 }
 
-function parseNetworkTimeoutArgs(
+interface NetworkOptionValues {
+  timeoutMs?: number
+  captureId?: string
+}
+
+/**
+ * 读取 --timeout-ms / --capture-id 的选项值并写入 options。
+ * 缺值或下一项仍是选项时报 missing value，返回消费后的下标。
+ */
+function readNetworkOptionValue(
   rest: string[],
-  harStop = false,
-): { timeoutMs?: number; captureId?: string; includeUrls?: boolean } {
-  const result: { timeoutMs?: number; captureId?: string; includeUrls?: boolean } = {}
+  index: number,
+  value: string,
+  options: NetworkOptionValues,
+): number {
+  const argument = rest[index + 1]
+  if (!argument?.trim() || argument.startsWith('--')) {
+    throw new Error(`missing value for ${value}`)
+  }
+  if (value === '--capture-id') {
+    options.captureId = argument
+  } else {
+    options.timeoutMs = parseOptionalNumberArg(argument, 'timeout ms', Number.NaN, {
+      min: 1,
+      integer: true,
+    })
+  }
+  return index + 1
+}
+
+function parseNetworkTimeoutArgs(rest: string[]): { timeoutMs?: number } {
+  const result: { timeoutMs?: number } = {}
   const seen = new Set<string>()
   for (let index = 0; index < rest.length; index += 1) {
     const value = rest[index]
     if (seen.has(value)) throw new Error(`duplicate network option: ${value}`)
     seen.add(value)
-    if (harStop && value === '--include-urls') {
-      result.includeUrls = true
-      continue
-    }
-    if (value === '--timeout-ms' || (harStop && value === '--capture-id')) {
-      const argument = rest[index + 1]
-      if (!argument?.trim() || argument.startsWith('--')) {
-        throw new Error(`missing value for ${value}`)
-      }
-      if (value === '--capture-id') result.captureId = argument
-      else {
-        result.timeoutMs = parseOptionalNumberArg(argument, 'timeout ms', Number.NaN, {
-          min: 1,
-          integer: true,
-        })
-      }
-      index += 1
+    if (value === '--timeout-ms') {
+      index = readNetworkOptionValue(rest, index, value, result)
       continue
     }
     throw new Error(`unsupported network option: ${value}`)
@@ -106,18 +118,7 @@ function parseNetworkHarStopArgs(rest: string[], harStop: boolean): NetworkHarSt
     }
 
     if (value === '--timeout-ms' || (harStop && value === '--capture-id')) {
-      const argument = rest[index + 1]
-      if (!argument?.trim() || argument.startsWith('--')) {
-        throw new Error(`missing value for ${value}`)
-      }
-      if (value === '--capture-id') args.options.captureId = argument
-      else {
-        args.options.timeoutMs = parseOptionalNumberArg(argument, 'timeout ms', Number.NaN, {
-          min: 1,
-          integer: true,
-        })
-      }
-      index += 1
+      index = readNetworkOptionValue(rest, index, value, args.options)
       continue
     }
 
