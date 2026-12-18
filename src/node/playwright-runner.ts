@@ -5,8 +5,8 @@ import {
   type CDPMessage,
   type PlaywrightTab,
 } from './playwright-browser-model.js'
-import { readDebuggerSession, type CDPArgs, type CDPResult } from './playwright-cdp-types.js'
-import { isRecord } from './record.js'
+import { readDebuggerSession, type CDPArgs, type CDPResult } from '../core/playwright-cdp-types.js'
+import { isRecord } from '../core/record.js'
 
 export interface PlaywrightRunTransport {
   start: (tabId: number) => Promise<void>

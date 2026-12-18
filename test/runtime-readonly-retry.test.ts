@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { createRuntime } from '../src/core/runtime.js'
+import { createRuntime } from '../src/node/runtime.js'
 import { stub } from './test-doubles.js'
 
 function openSocket(send: (message: Record<string, unknown>) => void) {

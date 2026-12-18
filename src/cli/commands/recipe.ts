@@ -9,15 +9,15 @@ import {
   RECIPE_MIN_TIMEOUT_MS,
   isValidRecipeName,
   type RecipeSpec,
-} from '../../core/recipe.js'
-import { writeJsonFile } from '../../core/protocol.js'
+} from '../../node/recipe.js'
+import { writeJsonFile } from '../../node/protocol.js'
 import { stripBom } from '../../core/text.js'
 import { CliUsageError } from '../cli-error.js'
 import { helpRequested, helpRequestedIn } from './shared.js'
-import { COMMAND_ACTIONS } from './actions.js'
+import { getCommandActions } from './actions.js'
 import type { CommandContext, CommandRegistry } from './types.js'
 
-const RECIPE_ACTIONS = COMMAND_ACTIONS.recipe.actions
+const RECIPE_ACTIONS = getCommandActions('recipe')
 
 const RECIPE_NOT_FOUND = 'RECIPE_NOT_FOUND'
 const RECIPE_ALREADY_EXISTS = 'RECIPE_ALREADY_EXISTS'

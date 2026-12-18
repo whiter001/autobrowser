@@ -1,11 +1,11 @@
-import { htmlResponse, jsonResponse, textResponse } from './core/protocol.js'
-import { getExtensionUrl } from './core/extension.js'
-import { createRuntime, type Runtime } from './core/runtime.js'
-import { ResponseUploadError } from './core/response-upload.js'
-import { FileUploadError } from './core/file-upload.js'
+import { htmlResponse, jsonResponse, textResponse } from './node/protocol.js'
+import { getExtensionUrl } from './node/extension.js'
+import { createRuntime, type Runtime } from './node/runtime.js'
+import { ResponseUploadError } from './node/response-upload.js'
+import { FileUploadError } from './node/file-upload.js'
 import { errorRetryable } from './core/tool-error.js'
 import { describeErrorCode } from './core/error-actions.js'
-import type { ErrorWithCode } from './core/runtime-types.js'
+import type { ErrorWithCode } from './node/runtime-types.js'
 
 function escapeHtml(value: string): string {
   return String(value)

@@ -1,4 +1,4 @@
-import type { BrowserLaunchConfig } from '../core/config.js'
+import type { BrowserLaunchConfig } from '../node/config.js'
 import type { DetachedProcessHandle } from './server-control.js'
 import type { ResponseFormat } from './response-format.js'
 

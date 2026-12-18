@@ -11,16 +11,16 @@ import {
   readJsonFile,
   writeJsonFile,
 } from './protocol.js'
-import { commandSupportsTabTarget, validateCommandArgs } from './command-spec.js'
-import { withDiagnosePointer } from './diagnose.js'
-import { isRecord } from './record.js'
-import { describeErrorCode } from './error-actions.js'
+import { commandSupportsTabTarget, validateCommandArgs } from '../core/command-spec.js'
+import { withDiagnosePointer } from '../core/diagnose.js'
+import { isRecord } from '../core/record.js'
+import { describeErrorCode } from '../core/error-actions.js'
 import { runPlaywrightScript } from './playwright-runner.js'
 import { createPlaywrightTransportHub } from './playwright-transport.js'
 import { TabRunLock } from './tab-run-lock.js'
-import { errorRetryable } from './tool-error.js'
-import { DEFAULT_REQUEST_TIMEOUT_MS, getCommandRequestBudgetMs } from './command-budget.js'
-import { ResponseAssembler, ResponseTransferError } from './response-transfer.js'
+import { errorRetryable } from '../core/tool-error.js'
+import { DEFAULT_REQUEST_TIMEOUT_MS, getCommandRequestBudgetMs } from '../core/command-budget.js'
+import { ResponseAssembler, ResponseTransferError } from '../core/response-transfer.js'
 import type { ResponseUploadProgress } from './response-upload.js'
 import type { FileUploadProgress } from './file-upload.js'
 import {

@@ -23,7 +23,7 @@ import {
   type CheckpointEntry,
   type CheckpointFile,
 } from './hls-files.js'
-import { sha256File } from '../core/upload-common.js'
+import { sha256File } from '../node/upload-common.js'
 import {
   buildLocalPlaylist,
   createDefaultToolRunner,

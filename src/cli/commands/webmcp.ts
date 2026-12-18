@@ -1,11 +1,11 @@
 import { isRecord } from '../client.js'
 import { createActionCommand, parseOrThrow, requestAndWrite, throwCommandError } from './shared.js'
-import { COMMAND_ACTIONS } from './actions.js'
+import { getCommandActions } from './actions.js'
 import type { CommandRegistry } from './types.js'
 
 const handleWebMcp = createActionCommand({
   helpPath: ['webmcp'],
-  allowed: COMMAND_ACTIONS.webmcp.actions,
+  allowed: getCommandActions('webmcp'),
   handle: async (rest, context, action) => {
     if (action === 'list') {
       if (rest.length) return throwCommandError(`unexpected argument for webmcp list: ${rest[0]}`)

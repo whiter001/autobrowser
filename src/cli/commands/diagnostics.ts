@@ -11,7 +11,7 @@ import {
   throwCommandError,
   writeFailedResult,
 } from './shared.js'
-import { COMMAND_ACTIONS } from './actions.js'
+import { getCommandActions } from './actions.js'
 import type { CommandContext, CommandRegistry } from './types.js'
 
 async function resolveTracePath(outputPath: string | null): Promise<string> {
@@ -158,7 +158,7 @@ async function handleVideo(rest: string[], context: CommandContext): Promise<num
 
 const handleActions = createActionCommand({
   helpPath: ['actions'],
-  allowed: COMMAND_ACTIONS.actions.actions,
+  allowed: getCommandActions('actions'),
   handle: async (rest, context, action) => {
     if (action === 'clear') {
       if (rest.length) return throwCommandError(`unexpected argument for actions clear: ${rest[0]}`)

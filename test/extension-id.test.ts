@@ -4,7 +4,7 @@ import {
   getExtensionId,
   getExtensionUrl,
   resolveExtensionId,
-} from '../src/core/extension.js'
+} from '../src/node/extension.js'
 
 describe('extension url helpers', () => {
   test('derives a stable extension id from the public key', () => {

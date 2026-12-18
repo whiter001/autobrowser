@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { type BrowserLaunchConfig } from '../core/config.js'
+import { type BrowserLaunchConfig } from '../node/config.js'
 
 const execFileAsync = promisify(execFile)
 

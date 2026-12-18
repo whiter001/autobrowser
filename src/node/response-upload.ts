@@ -1,7 +1,7 @@
 import { mkdir, open, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { getStateDir } from './protocol.js'
-import { MAX_RESPONSE_BYTES, ResponseTransferError } from './response-transfer.js'
+import { MAX_RESPONSE_BYTES, ResponseTransferError } from '../core/response-transfer.js'
 import {
   detachUpload,
   parseUploadContentRange,

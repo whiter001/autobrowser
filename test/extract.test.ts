@@ -11,7 +11,7 @@ import {
   parseExtractResult,
   resolveExtractLimit,
   type ExtractPageResult,
-} from '../src/core/extract.js'
+} from '../src/node/extract.js'
 import { HELP_ROOT } from '../src/cli/help.js'
 import { cliErrorPayload, runCli } from './command-line-test-utils.js'
 

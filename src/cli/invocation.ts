@@ -1,5 +1,5 @@
-import { getHomeDir } from '../core/protocol.js'
-import { readSession } from '../core/sessions.js'
+import { getHomeDir } from '../node/protocol.js'
+import { readSession } from '../node/sessions.js'
 import { normalizeWorkspaceId } from '../core/workspaces.js'
 import { resolveAutomaticWorkspaceId } from './caller-identity.js'
 import { CliUsageError } from './cli-error.js'

@@ -7,7 +7,7 @@
  */
 
 import { normalizeExtractExpect, type QualityItemExpect } from './quality.js'
-import { isRecord } from './record.js'
+import { isRecord } from '../core/record.js'
 
 export const EXTRACT_MAX_LIMIT = 10_000
 

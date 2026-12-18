@@ -10,7 +10,7 @@ import {
   QUALITY_MAX_FAILURES,
   QUALITY_MAX_SAMPLES,
   readQualityPath,
-} from '../src/core/quality.js'
+} from '../src/node/quality.js'
 
 // ---------- spec 校验 ----------
 

@@ -4,7 +4,7 @@ import {
   createWebDriverClient,
   type WebDriverEngine,
   type WebDriverError,
-} from '../core/webdriver.js'
+} from '../node/webdriver.js'
 
 interface WebDriverCommandOptions {
   engine: WebDriverEngine

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { FileUploadError, FileUploadStore } from '../src/core/file-upload.js'
+import { FileUploadError, FileUploadStore } from '../src/node/file-upload.js'
 import { MAX_FILE_UPLOAD_BYTES } from '../src/core/file-transfer.js'
 
 function sha256(bytes: Uint8Array): string {

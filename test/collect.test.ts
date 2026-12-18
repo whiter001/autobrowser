@@ -7,7 +7,7 @@ import {
   FEED_SIGNATURE_EVAL_SCRIPT,
   feedSignatureWaitExpression,
 } from '../src/cli/commands/collect.js'
-import { readJsonPath } from '../src/core/collect.js'
+import { readJsonPath } from '../src/node/collect.js'
 import type { CommandResponse } from '../src/cli/client.js'
 import type { CommandContext } from '../src/cli/commands/types.js'
 import { stub } from './test-doubles.js'

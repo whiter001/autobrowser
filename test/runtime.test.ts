@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { access, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { createRuntime } from '../src/core/runtime.js'
+import { createRuntime } from '../src/node/runtime.js'
 import { shouldTriggerAutoConnect } from '../src/cli/client.js'
 import {
   MAX_RESPONSE_BYTES,

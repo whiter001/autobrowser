@@ -22,7 +22,7 @@ import {
   truncateDiagnoseText,
   withDiagnosePointer,
 } from '../src/core/diagnose.js'
-import { createRuntime } from '../src/core/runtime.js'
+import { createRuntime } from '../src/node/runtime.js'
 import { createStaleTabHandleError } from '../extension/background/targeting.js'
 import { cliErrorPayload, runCli } from './command-line-test-utils.js'
 import { createMinimalRouter } from './command-router.test.js'

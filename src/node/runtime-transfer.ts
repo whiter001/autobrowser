@@ -1,6 +1,6 @@
-import { FILE_UPLOAD_CHUNK_SHA256_HEADER } from './file-transfer.js'
+import { FILE_UPLOAD_CHUNK_SHA256_HEADER } from '../core/file-transfer.js'
 import { FileUploadError, FileUploadStore, type FileUploadProgress } from './file-upload.js'
-import { parseTransferredResponse, ResponseTransferError } from './response-transfer.js'
+import { parseTransferredResponse, ResponseTransferError } from '../core/response-transfer.js'
 import {
   ResponseUploadError,
   ResponseUploadStore,

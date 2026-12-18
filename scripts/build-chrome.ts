@@ -1,6 +1,6 @@
 import { copyFile, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { EXTENSION_PUBLIC_KEY } from '../src/core/extension.js'
+import { EXTENSION_PUBLIC_KEY } from '../src/node/extension.js'
 import { createBuildInfo, formatBuildVersionName, writeBuildInfoFile } from './lib/build-info.js'
 import { buildPdfJsAssets } from './lib/pdfjs-assets.js'
 

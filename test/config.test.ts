@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { resolveConnectLaunchConfig } from '../src/core/config.js'
-import { getConfigPath } from '../src/core/protocol.js'
+import { resolveConnectLaunchConfig } from '../src/node/config.js'
+import { getConfigPath } from '../src/node/protocol.js'
 
 const DEFAULT_EXTENSION_ID = 'bfccnpkjkbhceghimfjgnkigilidldep'
 const tempDirs: string[] = []

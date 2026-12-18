@@ -2,13 +2,13 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { getConfigPath, getTokenPath, readJsonFile, writeJsonFile } from '../src/core/protocol.js'
+import { getConfigPath, getTokenPath, readJsonFile, writeJsonFile } from '../src/node/protocol.js'
 import {
   createSession,
   deleteSessionData,
   listSessions,
   readSession,
-} from '../src/core/sessions.js'
+} from '../src/node/sessions.js'
 
 async function withTempHome(run: (home: string) => Promise<void>): Promise<void> {
   const home = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-sessions-'))

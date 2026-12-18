@@ -1,6 +1,6 @@
-import type { CDPArgs, CDPResult } from './playwright-cdp-types.js'
+import type { CDPArgs, CDPResult } from '../core/playwright-cdp-types.js'
 import { createId } from './protocol.js'
-import { isRecord } from './record.js'
+import { isRecord } from '../core/record.js'
 import { createExtensionDisconnectedError } from './runtime-connection.js'
 import type { ErrorWithCode, ExtensionMetadata } from './runtime-types.js'
 import type { PlaywrightRunTransport } from './playwright-runner.js'

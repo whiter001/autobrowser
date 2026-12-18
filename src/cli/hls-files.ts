@@ -14,7 +14,7 @@ import {
 } from 'node:fs/promises'
 import path from 'node:path'
 import { HlsDownloadError } from './hls-error.js'
-import { sha256File } from '../core/upload-common.js'
+import { sha256File } from '../node/upload-common.js'
 
 export const CHECKPOINT_VERSION = 1
 

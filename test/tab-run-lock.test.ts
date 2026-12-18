@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { TabRunLock } from '../src/core/tab-run-lock.js'
+import { TabRunLock } from '../src/node/tab-run-lock.js'
 
 describe('TabRunLock', () => {
   test('waits for existing commands and blocks new same-tab commands before acquisition', async () => {

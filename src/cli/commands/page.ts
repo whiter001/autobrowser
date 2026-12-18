@@ -14,7 +14,7 @@ import {
 } from '../parse.js'
 import { buildSnapshotJsonl } from '../snapshot-export.js'
 import { buildSnapshotFieldJsonl, type SnapshotFieldSelection } from '../snapshot-structure.js'
-import { COMMAND_ACTIONS, isCommandAction } from './actions.js'
+import { getCommandActions, isCommandAction } from './actions.js'
 import {
   createActionCommand,
   createNoArgRequestCommand,
@@ -452,7 +452,7 @@ async function handleCdp(rest: string[], context: CommandContext): Promise<numbe
 }
 
 async function handleScript(rest: string[], context: CommandContext): Promise<number | void> {
-  const action = readAllowedArg(rest[0], context, ['script'], COMMAND_ACTIONS.script.actions)
+  const action = readAllowedArg(rest[0], context, ['script'], getCommandActions('script'))
   if (!action) {
     return 0
   }
@@ -746,7 +746,7 @@ async function handleClose(rest: string[], context: CommandContext): Promise<num
 
 const handleWindow = createActionCommand({
   helpPath: ['window'],
-  allowed: COMMAND_ACTIONS.window.actions,
+  allowed: getCommandActions('window'),
   handle: async (_rest, context, action) => {
     await requestAndWrite(context, 'window', { action })
     return 0
@@ -816,7 +816,7 @@ async function handleGet(rest: string[], context: CommandContext): Promise<numbe
 
 const handleDialog = createActionCommand({
   helpPath: ['dialog'],
-  allowed: COMMAND_ACTIONS.dialog.actions,
+  allowed: getCommandActions('dialog'),
   handle: async (rest, context, action) => {
     if (action === 'status') {
       await requestAndWrite(context, 'dialog', { action: 'status' })

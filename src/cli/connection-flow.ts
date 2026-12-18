@@ -1,8 +1,8 @@
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { resolveConnectLaunchConfig, resolveExtensionId } from '../core/config.js'
-import { getExtensionUrl } from '../core/extension.js'
-import { DEFAULT_RELAY_PORT, getTokenPath, writeJsonFile } from '../core/protocol.js'
+import { resolveConnectLaunchConfig, resolveExtensionId } from '../node/config.js'
+import { getExtensionUrl } from '../node/extension.js'
+import { DEFAULT_RELAY_PORT, getTokenPath, writeJsonFile } from '../node/protocol.js'
 import { BrowserProfileLockError, openUrl } from './browser-launch.js'
 import { startBackgroundServer } from './server-boot.js'
 import {

@@ -4,13 +4,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { rm } from 'node:fs/promises'
 import { recipeCommandRegistry } from '../src/cli/commands/recipe.js'
-import { createSession } from '../src/core/sessions.js'
+import { createSession } from '../src/node/sessions.js'
 import {
   isValidIsoTimestamp,
   isValidRecipeName,
   normalizeRecipeSpec,
   RECIPE_MAX_SCRIPT_BYTES,
-} from '../src/core/recipe.js'
+} from '../src/node/recipe.js'
 import type { CommandResponse } from '../src/cli/client.js'
 import type { CommandContext } from '../src/cli/commands/types.js'
 import { stub } from './test-doubles.js'

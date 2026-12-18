@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs'
 import { mkdir, open, readFile, stat, truncate, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { writeJsonFile } from '../../core/protocol.js'
+import { writeJsonFile } from '../../node/protocol.js'
 import { stripBom } from '../../core/text.js'
 import {
   collectItemHash,
@@ -12,7 +12,7 @@ import {
   type CollectItem,
   type CollectSpec,
   type CollectStatus,
-} from '../../core/collect.js'
+} from '../../node/collect.js'
 import {
   describeFinalQualityActual,
   describeItemQualityActual,
@@ -23,7 +23,7 @@ import {
   QUALITY_GATE_FAILED,
   type CollectFinalExpect,
   type FinalQualityEvaluation,
-} from '../../core/quality.js'
+} from '../../node/quality.js'
 import { isRecord, type CommandResponse } from '../client.js'
 import { helpRequested } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'

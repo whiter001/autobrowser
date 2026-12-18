@@ -1,4 +1,4 @@
-import { resolveExtensionId } from '../../core/config.js'
+import { resolveExtensionId } from '../../node/config.js'
 import {
   getConfigPath,
   getHomeDir,
@@ -6,7 +6,7 @@ import {
   getTokenPath,
   isPortInUse,
   readJsonFile,
-} from '../../core/protocol.js'
+} from '../../node/protocol.js'
 import { compareBuilds, readCliBuildInfo } from '../build-info.js'
 import { detectInvocationShell } from '../caller-identity.js'
 import { readExtensionBuildInfo } from '../extension-build-info.js'
@@ -31,7 +31,7 @@ import {
   listSessions,
   readSession,
   type SessionRecord,
-} from '../../core/sessions.js'
+} from '../../node/sessions.js'
 import { getCommandDefaultAction, isCommandAction } from './actions.js'
 import { runActionCommand, throwCommandError, writeFailedResult } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'

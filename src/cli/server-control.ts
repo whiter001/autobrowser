@@ -6,7 +6,7 @@ import {
   getTokenPath,
   isPortInUse,
   readJsonFile,
-} from '../core/protocol.js'
+} from '../node/protocol.js'
 import { getStatus } from './client.js'
 
 const execFileAsync = promisify(execFile)

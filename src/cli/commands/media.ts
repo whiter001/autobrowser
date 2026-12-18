@@ -13,7 +13,7 @@ import {
   MAX_DOWNLOAD_RETRIES,
   MAX_DOWNLOAD_RETRY_DELAY_MS,
 } from '../../core/file-transfer.js'
-import { COMMAND_ACTIONS, isCommandAction } from './actions.js'
+import { getCommandActions, isCommandAction } from './actions.js'
 import { helpRequested, throwCommandError } from './shared.js'
 import type { CommandContext, CommandHandler, CommandRegistry } from './types.js'
 
@@ -308,7 +308,7 @@ const handleMedia: CommandHandler = async (rest, context) => {
   if (rest[0] === 'list' && helpRequested(rest[1], context, ['media', 'list'])) return 0
   if (!isCommandAction('media', rest[0])) {
     return throwCommandError(
-      `unsupported media action; expected ${COMMAND_ACTIONS.media.actions.join('|')}`,
+      `unsupported media action; expected ${getCommandActions('media').join('|')}`,
     )
   }
   const extra = rest.slice(1)

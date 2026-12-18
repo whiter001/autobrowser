@@ -2,7 +2,7 @@ import { chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'no
 import { createConnection } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { stripBom } from './text.js'
+import { stripBom } from '../core/text.js'
 
 export const DEFAULT_RELAY_PORT = 57978
 export const DEFAULT_IPC_PORT = 57979

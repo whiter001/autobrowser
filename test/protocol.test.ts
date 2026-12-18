@@ -9,7 +9,7 @@ import {
   isValidPort,
   readJsonFile,
   writeJsonFile,
-} from '../src/core/protocol.js'
+} from '../src/node/protocol.js'
 
 describe('protocol file helpers', () => {
   const tempDirs: string[] = []

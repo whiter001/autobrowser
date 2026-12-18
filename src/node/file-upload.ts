@@ -8,7 +8,7 @@ import {
   FILE_UPLOAD_CHUNK_BYTES,
   FILE_UPLOAD_IDLE_TIMEOUT_MS,
   MAX_FILE_UPLOAD_BYTES,
-} from './file-transfer.js'
+} from '../core/file-transfer.js'
 import {
   detachUpload,
   parseUploadContentRange,

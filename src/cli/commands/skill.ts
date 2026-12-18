@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CLI_ERROR_CODES, CliUsageError } from '../cli-error.js'
-import { COMMAND_ACTIONS } from './actions.js'
+import { getCommandActions } from './actions.js'
 import { createActionCommand, throwCommandError } from './shared.js'
 import type { CommandRegistry } from './types.js'
 
@@ -372,7 +372,7 @@ async function handleStatus(): Promise<number | void> {
 export const skillCommandRegistry: CommandRegistry = {
   skill: createActionCommand({
     helpPath: ['skill'],
-    allowed: COMMAND_ACTIONS.skill.actions,
+    allowed: getCommandActions('skill'),
     handle: async (_rest, _context, action) => {
       if (action === 'sync') return handleSync()
       return handleStatus()

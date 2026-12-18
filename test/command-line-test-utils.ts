@@ -4,7 +4,7 @@ import path from 'node:path'
 import { main } from '../src/cli.js'
 import type { DetachedProcessHandle } from '../src/cli/server-control.js'
 import type { CliDependencies } from '../src/cli/types.js'
-import type { BrowserLaunchConfig } from '../src/core/config.js'
+import type { BrowserLaunchConfig } from '../src/node/config.js'
 
 /** CLI 发给 relay 的请求体结构：command + args。 */
 export interface CliCommandBody {

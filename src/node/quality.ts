@@ -11,7 +11,7 @@
 
 import { createHash } from 'node:crypto'
 import { readDotPath } from './path.js'
-import { isRecord } from './record.js'
+import { isRecord } from '../core/record.js'
 
 /** 数据质量闸门失败时使用的错误码。 */
 export const QUALITY_GATE_FAILED = 'QUALITY_GATE_FAILED'

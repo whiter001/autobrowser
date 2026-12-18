@@ -7,7 +7,7 @@ import { createServer as createNetServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { getStatus, requestCommandRaw, type CommandResponse } from '../src/cli/client.js'
-import { getExtensionId, getExtensionUrl } from '../src/core/extension.js'
+import { getExtensionId, getExtensionUrl } from '../src/node/extension.js'
 import { startServers } from '../src/server.js'
 
 // 真实浏览器冒烟测试（opt-in）：

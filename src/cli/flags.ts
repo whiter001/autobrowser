@@ -1,4 +1,4 @@
-import { DEFAULT_IPC_PORT, DEFAULT_RELAY_PORT, isValidPort } from '../core/protocol.js'
+import { DEFAULT_IPC_PORT, DEFAULT_RELAY_PORT, isValidPort } from '../node/protocol.js'
 import { optionHintSuffix } from './option-hints.js'
 import { parseResponseFormat } from './response-format.js'
 import { type CliFlags, type ParsedCli } from './types.js'

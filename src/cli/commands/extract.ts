@@ -10,15 +10,15 @@ import {
   resolveExtractLimit,
   type ExtractPageResult,
   type ExtractSpec,
-} from '../../core/extract.js'
+} from '../../node/extract.js'
 import {
   describeItemQualityActual,
   describeQualityFailures,
   evaluateItemQuality,
   QUALITY_GATE_FAILED,
-} from '../../core/quality.js'
+} from '../../node/quality.js'
 import { stripBom } from '../../core/text.js'
-import { writeFileAtomically } from '../../core/protocol.js'
+import { writeFileAtomically } from '../../node/protocol.js'
 import { isHelpToken } from '../help.js'
 import { parseOrThrow, throwCommandError, writeFailedResult } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'

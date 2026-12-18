@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { ResponseUploadError, ResponseUploadStore } from '../src/core/response-upload.js'
+import { ResponseUploadError, ResponseUploadStore } from '../src/node/response-upload.js'
 import { MAX_RESPONSE_BYTES } from '../src/core/response-transfer.js'
 
 const encoder = new TextEncoder()

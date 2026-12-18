@@ -7,7 +7,7 @@ import type { TabSummary } from '../extension/background/types.js'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { createRuntime } from '../src/core/runtime.js'
+import { createRuntime } from '../src/node/runtime.js'
 import { responseByteLength } from '../src/core/response-transfer.js'
 
 function defineGlobalValue(name: string, value: unknown): void {

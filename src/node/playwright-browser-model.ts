@@ -24,7 +24,7 @@ import {
   type CDPParams,
   type CDPResult,
   type CDPTargetInfo,
-} from './playwright-cdp-types.js'
+} from '../core/playwright-cdp-types.js'
 
 export type CDPMessage = {
   id?: number

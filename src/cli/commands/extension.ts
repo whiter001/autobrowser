@@ -1,10 +1,10 @@
 import { createActionCommand, requestAndWrite, throwCommandError } from './shared.js'
-import { COMMAND_ACTIONS } from './actions.js'
+import { getCommandActions } from './actions.js'
 import type { CommandRegistry } from './types.js'
 
 const handleExtension = createActionCommand({
   helpPath: ['extension'],
-  allowed: COMMAND_ACTIONS.extension.actions,
+  allowed: getCommandActions('extension'),
   handle: async (rest, context, action) => {
     // enable/disable 必须带单个非空位置参数 extensionId；reload 可选同一位置参数；其余 action 仍不带参数。
     if (action === 'enable' || action === 'disable') {

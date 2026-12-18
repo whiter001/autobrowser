@@ -1,4 +1,4 @@
-import { isRecord } from './record.js'
+import { isRecord } from '../core/record.js'
 
 export interface DotPathOptions {
   /** 路径分段策略：preserve 原样保留每段；trim-and-drop-empty 先 trim 再丢弃空段。 */

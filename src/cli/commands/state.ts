@@ -7,7 +7,7 @@ import {
   parsePaginationArgs,
 } from '../parse.js'
 import { buildNetworkRequestsJsonl } from '../network-export.js'
-import { COMMAND_ACTIONS, isCommandAction, SET_RESETTABLE_VALUE_TYPES } from './actions.js'
+import { getCommandActions, isCommandAction, SET_RESETTABLE_VALUE_TYPES } from './actions.js'
 import {
   createActionCommand,
   helpRequested,
@@ -130,7 +130,7 @@ function parseNetworkHarStopArgs(rest: string[], harStop: boolean): NetworkHarSt
 
 const handleCookies = createActionCommand({
   helpPath: ['cookies'],
-  allowed: COMMAND_ACTIONS.cookies.actions,
+  allowed: getCommandActions('cookies'),
   handle: async (rest, context, action) => {
     if (action === 'list' || action === 'get') {
       const filters: Record<string, string> = {}
@@ -190,7 +190,7 @@ const handleCookies = createActionCommand({
 
 const handleStorage = createActionCommand({
   helpPath: ['storage'],
-  allowed: COMMAND_ACTIONS.storage.actions,
+  allowed: getCommandActions('storage'),
   handle: async (rest, context, action) => {
     // --session 只解析 -- 之前的选项，之后允许 key/value 使用同名字面量
     const separatorIndex = rest.indexOf('--')
@@ -246,7 +246,7 @@ const handleStorage = createActionCommand({
 })
 
 async function handleSet(rest: string[], context: CommandContext): Promise<number | void> {
-  const type = readAllowedArg(rest[0], context, ['set'], COMMAND_ACTIONS.set.actions)
+  const type = readAllowedArg(rest[0], context, ['set'], getCommandActions('set'))
   const subArgs = rest.slice(1)
   if (!type) {
     return 0
@@ -396,7 +396,7 @@ async function handleSet(rest: string[], context: CommandContext): Promise<numbe
 
 const handleClipboard = createActionCommand({
   helpPath: ['clipboard'],
-  allowed: COMMAND_ACTIONS.clipboard.actions,
+  allowed: getCommandActions('clipboard'),
   handle: async (rest, context, action) => {
     if (action === 'write') {
       if (helpRequested(rest[0], context, ['clipboard', 'write'])) {
@@ -416,7 +416,7 @@ const handleClipboard = createActionCommand({
 
 const handleState = createActionCommand({
   helpPath: ['state'],
-  allowed: COMMAND_ACTIONS.state.actions,
+  allowed: getCommandActions('state'),
   handle: async (rest, context, action) => {
     if (action === 'save') {
       await requestAndWrite(context, 'state', {
@@ -477,7 +477,7 @@ async function readRouteBodyFile(filePath: string): Promise<unknown> {
 }
 
 async function handleNetwork(rest: string[], context: CommandContext): Promise<number | void> {
-  const action = readAllowedArg(rest[0], context, ['network'], COMMAND_ACTIONS.network.actions)
+  const action = readAllowedArg(rest[0], context, ['network'], getCommandActions('network'))
   if (!action) {
     return 0
   }
@@ -636,7 +636,7 @@ async function handleNetwork(rest: string[], context: CommandContext): Promise<n
       rest[1],
       context,
       ['network', 'har'],
-      COMMAND_ACTIONS['network.har'].actions,
+      getCommandActions('network.har'),
     )
     if (!subaction) {
       return 0
