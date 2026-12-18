@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    把本机 bun 升级到 GitHub canary 滚动标签的最新构建（当前为 1.4.5-canary.x）。
+    把本机 bun 升级到 GitHub canary 滚动标签的最新构建（当前为 1.5.0-canary.x）。
 
 .DESCRIPTION
     为什么不用 `bun upgrade --canary`：

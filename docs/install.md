@@ -16,6 +16,8 @@ bun run link:bun
 
 `link:bun` 会把原生启动器放到全局 PATH 可访问的位置，并链接当前仓库的 `dist/autobrowser.js`：Windows 任意目录用 `autobrowser.exe`，其他平台用 `autobrowser`。构建完成后在基于 Chromium 的浏览器中打开 `chrome://extensions`，用「加载已解压的扩展程序」把仓库里的 `chrome/` 目录加载进去。
 
+这条路径需要 Bun >= 1.5：原生启动器用 `bun build --compile --aot` 构建，`--aot` 从 Bun 1.5 起才支持，Bun 1.4.x 会静默忽略该 flag 并产出没有 AOT 的启动器。Bun 1.5 尚未发正式版，可按仓库约定用 `pwsh -File scripts/upgrade-bun-canary.ps1` 装 GitHub canary；也可以用 `bun run link:bun -- --go` 走 Go 备选实现。
+
 之后所有命令都直接用 `autobrowser`，例如 `autobrowser connect`。
 
 ## 升级后重载扩展

@@ -34,6 +34,8 @@ bun run link:bun
 
 `link:bun` 会把原生启动器放到全局 PATH 可访问的位置，并链接当前仓库的 `dist/autobrowser.js`；Windows 任意目录使用 `autobrowser.exe`，其他平台使用 `autobrowser`。安装或升级后用 `autobrowser extension reload` 重载扩展（`build:chrome` 只重建磁盘上的 `chrome/` 目录，浏览器里已加载的扩展不会自动更新；回执 `reloading:true` 只代表异步开始，稍后用 `autobrowser status` 确认 `extension: connected`），再用 `autobrowser version` 与 `autobrowser extension info` 核对 CLI、扩展和仓库 HEAD 的 commit 一致（`extension` 是命令组，必须带上子命令，否则会被当成扩展端命令而报 unsupported command）。
 
+`link:bun` 与 `build:launcher` 的原生启动器走 `bun build --compile --aot`，**需要 Bun >= 1.5**（仓库 `engines.bun` 钉 `>=1.5.0 <1.6.0`）。Bun 1.4.x 不认识 `--aot` 却不会报错，只会静默忽略并产出没有 AOT 的启动器，所以两个脚本都会先校验 Bun 版本并明确报错。Bun 1.5 尚未发正式版，本机按下面「升级本机 bun」装 canary；没有 AOT 时可用 Go 备选：`bun run link:bun -- --go`。npm 发布包自带预编译的原生启动器，运行时只要求 PATH 里有 Bun >= 1.4.4，不需要 1.5。
+
 ### 升级本机 bun
 
 `bun upgrade --canary` 在国内会长时间挂起：GitHub release 资源被限速到接近 0 字节。改用仓库内脚本，它通过镜像 CDN 下载并用 GitHub release API 的 `asset.digest` 校验（canary 是滚动标签，同标签的 `SHASUMS256.txt` 可能滞后于资产本身，不能作为校验依据）：

@@ -18,7 +18,8 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          # 与 CI 保持同一工具链：原生启动器依赖 `bun build --aot`（Bun >= 1.5）。
+          bun-version: canary
 
       - name: Install dependencies
         run: bun install

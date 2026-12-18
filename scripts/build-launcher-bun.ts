@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { launcherLdflags } from './build-launcher-go'
+import { assertBunSupportsAot } from './lib/bun-version'
 
 const execFileAsync = promisify(execFile)
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -111,6 +112,8 @@ async function buildLaunchers(args: string[]): Promise<void> {
       await buildGoFallback(target, output)
       continue
     }
+    // 本机目标走 Bun AOT：老 Bun 会静默忽略 --aot，产出没有 AOT 的启动器。
+    assertBunSupportsAot()
     await execFileAsync(
       process.execPath,
       bunLauncherBuildArgs({

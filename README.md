@@ -6,7 +6,7 @@
 
 ## 安装（从源码构建，推荐）
 
-需要 [Bun](https://bun.sh) >= 1.4.4。在本仓库执行：
+需要 [Bun](https://bun.sh) >= 1.5：原生启动器用 `bun build --compile --aot` 构建，该 flag 需要 Bun 1.5+，更老的 Bun 会静默忽略它并产出没有 AOT 的启动器。在本仓库执行：
 
 ```bash
 git pull --ff-only        # 已有工作副本时
@@ -45,7 +45,7 @@ autobrowser doctor
 npm i -g @whiter001/autobrowser
 ```
 
-扩展目录为 `$(npm root -g)/@whiter001/autobrowser/chrome`，按上面的方式加载。本机仍需 Bun >= 1.4.4。
+扩展目录为 `$(npm root -g)/@whiter001/autobrowser/chrome`，按上面的方式加载。本机仍需 PATH 中有 Bun >= 1.4.4；npm 包自带预编译的原生启动器，运行时不要求 Bun 1.5 的 AOT 构建能力。
 
 ## 快速开始
 

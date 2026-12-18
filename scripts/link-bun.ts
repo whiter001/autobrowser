@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import os from 'node:os'
 import { bunLauncherBuildArgs } from './build-launcher-bun'
 import { currentBuildEnv, launcherLdflags } from './build-launcher-go'
+import { assertBunSupportsAot } from './lib/bun-version'
 
 const execFileAsync = promisify(execFile)
 const __filename = fileURLToPath(import.meta.url)
@@ -34,6 +35,15 @@ try {
 }
 
 const bunDir = path.dirname(bunPath)
+// Go 备选不经过 Bun AOT，只有默认路径需要 Bun 1.5+。
+if (!useGo) {
+  try {
+    assertBunSupportsAot()
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exit(1)
+  }
+}
 const isWindows = os.platform() === 'win32'
 const targetPath = path.join(bunDir, isWindows ? 'autobrowser.exe' : 'autobrowser')
 // 先写同目录临时文件再 rename，避免覆盖正在运行的入口时留下半个文件。

@@ -7,6 +7,8 @@
 - Windows：`autobrowser.exe`。
 - 其他平台：`autobrowser`。
 
+`--aot` 需要 Bun >= 1.5。Bun 1.4.x 不认识这个 flag 却不会报错，会静默忽略它并产出没有 AOT 的启动器（体积约翻倍、启动更慢），所以 `link:bun` 在 Bun 低于 1.5 时会直接报错并提示升级，而不是给出一个看起来正常但没走 AOT 的产物。Bun 1.5 尚未发正式版，可用仓库内的 `pwsh -File scripts/upgrade-bun-canary.ps1` 装 GitHub canary；`bun run link:bun -- --go` 走 Go 备选实现，不需要 Bun 1.5。
+
 默认开发链接只需要 Bun，不需要 Go。启动器在编译期嵌入当前 Bun 的绝对路径和仓库内的 `dist/autobrowser.js`，因此链接后的入口无需任何环境变量就能工作；`AUTOBROWSER_BUN_PATH` / `AUTOBROWSER_DIST_ENTRY` 仍然可以覆盖这两个默认值。Go 实现保留为备选：运行 `bun run link:bun -- --go` 时改用 Go，此时构建机需要安装 Go。
 
 Windows 不再生成 `autobrowser.cmd`，也不再生成供 Git Bash、WSL 等 POSIX shell 使用的无扩展名 sh 入口；链接脚本会清理同目录下遗留的这两个文件。旧的批处理 `%*` 会把参数里的 `%VARIABLE%` 当环境变量展开，可能改写 `eval` 等命令的源码；Bun AOT 启动器改用 argv 数组直接启动 Bun，不经过这层批处理替换。

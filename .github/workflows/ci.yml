@@ -15,7 +15,9 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          # 原生启动器走 `bun build --compile --aot`，该 flag 需要 Bun >= 1.5；
+          # 1.5 尚未发正式版，canary 是目前唯一带 --aot 的通道。
+          bun-version: canary
 
       - name: Install dependencies
         run: bun install
