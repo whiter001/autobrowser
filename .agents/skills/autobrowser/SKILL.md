@@ -1,6 +1,6 @@
 ---
 name: autobrowser
-description: '替代WebFetch获取网站数据,需要登录,受限等情况使用、点击/填写/输入、检查标签页和窗口、管理 state/cookies/storage、截图与导出 PDF、拦截网络请求以及导出 HAR。'
+description: '浏览器自动化与页面数据采集，替代 WebFetch 处理需登录或受限站点：点击/填写/输入、标签页和窗口、state/cookies/storage、截图与 PDF、网络拦截和 HAR。'
 ---
 
 # autobrowser Skill
@@ -80,17 +80,13 @@ autobrowser 是面向 Chrome/Edge 的浏览器自动化 CLI，通过本地 relay
 - [eval-and-scripting.md](references/eval-and-scripting.md) — eval 分流/PowerShell、`--element`、CDP、DOM 探测。
 - [advanced-automation.md](references/advanced-automation.md) — feed/collect、Playwright `run`、组件交互、拖放、SPA 采集。
 - [diagnostics-and-waiting.md](references/diagnostics-and-waiting.md) — tracing/video/actions、等待语义、search 正则、预算。
-- [troubleshooting.md](references/troubleshooting.md) — connect/空白页、启动器/PATH/npm、问题跟踪、更新约定。
+- [troubleshooting.md](references/troubleshooting.md) — connect/空白页、启动器/PATH/npm、问题跟踪。
 
 ## 随 skill 分发的示例脚本
 
-`examples/` 下的脚本与本文件、`references/` 一起由 `autobrowser skill sync` 同步到 agent 的 skills 目录，可直接按需读取或运行：
-
-- [examples/eval-regex.sh](examples/eval-regex.sh) — bash 版：用 `eval --stdin` 跑多正则匹配页面文本，可选标签页参数。
-- [examples/eval-regex.ps1](examples/eval-regex.ps1) — PowerShell 版：同款正则示例，用单引号 here-string 避免变量展开。
+`examples/` 随 skill 同步，可直接读取或运行：`eval-regex.sh`（bash）与 `eval-regex.ps1`（PowerShell）用 `eval --stdin` 或 here-string 演示多正则匹配页面文本，改脚本里的 `patterns` 即可复用。
 
 ## 技能资产的同步与更新
 
-- 本 skill 的全部资产（`SKILL.md`、`references/`、`examples/`）由 `autobrowser skill sync` 从包内目录同步到 agent 加载位置（默认 `~/.agents/skills/autobrowser/`，可用 `AUTOBROWSER_SKILL_DIR` 覆盖）。
-- sync 只覆盖上述声明范围内的文件，不删除目标目录里的其它内容；内容一致时跳过写入，重复执行是 no-op。
-- `autobrowser skill status` 逐个比较声明范围内的资产，缺失或内容不同都算 out of sync；仓库更新后先 sync，再让 agent 按新指引操作。
+- `autobrowser skill sync` 把 `SKILL.md`、`references/`、`examples/` 同步到 agent 加载位置（默认 `~/.agents/skills/autobrowser/`，可用 `AUTOBROWSER_SKILL_DIR` 覆盖）；内容一致时跳过写入，不删除目标目录里的其它文件。
+- `autobrowser skill status` 报告缺失或内容不同的资产；仓库更新后先 sync，再让 agent 按新指引操作。

@@ -53,13 +53,5 @@
 
 ## 问题跟踪
 
-- 执行中发现或复现 autobrowser 工具本身的问题时，先用 `gf issue list -R whiter001/autobrowser --platform github` 检查是否已有对应 issue，避免重复提交。
-- 确认是新问题后，用 `gf issue create -R whiter001/autobrowser --platform github` 提交；没有 gf 时可使用 `gh issue create`。
-- issue 应包含完整命令、实际输出、预期行为、运行环境和初步根因；区分已复现问题与代码审查推测。
-- 网络超时或响应丢失时先查询是否已创建成功，不要盲目重复 POST。
+- 执行中发现或复现 autobrowser 工具本身的问题时，先用 `gf issue list -R whiter001/autobrowser --platform github` 查重；确认是新问题再 `gf issue create` 提交（没有 gf 时用 `gh issue create`），写明完整命令、实际输出、预期行为、运行环境和初步根因，区分已复现问题与推测；网络超时先确认是否已创建成功，不要盲目重复提交。
 - 修复后回 issue 评论验证结果并关闭；仅提出优化方向但未确认的问题，明确标注为建议。
-
-## 更新约定
-
-- 这个技能文件应当与当前 CLI 帮助和实现保持一致。
-- 如果新增命令、改名、或调整 HAR / 网络行为，优先同步这里的说明。

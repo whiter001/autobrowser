@@ -2,11 +2,11 @@
 
 面向 AI 的浏览器自动化与页面数据采集 CLI：通过本地 relay 加 Chrome/Edge 扩展驱动真实浏览器，复用登录态，输出 token 友好的 JSON。
 
-完整命令树以 `autobrowser help` 和 [`src/cli/help.ts`](src/cli/help.ts) 为准，较长的工作流见 [`docs/overview.md`](docs/overview.md)。
+完整命令树以 `autobrowser help` 和 [`src/cli/help.ts`](src/cli/help.ts) 为准。
 
 ## 安装（从源码构建，推荐）
 
-需要 [Bun](https://bun.sh) >= 1.5：原生启动器用 `bun build --compile --aot` 构建，该 flag 需要 Bun 1.5+，更老的 Bun 会静默忽略它并产出没有 AOT 的启动器。在本仓库执行：
+需要 [Bun](https://bun.sh) >= 1.5（原生启动器用 `bun build --compile --aot` 构建；更老的 Bun 会静默忽略该 flag，产出非 AOT 启动器）。在本仓库执行：
 
 ```bash
 git pull --ff-only        # 已有工作副本时
@@ -35,7 +35,7 @@ autobrowser status      # 看到 extension: connected
 autobrowser doctor
 ```
 
-`connect` 打开扩展连接页并保存 token 与端口。页面打开不等于握手完成，以 `status` 为准。`autobrowser version` 与 `autobrowser extension info` 的 `commit` 应一致；不一致时重新 `bun run build:chrome`，再在 `chrome://extensions` 重载扩展。已加载扩展也可用 `autobrowser extension reload` 重载 autobrowser 自身；其他以开发者模式加载的未打包扩展可用 `autobrowser extension reload <extension-id>`（仅已启用、可禁用的 development 扩展，经禁用→启用重读代码，不重读 manifest 变更）。
+`connect` 打开扩展连接页并保存 token 与端口；页面打开不等于握手完成，以 `status` 为准。`autobrowser version` 与 `autobrowser extension info` 的 `commit` 应一致；不一致时重新 `bun run build:chrome`，再在 `chrome://extensions` 重载扩展。已加载扩展可用 `autobrowser extension reload` 重载 autobrowser 自身；其他开发者模式加载的未打包扩展可用 `autobrowser extension reload <extension-id>`（仅已启用、可禁用的 development 扩展，经禁用→启用重读代码，不重读 manifest 变更）。
 
 ### npm 安装（备选）
 
@@ -45,7 +45,7 @@ autobrowser doctor
 npm i -g @whiter001/autobrowser
 ```
 
-扩展目录为 `$(npm root -g)/@whiter001/autobrowser/chrome`，按上面的方式加载。本机仍需 PATH 中有 Bun >= 1.4.4；npm 包自带预编译的原生启动器，运行时不要求 Bun 1.5 的 AOT 构建能力。
+扩展目录为 `$(npm root -g)/@whiter001/autobrowser/chrome`，按上面的方式加载。本机 PATH 仍需有 Bun >= 1.4.4；npm 包自带预编译启动器。
 
 ## 快速开始
 
@@ -80,7 +80,7 @@ autobrowser read_page --max-chars 20000 --output ./article.txt
 autobrowser read_page --cursor rp_xxx --max-chars 20000
 ```
 
-`read_page` 滚动扫描 DOM 或解析 PDF 文本层，返回 `text`、`chars`、`totalChars`、`complete`、`truncated`、`nextCursor`、`stopReason`。**`ok:true` 不等于读到全文**：只有 `complete:true` 才代表扫到底，其余看 `stopReason`（`maxScreens`/`endlessFeed`/`renderFrozen`/`stalled`/`budgetExhausted`/`documentChanged`/`captureLimit`/`noText`）。
+`read_page` 滚动扫描 DOM 或解析 PDF 文本层，返回 `text`、`chars`、`totalChars`、`complete`、`truncated`、`nextCursor`、`stopReason`。**`ok:true` 不等于读到全文**：只有 `complete:true` 才代表扫到底，其余看 `stopReason`。
 
 `--cursor` 只回放已捕获缓存，不重新扫描；页面变化后返回 `STALE_READ_CURSOR`，需重新读取。`--output` 把本次捕获的完整文本落盘。PDF 返回 `strategy: "pdf"`、`pdfStatus` 与 `pages`/`pagesRead`。
 
@@ -101,7 +101,7 @@ autobrowser recipe run daily-check --arg user=alice
 autobrowser recipe verify daily-check --arg user=alice
 ```
 
-`extract` 按 JSON spec 静态读取 DOM，返回 `items` 与 `quality`。`feed` 采虚拟列表卡片，含 `author`/`handle`/`time`/`text`/`url`/`mediaUrls`/`adapter` 等字段。`collect` 每页只把新条目追加到 JSONL，checkpoint 只保留 `spec`/`status`/`nextUrl`/`nextPage`/`failures`/`itemCount`；中断后 `resume` 流式重建去重集合，不会重写已有数据。`recipe run` 只执行，`recipe verify` 真实执行并固化 `lastVerified`。
+`extract` 按 JSON spec 静态读取 DOM，返回 `items` 与 `quality`。`feed` 采虚拟列表卡片，含 `author`/`handle`/`time`/`text`/`url`/`mediaUrls`/`adapter` 等字段。`collect` 每页只把新条目追加到 JSONL，中断后 `resume` 从失败页继续并按已落盘内容去重；`recipe run` 只执行，`recipe verify` 真实执行并记录 `lastVerified`。
 
 采集 spec 可声明质量闸门：extract 的 `expect` 支持 `minItems`/`maxInvalidRatio`/`nonEmpty`/`pattern`/`range`；collect 用 `expect.page` 在追加前检查原始候选，用 `expect.final` 检查累计条数、唯一键和字段缺失率。失败返回 `QUALITY_GATE_FAILED`，不会把不达标数据当作成功结果。
 
@@ -205,6 +205,4 @@ bun run build:chrome
 bun run test:live  # 真实浏览器冒烟，opt-in，需要 Chrome for Testing
 ```
 
-- 完整命令与标志以 `autobrowser help` 和 [`docs/overview.md`](docs/overview.md) 为准。
 - Agent 操作指引在 [`.agents/skills/autobrowser/`](.agents/skills/autobrowser/)；`autobrowser skill sync` 可把技能资产同步到 `~/.agents/skills/autobrowser/`。
-- 安装细节见 [`docs/install.md`](docs/install.md)，`link:bun` 行为见 [`docs/bun-link.md`](docs/bun-link.md)。

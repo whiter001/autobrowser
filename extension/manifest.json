@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "autobrowser bridge",
   "version": "0.1.7",
-  "description": "Bridge Chrome DevTools Protocol traffic to the local autobrowser daemon.",
+  "description": "Connects the local autobrowser CLI to this browser for page automation and data capture.",
   "permissions": [
     "tabs",
     "tabGroups",
