@@ -1,4 +1,4 @@
-import { PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE } from './deep-dom.js'
+import { PAGE_CONTEXT_HELPERS_SOURCE } from './page-script-sources.js'
 import { sleep } from './timers.js'
 import type {
   EvaluateInTabContext,
@@ -82,7 +82,7 @@ export function createPageInputContext({
   ) => {
     return evaluateInTabContextBase<TValue>(
       tabId,
-      `${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}\n${expression}`,
+      `${PAGE_CONTEXT_HELPERS_SOURCE}\n${expression}`,
       options,
     )
   }

@@ -30,7 +30,8 @@ autobrowser的提示宗旨,为了让AI更好的了解和使用autobrowser的操�
 - `bun run lint:types` 是类型感知 lint（`bun lint --type-aware`）。只有这一档才会真正执行需要类型信息的规则（`typescript/no-floating-promises`、`no-unsafe-*` 等），目前只覆盖 `src/` 和 `extension/`；`test/` 噪音太大，靠 `.oxlintrc.json` 的 `overrides` 关掉。
 - `bun run check` = typecheck + lint + lint:types + fmt --check，CI 与 pre-commit 都跑这一条。
 - 类型感知规则会把“未知值直接 String()”判成 `no-base-to-string`：外部来源（CLI 参数、页面载荷、storage）的值先用 `src/core/text.ts` 的 `toTextValue` 收窄成文本，对象按空值处理，避免产出 `[object Object]`。
-- **注入页面的函数必须自包含**：`extension/background/` 下 `feed-adapters.ts`、`deep-dom.ts`、`media-dom.ts`、`page-context-helpers.ts`、`page-observe-feed.ts` 里有函数会被 `toString()` 序列化后注入页面执行，这些函数不能引用模块作用域的任何导入（包括 `toTextValue`），否则页面里抛 `ReferenceError`。这类地方只能就地内联收窄逻辑。
+- **页面注入 helper 由构建期编译**：会被注入页面的纯 helper 函数放在 `extension/background/` 的纯模块里（如 `page-context-helpers.ts`、`deep-dom.ts`、`page-observe-ref-helpers.ts`、`page-fill-helper.ts`、`page-search-match-helper.ts`、`page-read-scan-helper.ts`、`feed-item-helpers.ts`、`media-dom-helpers.ts`、`feed-adapter-definitions.ts`），由 `bun run build:page-scripts` 通过 `Bun.build` 编译成自包含 IIFE 源码，写入 `extension/background/page-script-sources.generated.ts`；运行时统一从 `extension/background/page-script-sources.ts` 取源码，不要在页面脚本里用 `fn.toString()` 拼源码。`page-script-sources.generated.ts` 不要手改，测试会校验重新生成结果与仓库内文件一致。
+  纯 helper 模块只能依赖其它纯 helper 模块和 `src/core/` 的纯逻辑，不能导入扩展运行时状态、chrome API、生成文件或 Node/Bun 模块；直接写在注入脚本模板字符串里的代码只能使用模板局部变量和注入的 helper，不能引用模块作用域。修改页面注入 helper 后重新运行 `bun run build:page-scripts`。
 
 ## 本仓库安装与升级约定
 

@@ -1,0 +1,191 @@
+import path from 'node:path'
+
+/** 页面注入 helper 的构建产物；由 scripts/build-page-scripts.ts 写入。 */
+export const PAGE_SCRIPT_SOURCES_FILE = 'extension/background/page-script-sources.generated.ts'
+
+const DEFAULT_ROOT_DIR = path.resolve(import.meta.dir, '../..')
+
+interface WrappedScriptSpec {
+  constant: string
+  entry: string
+  /** 生成源码中从 bundle 解构到页面脚本作用域的绑定，使用 JS 解构别名语法 `导出名: 本地名`。 */
+  bindings: readonly string[]
+}
+
+const WRAPPED_SCRIPTS: readonly WrappedScriptSpec[] = [
+  {
+    constant: 'PAGE_CONTEXT_HELPERS_SOURCE',
+    entry: 'scripts/page-script-entries/page-context-helpers.ts',
+    bindings: [
+      'collapseWhitespace',
+      'splitWhitespaceTokens',
+      'parsePageContextElementRefIndex',
+      'getPageObservationState',
+      'createPageNameIndex',
+      'isPageContextVisible',
+      'boundPageText',
+      'computeStableRefIndexes',
+      'truncateSnapshotToByteLimit',
+      'toArray',
+      'normalizeMaxDepth',
+      'normalizeMaxNodes',
+      'walkDeepDomRoots',
+      'collectDeepElements',
+      'deepCollectElements',
+      'deepCollectElementsWithStats',
+      'deepTextIncludes',
+      'deepQuerySelectorAll',
+      'deepQuerySelector',
+      'deepGetElementById',
+      'isDeepActiveElement',
+    ],
+  },
+  {
+    constant: 'FEED_ITEM_HELPERS_SOURCE',
+    entry: 'scripts/page-script-entries/feed-item-helpers.ts',
+    bindings: [
+      'feedItemDedupeKey',
+      'parseFeedAuthorHandle: parseAuthorHandle',
+      'readFeedItemTime: readTime',
+      'readFeedItemUrl: readUrl',
+      'readFeedItemAuthor: readAuthor',
+      'normalizeFeedTimelineContext',
+      'isFeedAvatarUrl',
+      'isFeedAvatarMarker',
+      'isFeedAvatarImage',
+      'readFeedItemMedia',
+      'readFeedItemTimelineContext',
+      'parseFeedRepostBy',
+    ],
+  },
+  {
+    constant: 'MEDIA_DOM_HELPERS_SOURCE',
+    entry: 'scripts/page-script-entries/media-dom-helpers.ts',
+    bindings: [
+      'mediaToAbsolute',
+      'mediaIsVisible',
+      'mediaParseSrcset',
+      'mediaResolveScope',
+      'mediaCollectMediaElements',
+      'mediaScopedVideos',
+      'mediaHasFetchableSource',
+      'mediaProbeTargets',
+      'mediaElementRegistry',
+      'mediaVideoIdentity',
+      'mediaCollectBackgroundElements',
+      'mediaReadBackgroundUrl',
+      'mediaNearestArticle',
+      'mediaReadContainerPermalink',
+      'mediaReadPermalink',
+      'mediaReadScopeRoot',
+      'mediaHighResolutionCandidate',
+    ],
+  },
+  {
+    constant: 'FILL_VALUE_HELPER_SOURCE',
+    entry: 'scripts/page-script-entries/fill-value-helper.ts',
+    bindings: ['applyFillValue'],
+  },
+  {
+    constant: 'SEARCH_TEXT_MATCH_HELPERS_SOURCE',
+    entry: 'scripts/page-script-entries/search-text-match-helpers.ts',
+    bindings: ['computeSearchPageTextMatches'],
+  },
+  {
+    constant: 'READ_PAGE_SCAN_HELPERS_SOURCE',
+    entry: 'scripts/page-script-entries/read-page-scan-helpers.ts',
+    bindings: ['scanPageText'],
+  },
+]
+
+const FEED_ADAPTERS_ENTRY = 'scripts/page-script-entries/feed-adapters.ts'
+const FEED_ADAPTERS_CONSTANT = 'FEED_ADAPTERS_BUNDLE_SOURCE'
+
+/**
+ * Bun 在 IIFE 输出里插入 `// 相对路径.ts` 模块注释；注释随 cwd 变化会让产物漂移，
+ * 校验/重新生成就不可复现，所以这里统一剔除路径注释。
+ */
+function stripModulePathComments(code: string): string {
+  return code.replace(/^[ \t]*\/\/ [^\n]*\.(?:ts|tsx|js|jsx|mjs|cjs)[ \t]*$/gm, '')
+}
+
+async function compilePageScriptEntry(rootDir: string, entry: string): Promise<string> {
+  const result = await Bun.build({
+    entrypoints: [path.resolve(rootDir, entry)],
+    target: 'browser',
+    format: 'iife',
+    minify: false,
+  })
+  if (!result.success) {
+    const details = result.logs.map((log) => String(log)).join('\n')
+    throw new Error(`failed to compile page script entry ${entry}${details ? `:\n${details}` : ''}`)
+  }
+  const output = result.outputs[0]
+  if (!output) {
+    throw new Error(`page script entry ${entry} produced no output`)
+  }
+  const code = stripModulePathComments(await output.text()).trim()
+  if (!code) {
+    throw new Error(`page script entry ${entry} produced empty output`)
+  }
+  return code
+}
+
+/**
+ * 把编译后的 IIFE bundle 包装成页面脚本可直接插值的语句：
+ * bundle 把导出挂到 globalThis，这里读回并立刻删除全局键，再解构成预期名称。
+ */
+function wrapScriptSource(bundle: string, bindings: readonly string[]): string {
+  return [
+    `const { ${bindings.join(', ')} } = (() => {`,
+    bundle,
+    'const __autobrowserResult = globalThis.__autobrowserPageScriptExports;',
+    'delete globalThis.__autobrowserPageScriptExports;',
+    'return __autobrowserResult;',
+    '})();',
+  ].join('\n')
+}
+
+function toSingleQuotedString(value: string): string {
+  let escaped = ''
+  for (const char of value) {
+    if (char === '\\') escaped += '\\\\'
+    else if (char === "'") escaped += "\\'"
+    else if (char === '\r') escaped += '\\r'
+    else if (char === '\n') escaped += '\\n'
+    else if (char === '\t') escaped += '\\t'
+    else if (char === '\u2028') escaped += '\\u2028'
+    else if (char === '\u2029') escaped += '\\u2029'
+    else {
+      const code = char.charCodeAt(0)
+      escaped += code < 0x20 ? `\\x${code.toString(16).padStart(2, '0')}` : char
+    }
+  }
+  return `'${escaped}'`
+}
+
+function renderConstant(name: string, value: string): string {
+  return `export const ${name} =\n  ${toSingleQuotedString(value)}`
+}
+
+/**
+ * 重新编译全部页面注入 helper，并渲染 `page-script-sources.generated.ts` 的完整内容。
+ */
+export async function buildPageScriptsSource(rootDir: string = DEFAULT_ROOT_DIR): Promise<string> {
+  const sections: string[] = []
+  for (const spec of WRAPPED_SCRIPTS) {
+    const bundle = await compilePageScriptEntry(rootDir, spec.entry)
+    sections.push(renderConstant(spec.constant, wrapScriptSource(bundle, spec.bindings)))
+  }
+  const adaptersBundle = await compilePageScriptEntry(rootDir, FEED_ADAPTERS_ENTRY)
+  sections.push(renderConstant(FEED_ADAPTERS_CONSTANT, adaptersBundle))
+  return [
+    '/**',
+    ' * 由 scripts/build-page-scripts.ts 生成，不要手改。',
+    ' * 页面注入 helper 由 Bun.build 编译成自包含 IIFE 源码；修改后运行 `bun run build:page-scripts` 重新生成。',
+    ' */',
+    '',
+    sections.join('\n\n'),
+    '',
+  ].join('\n')
+}

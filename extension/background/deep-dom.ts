@@ -31,7 +31,7 @@ interface DeepDomRootLike {
   querySelectorAll: (selector: string) => ArrayLike<DeepDomNodeLike> | Iterable<DeepDomNodeLike>
 }
 
-function* toArray<T>(value: ArrayLike<T> | Iterable<T> | null | undefined): Iterable<T> {
+export function* toArray<T>(value: ArrayLike<T> | Iterable<T> | null | undefined): Iterable<T> {
   if (!value) return
   if (Symbol.iterator in value) {
     yield* value as Iterable<T>
@@ -41,7 +41,7 @@ function* toArray<T>(value: ArrayLike<T> | Iterable<T> | null | undefined): Iter
   }
 }
 
-function normalizeMaxDepth(maxDepth: number | null | undefined): number {
+export function normalizeMaxDepth(maxDepth: number | null | undefined): number {
   if (typeof maxDepth !== 'number' || !Number.isFinite(maxDepth)) {
     return 25
   }
@@ -49,7 +49,7 @@ function normalizeMaxDepth(maxDepth: number | null | undefined): number {
   return Math.max(0, Math.floor(maxDepth))
 }
 
-function normalizeMaxNodes(maxNodes: number | null | undefined): number {
+export function normalizeMaxNodes(maxNodes: number | null | undefined): number {
   if (typeof maxNodes !== 'number' || !Number.isFinite(maxNodes)) {
     return 50_000
   }
@@ -82,7 +82,7 @@ interface DeepDomWalkHandlers<TContext> {
  * 跨 DOM/open shadow root 的共享遍历骨架：root 守卫、seen 去重、深度上限、
  * 节点上限检查时机、根自身 shadowRoot 处理都集中在这里，各调用方只提供自身语义回调。
  */
-function walkDeepDomRoots<TContext = null>(
+export function walkDeepDomRoots<TContext = null>(
   root: DeepDomRootLike | null | undefined,
   maxDepth: number,
   handlers: DeepDomWalkHandlers<TContext>,
@@ -137,7 +137,7 @@ function walkDeepDomRoots<TContext = null>(
  * deepCollectElements 与 deepCollectElementsWithStats 共用的收集实现。
  * stats 为 null 时不影响现有调用；深度和节点上限始终生效。
  */
-function collectDeepElements(
+export function collectDeepElements(
   root: DeepDomRootLike | null | undefined,
   maxDepth: number,
   maxNodes: number,
@@ -412,26 +412,3 @@ export function isDeepActiveElement(
 
   return false
 }
-
-/**
- * 把深度遍历 helper 序列化成源码字符串，供注入页面的脚本使用（页面侧没有模块系统）。
- */
-export function buildDeepDomTraversalHelpersSource(): string {
-  return [
-    toArray.toString(),
-    normalizeMaxDepth.toString(),
-    normalizeMaxNodes.toString(),
-    walkDeepDomRoots.toString(),
-    collectDeepElements.toString(),
-    deepCollectElements.toString(),
-    deepCollectElementsWithStats.toString(),
-    deepTextIncludes.toString(),
-    deepQuerySelectorAll.toString(),
-    deepQuerySelector.toString(),
-    deepGetElementById.toString(),
-    isDeepActiveElement.toString(),
-  ].join('\n\n')
-}
-
-/** 注入页面的深度遍历 helper 源码：多处注入点共用同一份，避免各建一份漂移。 */
-export const PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE = buildDeepDomTraversalHelpersSource()

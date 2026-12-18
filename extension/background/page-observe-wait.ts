@@ -1,8 +1,7 @@
 import { createToolError } from '../../src/core/tool-error.js'
 import { escapeRegExp } from '../../src/core/text.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
-import { PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE } from './deep-dom.js'
-import { PAGE_CONTEXT_TEXT_HELPERS_SOURCE } from './page-observe-helpers.js'
+import { PAGE_CONTEXT_HELPERS_SOURCE } from './page-script-sources.js'
 import { withFrameSelectorOptions } from './targeting.js'
 import { sleep } from './timers.js'
 import type { FrameSelector, TabInput } from './types.js'
@@ -159,8 +158,7 @@ export function createWaitFeature({
       const { value } = await evaluateInTabContext<{ signature: string } | null>(
         tab.id,
         `(() => {
-${PAGE_CONTEXT_TEXT_HELPERS_SOURCE}
-${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}
+${PAGE_CONTEXT_HELPERS_SOURCE}
 
           const visibleNodes = Array.from(deepQuerySelectorAll(document, ${JSON.stringify(resolvedSelector)})).filter((node) => {
             if (!(node instanceof HTMLElement)) {
@@ -259,7 +257,7 @@ ${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}
         const { value } = await evaluateInTabContext(
           tab.id,
           `(() => {
-${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}
+${PAGE_CONTEXT_HELPERS_SOURCE}
 
             const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
             const visible = Boolean(node) && (() => {
@@ -325,7 +323,7 @@ ${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}
         const { value } = await evaluateInTabContext<boolean>(
           tabId,
           `(() => {
-${PAGE_CONTEXT_DEEP_DOM_HELPERS_SOURCE}
+${PAGE_CONTEXT_HELPERS_SOURCE}
 
             const found = document.body
               ? deepTextIncludes(document, ${JSON.stringify(text)})
