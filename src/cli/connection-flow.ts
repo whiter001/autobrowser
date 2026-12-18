@@ -1,10 +1,7 @@
-import { writeFile } from 'node:fs/promises'
-import path from 'node:path'
-import { resolveConnectLaunchConfig, resolveExtensionId } from '../node/config.js'
+import { resolveConnectLaunchConfig } from '../node/config.js'
 import { getExtensionUrl } from '../node/extension.js'
 import { DEFAULT_RELAY_PORT, getTokenPath, writeJsonFile } from '../node/protocol.js'
 import { BrowserProfileLockError, openUrl } from './browser-launch.js'
-import { startBackgroundServer } from './server-boot.js'
 import {
   commandSupportsFrameTarget,
   commandSupportsTabTarget,
@@ -12,7 +9,6 @@ import {
 } from '../core/command-spec.js'
 import {
   getStatus,
-  isRecord,
   requestCommandRaw,
   shouldTriggerAutoConnect,
   type CommandResponse,
@@ -31,9 +27,9 @@ import {
   isServerSnapshotStatus,
   normalizeSavedPort,
   readPersistedConnectionInfo,
-  spawnDetachedProcess,
   type ServerSnapshotStatus,
 } from './server-control.js'
+import { autoStartBackgroundServer } from './server-lifecycle.js'
 import type { CliDependencies, CliFlags } from './types.js'
 import type { createWebDriverCommandHandler } from './webdriver.js'
 
@@ -209,32 +205,22 @@ export function createConnectionFlow(options: ConnectionFlowOptions): Connection
     status: ServerSnapshotStatus
     started: boolean
   } | null> {
-    const result = await startBackgroundServer({
-      relayPort: flags.relayPort,
-      ipcPort: flags.ipcPort,
-      session: flags.session,
-      resolveExtensionId: () => resolveExtensionId(homeDir, flags.extensionId),
-      spawnCommand: dependencies.spawnDetachedProcess ?? spawnDetachedProcess,
-      onStartAttempt: () => {
-        if (recoveryHints) {
-          recoveryHints.serverStartAttempted = true
-        }
+    const serverState = await autoStartBackgroundServer(
+      { flags, homeDir, dependencies },
+      {
+        onStartAttempt: () => {
+          if (recoveryHints) {
+            recoveryHints.serverStartAttempted = true
+          }
+        },
       },
-    })
+    )
 
-    if (result.kind === 'already-running') {
-      return { status: result.status, started: false }
-    }
-
-    if (result.kind !== 'started') {
-      return null
-    }
-
-    if (recoveryHints) {
+    if (serverState?.started && recoveryHints) {
       recoveryHints.serverStarted = true
     }
 
-    return { status: result.status, started: true }
+    return serverState
   }
 
   async function assistCommandConnection(
@@ -579,58 +565,12 @@ export function createConnectionFlow(options: ConnectionFlowOptions): Connection
     return payload
   }
 
-  /**
-   * eval 大结果落盘：把完整 result 写成 2 空格缩进的 JSON（末尾换行），只回小型摘要。
-   * 放在连接层而不是 CLI handler，是因为 eval 命令复用同一条请求路径；
-   * output 是客户端侧的落盘选项，不参与扩展参数校验，也不会发给 relay。
-   */
-  async function writeEvalResultToFile(
-    payload: CommandResponse,
-    outputPath: string,
-  ): Promise<CommandResponse> {
-    if (payload.ok === false) {
-      return payload
-    }
-
-    const content = `${JSON.stringify(payload.result ?? null, null, 2)}\n`
-    await writeFile(outputPath, content, 'utf8')
-
-    // 扩展会把命令级 meta（目标标签页、对话框/仿真状态等）挂在对象结果里；
-    // 正文被移到文件后，这些执行上下文仍要留在返回值上。
-    const meta = isRecord(payload.result) ? payload.result.meta : undefined
-
-    return {
-      ...payload,
-      result: {
-        path: outputPath,
-        format: 'json',
-        bytes: Buffer.byteLength(content, 'utf8'),
-        ...(meta !== undefined ? { meta } : {}),
-      },
-    }
-  }
-
   async function requestCommand(
     baseUrl: string,
     command: string,
     args: object = {},
   ): Promise<CommandResponse> {
-    const requestArgs: Record<string, unknown> = { ...args }
-    let outputPath: string | null = null
-
-    if (command === 'eval' && requestArgs.output !== undefined) {
-      const output = requestArgs.output
-      if (typeof output !== 'string' || !output.trim()) {
-        return createInvalidCommandArgsResponse(
-          new Error('invalid command arguments for eval: output must be a non-empty string'),
-        )
-      }
-      outputPath = path.resolve(output)
-      delete requestArgs.output
-    }
-
-    const payload = await requestCommandInternal(baseUrl, command, requestArgs)
-    return outputPath ? await writeEvalResultToFile(payload, outputPath) : payload
+    return await requestCommandInternal(baseUrl, command, args)
   }
 
   return {

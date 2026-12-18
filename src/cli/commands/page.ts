@@ -14,6 +14,7 @@ import {
 } from '../parse.js'
 import { buildSnapshotJsonl } from '../snapshot-export.js'
 import { buildSnapshotFieldJsonl, type SnapshotFieldSelection } from '../snapshot-structure.js'
+import { resolveEvalOutputPath, writeEvalResultToFile } from '../eval-output.js'
 import { getCommandActions, isCommandAction } from './actions.js'
 import {
   createActionCommand,
@@ -379,7 +380,6 @@ async function handleEval(rest: string[], context: CommandContext): Promise<numb
   if (offset !== undefined) args.offset = offset
   if (limit !== undefined) args.limit = limit
   if (outputPath !== undefined) {
-    args.output = outputPath
     // 落盘时默认 detailed：concise 的 32KiB 上限会让一次正文抓取就失败，
     // 而文件本来就是为了承接 stdout 装不下的大结果。显式 --response-format
     // 和 --max-result-bytes 仍然按用户选择生效（后者在扩展侧优先级更高）。
@@ -387,8 +387,15 @@ async function handleEval(rest: string[], context: CommandContext): Promise<numb
       args.responseFormat = 'detailed'
     }
   }
+  // --output 是客户端侧落盘选项，不发给 relay/扩展；解析也在发送前完成。
+  const resolvedOutputPath = outputPath !== undefined ? resolveEvalOutputPath(outputPath) : null
   const payload = await context.requestCommand(context.flags.server, 'eval', args)
-  context.writeResult(payload)
+  if (resolvedOutputPath === null) {
+    context.writeResult(payload)
+    return 0
+  }
+
+  context.writeResult(await writeEvalResultToFile(payload, resolvedOutputPath))
   return 0
 }
 
