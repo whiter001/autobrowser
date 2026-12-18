@@ -89,6 +89,41 @@ describe('tab session lifecycle', () => {
     expect(h.clearedFrames).toEqual([7])
   })
 
+  test('foreign extension frame attach refusal becomes a coded retryable error', async () => {
+    const state = createExtensionState(57978)
+    const registry = createTabSessionRegistry({
+      state,
+      attach: async () => {
+        throw new Error('Cannot access a chrome-extension:// URL of different extension')
+      },
+      detach: async () => {},
+      onAttached: async () => {},
+      clearFrameContext: () => {},
+    })
+
+    await expect(registry.ensureAttached(7)).rejects.toMatchObject({
+      code: 'DEBUGGER_ATTACH_BLOCKED',
+      retryable: true,
+      details: { chromeError: 'Cannot access a chrome-extension:// URL of different extension' },
+    })
+    expect(state.targeting.attachedTabs.has(7)).toBe(false)
+  })
+
+  test('other attach failures keep the original error', async () => {
+    const state = createExtensionState(57978)
+    const registry = createTabSessionRegistry({
+      state,
+      attach: async () => {
+        throw new Error('No tab with given id')
+      },
+      detach: async () => {},
+      onAttached: async () => {},
+      clearFrameContext: () => {},
+    })
+
+    await expect(registry.ensureAttached(7)).rejects.toThrow('No tab with given id')
+  })
+
   test('an attach finishing after dispose cannot resurrect the tab', async () => {
     const h = createHarness()
     const pending = h.registry.ensureAttached(7)

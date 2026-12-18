@@ -18,6 +18,7 @@ const CHECK_RENDER_SETTLE_MS = 100
 export function createElementCommands(pageContext: PageInputContext) {
   const {
     state,
+    getTargetTab,
     resolveElementSelectorForTab,
     getFrameExecutionContext,
     evaluateInTabContext,
@@ -281,19 +282,19 @@ export function createElementCommands(pageContext: PageInputContext) {
       return { found: true, value: await readElementValue('node.value') }
     }
 
-    if (attrName === 'title') {
+    // title/url 是标签页元信息：没有 frame selector 时走 tabs API 读取，
+    // 这样即便 debugger 无法附加（页面里嵌了其他扩展的 frame）这两条只读命令仍然可用；
+    // 指定了 frame 时仍要进页面上下文取对应 frame 的 title/location。
+    if (attrName === 'title' || attrName === 'url') {
+      const hasFrame = typeof frameSelector === 'string' && frameSelector.trim().length > 0
+      if (!hasFrame) {
+        const tab = await getTargetTab(resolvedTabId)
+        const value = attrName === 'title' ? tab.title : tab.url
+        return { found: true, value: value ?? '' }
+      }
       const { value } = await evaluateInTabContext(
         resolvedTabId,
-        'document.title',
-        withFrameSelectorOptions(frameSelector),
-      )
-      return { found: true, value }
-    }
-
-    if (attrName === 'url') {
-      const { value } = await evaluateInTabContext(
-        resolvedTabId,
-        'window.location.href',
+        attrName === 'title' ? 'document.title' : 'window.location.href',
         withFrameSelectorOptions(frameSelector),
       )
       return { found: true, value }

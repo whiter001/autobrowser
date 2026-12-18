@@ -6,6 +6,7 @@ import {
 } from './targeting.js'
 import type { CommandExecutionContext } from './command-queue.js'
 import { isDeadlineExceeded, withHardDeadline } from './operation-context.js'
+import { isForeignExtensionFrameError } from './debugger-attach-error.js'
 import type { TabInput } from './types.js'
 import type { PageInputContext } from './page-input-context.js'
 
@@ -412,11 +413,6 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     }
   }
 
-  function isDifferentExtensionUrlError(error: unknown): boolean {
-    const message = error instanceof Error ? error.message : String(error)
-    return /cannot access a chrome-extension:\/\/ URL of different extension/i.test(message)
-  }
-
   async function dispatchWithTabsApiFallback(
     tabId: number,
     method: string,
@@ -433,7 +429,7 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       // Chromium 会因页面嵌入其他扩展的 iframe 而拒绝 debugger.attach；tabs 导航不受此限制，
       // 先离开受限文档，后续稳定探测再重新 attach。只兜底这个明确错误，避免掩盖其它 CDP 故障。
       context?.throwIfCancelled()
-      if (!fallback || !isDifferentExtensionUrlError(error)) throw error
+      if (!fallback || !isForeignExtensionFrameError(error)) throw error
       await fallback()
       return { dispatchTimedOut: false, usedTabsApi: true }
     }

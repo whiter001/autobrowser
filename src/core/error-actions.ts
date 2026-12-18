@@ -73,6 +73,11 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     action:
       "Run 'autobrowser help' to list the available commands, then retry with an exact command name.",
   },
+  DEBUGGER_ATTACH_BLOCKED: {
+    retryable: true,
+    action:
+      "Chromium refused to attach the debugger because the tab's document embeds a frame from another extension. Reload the tab (or navigate it away) to leave the restricted document, then retry; or disable the extension that injects that frame. Do not replay side-effecting scripts before the debugger is attached again.",
+  },
   CDP_COMMAND_FAILED: {
     retryable: false,
     action:

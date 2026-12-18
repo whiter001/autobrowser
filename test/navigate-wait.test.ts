@@ -19,6 +19,7 @@ function createNavigateHarness(
     evaluateGate?: Promise<void>
     tabQueryDelayMs?: number
     debuggerError?: string
+    debuggerErrorCode?: string
     history?: { entries: Array<{ id: number }>; currentIndex: number }
     mutationCounts?: number[]
     mutationAlwaysChange?: boolean
@@ -95,7 +96,9 @@ function createNavigateHarness(
         options.debuggerError &&
         ['Page.enable', 'Page.navigate', 'Page.reload'].includes(method)
       ) {
-        throw new Error(options.debuggerError)
+        const error = new Error(options.debuggerError) as Error & { code?: string }
+        if (options.debuggerErrorCode) error.code = options.debuggerErrorCode
+        throw error
       }
       if (method === 'Page.getNavigationHistory') {
         return options.history || { entries: [{ id: 1 }], currentIndex: 0 }
@@ -323,6 +326,27 @@ describe('navigation wait for commit', () => {
     })
     expect(debuggerCalls).toEqual(['Page.enable'])
     expect(tabsApiCalls).toEqual(['reload'])
+  })
+
+  test('a coded DEBUGGER_ATTACH_BLOCKED error still falls back to the tabs API', async () => {
+    // tab-session 会把原始 Chrome 文本归一化成 DEBUGGER_ATTACH_BLOCKED；
+    // 兜底判定必须认得归一化后的错误，否则导航会直接失败
+    const { pageInput, tabsApiCalls } = createNavigateHarness({
+      debuggerError:
+        'Chromium refused to attach the debugger: the page embeds a frame from another extension',
+      debuggerErrorCode: 'DEBUGGER_ATTACH_BLOCKED',
+    })
+
+    const result = await pageInput.navigateTo(1, 'https://new.example.com', {
+      waitUntil: 'domcontentloaded',
+    })
+
+    expect(result).toMatchObject({
+      outcome: 'completed',
+      dispatchChannel: 'tabs',
+      observedUrl: 'https://new.example.com',
+    })
+    expect(tabsApiCalls).toEqual(['update:https://new.example.com'])
   })
 
   test('other debugger errors do not trigger a second navigation through the tabs API', async () => {

@@ -1,4 +1,5 @@
 import { clearRemovedTabId } from '../../src/core/tab-selection.js'
+import { toForeignExtensionFrameError } from './debugger-attach-error.js'
 import {
   clearRemovedPageEpoch,
   clearRemovedTabHandle,
@@ -51,7 +52,7 @@ export function createTabSessionRegistry({
         await attach({ tabId }, '1.3')
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
-        if (!message.includes('already attached')) throw error
+        if (!message.includes('already attached')) throw toForeignExtensionFrameError(error)
       }
       if (session.disposed) {
         await detach({ tabId }).catch(() => {})

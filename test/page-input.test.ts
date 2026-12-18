@@ -1155,6 +1155,69 @@ describe('page input element not found handling', () => {
   })
 })
 
+describe('get url/title via tab metadata', () => {
+  function createMetadataPageInput() {
+    const evaluateCalls: string[] = []
+    const pageInput = createPageInputDomain(
+      stub<PageInputDependencies>({
+        state: createExtensionState(1),
+        getTargetTab: async () =>
+          stubTab(1, {
+            url: 'http://localhost:5173/#/trade/shenneng/sn-result',
+            title: '成交分析',
+          }),
+        resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+          async (_tabId: unknown, selector: unknown) => ({
+            tab: { id: 1 },
+            resolvedSelector: selector,
+          }),
+        ),
+        resolveFrameTarget: stubResolveFrameTarget({}),
+        getFrameExecutionContext: stubGetFrameExecutionContext({}),
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            evaluateCalls.push(expression)
+            return { tab: { id: 1 }, response: { result: 'from-page' }, value: 'from-page' }
+          },
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
+    return { pageInput, evaluateCalls }
+  }
+
+  test('get url reads the tab URL from the tabs API without evaluating the page', async () => {
+    const { pageInput, evaluateCalls } = createMetadataPageInput()
+
+    await expect(pageInput.getAttribute(1, '', 'url', null)).resolves.toEqual({
+      found: true,
+      value: 'http://localhost:5173/#/trade/shenneng/sn-result',
+    })
+    expect(evaluateCalls).toHaveLength(0)
+  })
+
+  test('get title reads the tab title from the tabs API without evaluating the page', async () => {
+    const { pageInput, evaluateCalls } = createMetadataPageInput()
+
+    await expect(pageInput.getAttribute(1, '', 'title', null)).resolves.toEqual({
+      found: true,
+      value: '成交分析',
+    })
+    expect(evaluateCalls).toHaveLength(0)
+  })
+
+  test('get url with a frame selector still evaluates inside that frame', async () => {
+    const { pageInput, evaluateCalls } = createMetadataPageInput()
+
+    await expect(pageInput.getAttribute(1, '', 'url', '#child')).resolves.toEqual({
+      found: true,
+      value: 'from-page',
+    })
+    expect(evaluateCalls).toHaveLength(1)
+    expect(evaluateCalls[0]).toContain('window.location.href')
+  })
+})
+
 describe('page input type with submit', () => {
   function createTypePageInput(
     debuggerCalls: Array<{
