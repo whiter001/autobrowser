@@ -1,5 +1,5 @@
 import { errorRetryable } from '../../src/core/tool-error.js'
-import type { ErrorWithCode } from './types.js'
+import type { ErrorWithCode } from './error-types.js'
 
 export interface SerializedCommandError {
   message: string

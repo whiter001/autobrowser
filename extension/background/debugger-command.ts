@@ -1,5 +1,7 @@
-import type { CommandExecutionContext } from './command-queue.js'
 import { isDeadlineExceeded, withHardDeadline } from './operation-context.js'
+import type { CommandExecutionContext, DebuggerCommandCallOptions } from './operation-types.js'
+
+export type { DebuggerCommandCallOptions } from './operation-types.js'
 
 interface DebuggerCommandDependencies {
   ensureDebuggerAttached: (tabId: number) => Promise<void>
@@ -12,11 +14,6 @@ interface DebuggerCommandDependencies {
   timeoutMs?: number
   /** 超时后丢弃卡死的调试会话；不重放原命令，下次使用时再 attach */
   recoverDebugger?: (tabId: number) => Promise<void>
-}
-
-export interface DebuggerCommandCallOptions {
-  /** 截图重试路径希望保留健康会话时设为 false；默认仍按旧行为在 deadline 后恢复。 */
-  recoverOnDeadline?: boolean
 }
 
 /** attach 阶段的独立上限；首次 enableDomain/replay 脚本可能很慢，但不能吃掉整条命令。 */

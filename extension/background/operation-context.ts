@@ -1,11 +1,7 @@
 import { createCodedError } from './errors.js'
+import type { OperationContext } from './operation-types.js'
 
-export interface OperationContext {
-  readonly cancelled: boolean
-  readonly signal: AbortSignal
-  readonly deadlineAt: string | null
-  throwIfCancelled: () => void
-}
+export type { OperationContext } from './operation-types.js'
 
 export function createCancellationError(id: string, reason: string): Error & { code?: string } {
   return createCodedError(`command ${id} cancelled: ${reason}`, 'COMMAND_CANCELLED')

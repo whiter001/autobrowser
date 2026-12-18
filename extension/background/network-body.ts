@@ -1,7 +1,7 @@
 import type { ExtensionState, NetworkRequestRecord } from './types.js'
 import { createNetworkRequestKey, evictedRequests } from './network-records.js'
-import { DEFAULT_HAR_MAX_BODY_BYTES } from './network-capture.js'
-import type { HarCapture } from './network-capture.js'
+import { DEFAULT_HAR_MAX_BODY_BYTES } from './network-capture-types.js'
+import type { HarCapture } from './network-capture-types.js'
 import { utf8ByteLength } from '../../src/core/text.js'
 
 const BODY_FETCH_CONCURRENCY = 4

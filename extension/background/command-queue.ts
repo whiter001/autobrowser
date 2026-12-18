@@ -1,10 +1,7 @@
-import {
-  createCancellationError,
-  createOperationContext,
-  type OperationContext,
-} from './operation-context.js'
+import { createCancellationError, createOperationContext } from './operation-context.js'
+import type { CommandExecutionContext, OperationContext } from './operation-types.js'
 
-export type CommandExecutionContext = OperationContext
+export type { CommandExecutionContext } from './operation-types.js'
 
 /** 历史元数据上限：多 AI 共用一个扩展时，500 条以内都必须能按 id 查状态 */
 const HISTORY_LIMIT = 500

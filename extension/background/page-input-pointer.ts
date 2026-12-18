@@ -1,5 +1,4 @@
 import { resolveAgentFrameSelector } from '../../src/core/agent-handles.js'
-import { isRecord } from '../../src/core/record.js'
 import {
   assertFreshFrameRef,
   getOrCreateTabHandle,
@@ -8,12 +7,13 @@ import {
   withFrameSelectorOptions,
 } from './targeting.js'
 import type { CommandExecutionContext } from './command-queue.js'
-import type { ExtensionState, FrameSelector, NewTabRecord, TabInput } from './types.js'
+import type { ExtensionState, FrameSelector, TabInput } from './types.js'
 import type { ElementActionResult, ElementBox, PageInputContext } from './page-input-context.js'
 import { createElementNotFoundError, getKeyboardKeyDescriptor } from './page-input-helpers.js'
 import { MONACO_INPUT_HELPER_SOURCE } from './page-input-monaco.js'
 import { isDeadlineExceeded } from './operation-context.js'
 import type { createNavigationCommands } from './page-input-navigation.js'
+import { detectNewTabAfterClick } from './page-input-new-tab.js'
 import {
   CLICK_DELIVERY_RELEASE_SETTLE_MS,
   CLICK_DELIVERY_SETTLE_MS,
@@ -24,30 +24,35 @@ import {
   buildClickDeliveryProbeSource,
   buildClickDeliveryReportSource,
   buildClickReadinessSource,
+  centersMatch,
   createClickDeliveryUnknownError,
   createClickNotDeliveredError,
   createClickNotReadyError,
+  describeCdpError,
+  normalizeProbeInstall,
+  normalizeProbeReport,
+  normalizeReadiness,
+  rectStable,
   type ClickBlockerInfo,
   type ClickDeliveryProbeInstallResult,
   type ClickDeliveryProbeReport,
   type ClickDeliverySummary,
   type ClickDeliverySuccess,
-  type ClickPoint,
   type ClickReadinessResult,
   type ClickRect,
 } from './page-input-click-delivery.js'
 
+export {
+  findNewTabOpenedBy,
+  NEW_TAB_FOLLOW_WAIT_MS,
+  NEW_TAB_MAX_RECORDS,
+  NEW_TAB_WINDOW_MS,
+  pruneRecentlyCreatedTabs,
+  recordCreatedTab,
+} from './page-input-new-tab.js'
+
 // 鼠标相关命令：坐标测量、点击/双击/悬停、拖拽、坐标移动与拖放数据投递。
 // 坐标测量与导航等待都来自共享的 navigation 模块，避免重复实现
-
-/** 新标签记录的时间窗：超过这个时间的记录不再参与"这次点击是否开了新标签"的判断 */
-export const NEW_TAB_WINDOW_MS = 30000
-/** 新标签记录的最大条数，避免长时间运行后无界增长 */
-export const NEW_TAB_MAX_RECORDS = 20
-/** 显式跟随时等待 onCreated 的最长时长 */
-export const NEW_TAB_FOLLOW_WAIT_MS = 1000
-/** 显式跟随时轮询新标签记录的间隔 */
-const NEW_TAB_FOLLOW_POLL_INTERVAL_MS = 50
 
 // Ant Design Select 在普通 DOM click 之后要等框架再渲染一拍才把展开态写回 DOM；
 // 这条受限恢复只等这一个渲染拍，不参与其它点击路径。
@@ -69,71 +74,6 @@ const ANT_SELECT_PROBE_SOURCE = `
     return !!(typeof root.querySelector === 'function' && root.querySelector('[aria-expanded="true"]'));
   }
 `
-
-/**
- * 记录一个新建标签页。
- *
- * 只保留 id / 打开者 / 创建时间三样东西：既足够判断"这次点击是不是开了新标签"，
- * 又不会把页面内容或 URL 之类的敏感数据留在内存里。
- */
-export function recordCreatedTab(
-  state: ExtensionState,
-  tab: { id?: number | undefined; openerTabId?: number | undefined },
-): void {
-  if (typeof tab.id !== 'number') {
-    return
-  }
-
-  const now = Date.now()
-  pruneRecentlyCreatedTabs(state, now)
-  state.targeting.recentlyCreatedTabs.push({
-    id: tab.id,
-    openerTabId: typeof tab.openerTabId === 'number' ? tab.openerTabId : null,
-    createdAt: now,
-  })
-  // 超出上限时丢最旧的记录：FIFO 有界，内存不会随打开标签次数无限增长
-  while (state.targeting.recentlyCreatedTabs.length > NEW_TAB_MAX_RECORDS) {
-    state.targeting.recentlyCreatedTabs.shift()
-  }
-}
-
-/** 丢弃超出时间窗的旧记录 */
-export function pruneRecentlyCreatedTabs(state: ExtensionState, now = Date.now()): void {
-  const records = state.targeting.recentlyCreatedTabs
-  const cutoff = now - NEW_TAB_WINDOW_MS
-  let expired = 0
-  while (expired < records.length && (records[expired]?.createdAt ?? 0) < cutoff) {
-    expired += 1
-  }
-  if (expired > 0) {
-    records.splice(0, expired)
-  }
-}
-
-/**
- * 找出由 sourceTabId 打开、且在 since 之后创建的新标签。
- *
- * 只认"打开者就是被点击的标签"的新标签：同页自己开的其它标签（用户手动新建、
- * 页面轮询开窗）不会被算成这次点击的结果。
- */
-export function findNewTabOpenedBy(
-  state: ExtensionState,
-  sourceTabId: number,
-  since: number,
-  now = Date.now(),
-): number | null {
-  pruneRecentlyCreatedTabs(state, now)
-  let matched: NewTabRecord | null = null
-  for (const record of state.targeting.recentlyCreatedTabs) {
-    if (record.openerTabId !== sourceTabId || record.createdAt < since) {
-      continue
-    }
-    if (!matched || record.createdAt >= matched.createdAt) {
-      matched = record
-    }
-  }
-  return matched ? matched.id : null
-}
 
 function clickDownloadEvidence(
   state: ExtensionState,
@@ -178,101 +118,6 @@ function clickDownloadEvidence(
     suggestedAction: browserDownload
       ? "Run 'downloads list' for the browser download state; only state=complete with a filename proves a saved file."
       : "A file response was detected, but no browser download record was observed. Use 'download <url> <output-path>' to save explicitly, or check 'downloads list'; this click does not prove the file was saved.",
-  }
-}
-
-function readRect(value: unknown): ClickRect | null {
-  if (!isRecord(value)) return null
-  const { x, y, width, height } = value
-  if (![x, y, width, height].every((item) => typeof item === 'number' && Number.isFinite(item))) {
-    return null
-  }
-  return { x: x as number, y: y as number, width: width as number, height: height as number }
-}
-
-function readPoint(value: unknown): ClickPoint | null {
-  if (!isRecord(value)) return null
-  const { x, y } = value
-  if (typeof x !== 'number' || typeof y !== 'number') return null
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return null
-  return { x, y }
-}
-
-function readBlocker(value: unknown): ClickBlockerInfo | null {
-  if (!isRecord(value)) return null
-  return {
-    tag: typeof value.tag === 'string' ? value.tag : 'unknown',
-    id: typeof value.id === 'string' ? value.id : null,
-    className: typeof value.className === 'string' ? value.className : null,
-    text: typeof value.text === 'string' ? value.text : null,
-  }
-}
-
-function normalizeReadiness(value: unknown): ClickReadinessResult {
-  if (!isRecord(value)) return { ready: false, reason: 'evaluation_failed' }
-  return {
-    ready: value.ready === true,
-    reason: typeof value.reason === 'string' ? value.reason : 'unknown',
-    rect: readRect(value.rect),
-    center: readPoint(value.center),
-    blocker: readBlocker(value.blocker),
-  }
-}
-
-function normalizeProbeInstall(value: unknown): ClickDeliveryProbeInstallResult {
-  if (!isRecord(value)) return { found: false, installed: false }
-  return {
-    found: value.found === true,
-    installed: value.installed === true,
-    center: readPoint(value.center),
-  }
-}
-
-function normalizeProbeReport(value: unknown): ClickDeliveryProbeReport {
-  if (!isRecord(value)) {
-    return {
-      found: false,
-      installed: false,
-      delivered: false,
-      blocked: null,
-      blockedEvent: null,
-      events: [],
-      center: null,
-    }
-  }
-  return {
-    found: value.found === true,
-    installed: value.installed === true,
-    delivered: value.delivered === true,
-    blocked: readBlocker(value.blocked),
-    blockedEvent: typeof value.blockedEvent === 'string' ? value.blockedEvent : null,
-    events: Array.isArray(value.events)
-      ? value.events.filter((item): item is string => typeof item === 'string')
-      : [],
-    center: readPoint(value.center),
-  }
-}
-
-/** 几何稳定判定：亚像素抖动（0.5px 内）不算移动，避免动画收尾阶段永远不稳定 */
-function rectStable(previous: ClickRect, next: ClickRect): boolean {
-  return (
-    Math.abs(previous.x - next.x) < 0.5 &&
-    Math.abs(previous.y - next.y) < 0.5 &&
-    Math.abs(previous.width - next.width) < 0.5 &&
-    Math.abs(previous.height - next.height) < 0.5
-  )
-}
-
-function centersMatch(box: ElementBox, center: ClickPoint): boolean {
-  return Math.abs(box.x - center.x) <= 1 && Math.abs(box.y - center.y) <= 1
-}
-
-function describeCdpError(error: unknown): Record<string, unknown> {
-  if (!(error instanceof Error)) return { message: String(error) }
-  const code = (error as { code?: unknown }).code
-  return {
-    message: error.message,
-    ...(typeof code === 'string' ? { code } : {}),
   }
 }
 
@@ -652,38 +497,6 @@ export function createPointerCommands(
     await sleep(ANT_SELECT_SETTLE_MS)
     const openAfterKeys = await readAntSelectOpen(tabId, selector, frameSelector)
     return { selectOpen: openAfterKeys === true, selectFallback: sent }
-  }
-
-  /**
-   * 找出这次点击打开的新标签。
-   *
-   * 默认只用当前已有的记录：没命中就直接返回，不给普通点击增加等待。
-   * 显式跟随时（followNewTab）才补一段有界等待：chrome.tabs.onCreated 可能晚于
-   * 点击返回到达，错过这一拍调用方就拿不到新标签句柄，跟随也就无从谈起。
-   */
-  async function detectNewTabAfterClick(
-    sourceTabId: number,
-    since: number,
-    followNewTab: boolean,
-    context?: CommandExecutionContext,
-  ): Promise<number | null> {
-    const found = findNewTabOpenedBy(state, sourceTabId, since)
-    if (found !== null || !followNewTab) {
-      return found
-    }
-
-    const deadline = Date.now() + NEW_TAB_FOLLOW_WAIT_MS
-    while (Date.now() < deadline) {
-      context?.throwIfCancelled()
-      await sleep(NEW_TAB_FOLLOW_POLL_INTERVAL_MS)
-      context?.throwIfCancelled()
-      const late = findNewTabOpenedBy(state, sourceTabId, since)
-      if (late !== null) {
-        return late
-      }
-    }
-
-    return null
   }
 
   /**
@@ -1119,7 +932,14 @@ export function createPointerCommands(
 
     // target=_blank / window.open 打开的新标签：只报告，不动当前目标。
     // 是否接管新标签由调用方决定（CLI 的 --follow-new-tab 才显式跟随）。
-    const newTabId = await detectNewTabAfterClick(tab.id, clickStartedAt, followNewTab, context)
+    const newTabId = await detectNewTabAfterClick(
+      state,
+      tab.id,
+      clickStartedAt,
+      followNewTab,
+      sleep,
+      context,
+    )
     const newTabEvidence =
       typeof newTabId === 'number'
         ? { newTabId, newTabHandle: getOrCreateTabHandle(state, newTabId) }

@@ -1,25 +1,18 @@
 import type { ExtensionState, NetworkRequestRecord } from './types.js'
 import { utf8ByteLength } from '../../src/core/text.js'
+import { DEFAULT_HAR_MAX_BODY_BYTES } from './network-capture-types.js'
+import type { HarCapture } from './network-capture-types.js'
 import { summarizeStoredBody } from './network-body.js'
 
+export { DEFAULT_HAR_MAX_BODY_BYTES } from './network-capture-types.js'
+export type { HarCapture } from './network-capture-types.js'
+
 export const DEFAULT_HAR_MAX_REQUESTS = 1000
-export const DEFAULT_HAR_MAX_BODY_BYTES = 256 * 1024
 /** 恢复副本（chrome.storage.local checkpoint）的整份 JSON 上限；正常 stop 导出的 HAR 不受此限制。 */
 export const HAR_CHECKPOINT_MAX_BYTES = 4 * 1024 * 1024
 /** 恢复副本里单条 postData/responseBody 的上限；正常导出的 body 仍按 capture 的 maxBodyBytes 保存。 */
 export const HAR_CHECKPOINT_MAX_BODY_BYTES = 16 * 1024
 const HAR_CHECKPOINT_STORAGE_KEY = 'autobrowser.harCheckpoint'
-
-export interface HarCapture {
-  id: string
-  tabId: number | null
-  startedAt: string | null
-  maxRequests: number | null
-  maxBodyBytes: number | null
-  includePattern: string | null
-  excludePattern: string | null
-  pending: Set<Promise<void>>
-}
 
 /**
  * checkpoint 相对完整 capture 的裁剪说明。恢复副本本来就不是完整数据，

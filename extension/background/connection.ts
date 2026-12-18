@@ -1,12 +1,5 @@
 import { toTextValue } from '../../src/core/text.js'
-import {
-  CONNECTION_DIAGNOSTICS_STORAGE_KEY,
-  RELAY_PORT_STORAGE_KEY,
-  STORAGE_KEY,
-  normalizeRelayPort,
-  type ConnectionStatus,
-  type DiagnosticsState,
-} from '../shared.js'
+import { RELAY_PORT_STORAGE_KEY, STORAGE_KEY, normalizeRelayPort } from '../shared.js'
 import type {
   CommandMessage,
   ErrorWithCode,
@@ -19,6 +12,9 @@ import { getPageEpoch } from './targeting.js'
 import { createUploadResponseSender } from './response-upload.js'
 import type { createPlaywrightCdpBridge } from './playwright-cdp.js'
 import { createDebuggerEventBridge, type NetworkDomain } from './connection-debugger-events.js'
+import { createConnectionDiagnostics } from './connection-diagnostics.js'
+import { createConnectionHeartbeat } from './connection-heartbeat.js'
+import { createConnectionChromeListeners } from './connection-listeners.js'
 
 interface ConnectionRuntimeDependencies {
   state: ExtensionState
@@ -71,14 +67,9 @@ export function createConnectionRuntime({
   handlePageNavigation,
   getDialogStatus,
 }: ConnectionRuntimeDependencies) {
-  const HEARTBEAT_INTERVAL_MS = 30_000
-  const HEARTBEAT_TIMEOUT_MS = 10_000
   const RECONNECT_BASE_DELAY_MS = 1_000
   const RECONNECT_MAX_DELAY_MS = 60_000
   const RECONNECT_MAX_EXPONENT = 6
-  // Chrome 允许的最小周期就是 0.5 分钟；用它做 MV3 service worker 的保活唤醒
-  const KEEPALIVE_ALARM_NAME = 'autobrowser-keepalive'
-  const KEEPALIVE_ALARM_PERIOD_MINUTES = 0.5
 
   const debuggerEvents = createDebuggerEventBridge({
     state,
@@ -90,144 +81,19 @@ export function createConnectionRuntime({
     handlePageNavigation,
     handleDebuggerDetach,
   })
-
-  function clearHeartbeatTimers(): void {
-    if (state.connection.heartbeatTimer) {
-      clearInterval(state.connection.heartbeatTimer)
-      state.connection.heartbeatTimer = null
-    }
-
-    if (state.connection.heartbeatTimeoutTimer) {
-      clearTimeout(state.connection.heartbeatTimeoutTimer)
-      state.connection.heartbeatTimeoutTimer = null
-    }
-  }
-
-  /**
-   * socket 是否仍是 state.connection.socket 上的当前连接。
-   * 旧 socket 的延迟事件（close/error/open/message）只能清理自身资源，
-   * 不能改写新连接的心跳、全局状态或重连调度。
-   */
-  function isCurrentSocket(socket: WebSocket): boolean {
-    return state.connection.socket === socket
-  }
-
-  function startHeartbeat(socket: WebSocket): void {
-    clearHeartbeatTimers()
-
-    const sendHeartbeat = () => {
-      if (!isCurrentSocket(socket)) {
-        return
-      }
-
-      if (socket.readyState !== WebSocket.OPEN) {
-        return
-      }
-
-      const sentAt = new Date().toISOString()
-      state.connection.lastHeartbeatSentAt = sentAt
-
-      try {
-        socket.send(
-          JSON.stringify({
-            type: 'heartbeat',
-            sentAt,
-          }),
-        )
-      } catch (error) {
-        console.warn('failed to send relay heartbeat', error)
-        setConnectionError('relay heartbeat send failed', 'HEARTBEAT_SEND_FAILED')
-        setConnectionStatus('disconnected')
-        state.connection.suppressCloseError = true
-        try {
-          socket.close()
-        } catch (closeError) {
-          console.warn('failed to close relay socket after heartbeat send failure', closeError)
-        }
-        return
-      }
-
-      if (state.connection.heartbeatTimeoutTimer) {
-        clearTimeout(state.connection.heartbeatTimeoutTimer)
-      }
-
-      state.connection.heartbeatTimeoutTimer = setTimeout(() => {
-        if (!isCurrentSocket(socket)) {
-          return
-        }
-
-        if (socket.readyState !== WebSocket.OPEN) {
-          return
-        }
-
-        setConnectionError('relay heartbeat timeout', 'HEARTBEAT_TIMEOUT')
-        setConnectionStatus('disconnected')
-        state.connection.suppressCloseError = true
-        try {
-          socket.close()
-        } catch (closeError) {
-          console.warn('failed to close relay socket after heartbeat timeout', closeError)
-        }
-      }, HEARTBEAT_TIMEOUT_MS)
-    }
-
-    state.connection.heartbeatTimer = setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS)
-  }
-
-  function persistDiagnostics(): void {
-    void storageLocalSet({
-      [CONNECTION_DIAGNOSTICS_STORAGE_KEY]: {
-        status: state.connection.status,
-        connectionError: state.connection.error,
-        lastSocketClose: state.connection.lastSocketClose,
-        lastCommandError: state.connection.lastCommandError,
-        lastHeartbeatAt: state.connection.lastHeartbeatAt,
-        lastHeartbeatSentAt: state.connection.lastHeartbeatSentAt,
-        keepalive: state.connection.keepalive,
-        updatedAt: new Date().toISOString(),
-      } satisfies DiagnosticsState,
-    }).catch((error: Error) => {
-      console.error('failed to persist plugin diagnostics', error)
-    })
-  }
-
-  function setConnectionError(message: string, code?: string): void {
-    state.connection.error = {
-      message,
-      at: new Date().toISOString(),
-      ...(code ? { code } : {}),
-    }
-    persistDiagnostics()
-  }
-
-  function setConnectionStatus(status: ConnectionStatus): void {
-    state.connection.status = status
-    if (status === 'connected') {
-      state.connection.error = null
-    }
-    persistDiagnostics()
-  }
-
-  function recordSocketClose(close: { code: number; reason: string; wasClean: boolean }): void {
-    clearHeartbeatTimers()
-    state.connection.lastSocketClose = {
-      code: close.code,
-      reason: close.reason,
-      wasClean: close.wasClean,
-      at: new Date().toISOString(),
-    }
-
-    if (!state.connection.suppressCloseError && close.code !== 1000) {
-      setConnectionError(
-        `relay socket closed: ${close.code}${close.reason ? ` ${close.reason}` : ''}`.trim(),
-        'SOCKET_CLOSED',
-      )
-      setConnectionStatus('disconnected')
-    }
-
-    state.connection.suppressCloseError = false
-    persistDiagnostics()
-  }
+  const diagnostics = createConnectionDiagnostics({
+    state,
+    storageLocalSet,
+    clearHeartbeatTimers: () => heartbeat.clearHeartbeatTimers(),
+  })
+  const heartbeat = createConnectionHeartbeat({
+    state,
+    setConnectionError: diagnostics.setConnectionError,
+    setConnectionStatus: diagnostics.setConnectionStatus,
+  })
+  const { clearHeartbeatTimers, isCurrentSocket, startHeartbeat } = heartbeat
+  const { persistDiagnostics, setConnectionError, setConnectionStatus, recordSocketClose } =
+    diagnostics
 
   async function publishState(socket: WebSocket): Promise<void> {
     if (!isCurrentSocket(socket) || socket.readyState !== WebSocket.OPEN) {
@@ -584,138 +450,6 @@ export function createConnectionRuntime({
     }, delayMs)
   }
 
-  function registerChromeListeners(): void {
-    chrome.runtime.onInstalled.addListener((details) => {
-      // 只有首次安装且尚未配置 token 时才引导打开设置页；更新、chrome_update、
-      // 解包扩展重载都会走到这里，不能抢用户当前焦点
-      if (details?.reason !== 'install') {
-        return
-      }
-
-      void getToken().then(
-        (token) => {
-          if (token) {
-            return
-          }
-          chrome.runtime.openOptionsPage().catch(() => {})
-        },
-        (error) => {
-          console.warn('failed to read token during install; skip opening options page', error)
-        },
-      )
-    })
-
-    chrome.runtime.onStartup.addListener(() => {
-      connect().catch((error) => {
-        console.error('failed to connect autobrowser extension on startup', error)
-      })
-    })
-
-    chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-      if (message?.type === 'autobrowser.setToken') {
-        saveToken(String(message.token || '')).then(
-          () => sendResponse({ ok: true }),
-          (error) => sendResponse({ ok: false, error: error.message }),
-        )
-        return true
-      }
-
-      if (message?.type === 'autobrowser.getStatus') {
-        sendResponse({
-          ok: true,
-          connected: Boolean(
-            state.connection.socket && state.connection.socket.readyState === WebSocket.OPEN,
-          ),
-          connectionStatus: state.connection.status,
-          connectionError: state.connection.error,
-          lastSocketClose: state.connection.lastSocketClose,
-          lastCommandError: state.connection.lastCommandError,
-          lastHeartbeatAt: state.connection.lastHeartbeatAt,
-          lastHeartbeatSentAt: state.connection.lastHeartbeatSentAt,
-          dialog: getDialogStatus(),
-          token: state.connection.token || '',
-          relayPort: state.connection.relayPort,
-        })
-        return false
-      }
-
-      return false
-    })
-
-    chrome.tabs.onRemoved.addListener((tabId) => {
-      playwrightCdp?.handleTabRemoved(tabId)
-      clearTabRuntimeState(tabId)
-      detachDebugger(tabId).catch(() => {})
-    })
-
-    chrome.storage.onChanged.addListener((changes, areaName) => {
-      if (areaName !== 'local') {
-        return
-      }
-
-      let needsReconnect = false
-
-      if (changes[STORAGE_KEY]) {
-        state.connection.token = toTextValue(changes[STORAGE_KEY].newValue || '')
-        needsReconnect = true
-      }
-
-      if (changes[RELAY_PORT_STORAGE_KEY]) {
-        state.connection.relayPort = normalizeRelayPort(changes[RELAY_PORT_STORAGE_KEY].newValue)
-        needsReconnect = true
-      }
-
-      if (needsReconnect) {
-        requestReconnect()
-      }
-    })
-
-    ensureKeepaliveAlarm()
-    chrome.alarms?.onAlarm?.addListener((alarm) => {
-      if (alarm?.name !== KEEPALIVE_ALARM_NAME) {
-        return
-      }
-
-      // 记录触发次数：service worker 被回收后，这组计数是唯一能从外部确认
-      // "alarm 确实在按时唤醒 worker"的证据（extension info 会带出来）。
-      state.connection.keepalive.alarmFires += 1
-      state.connection.keepalive.lastAlarmAt = new Date().toISOString()
-      persistDiagnostics()
-      reconnectIfDisconnected()
-    })
-  }
-
-  /**
-   * MV3 的 service worker 会被浏览器回收，没有 alarm 时只能等下一个用户事件才会重连，
-   * 表现出来就是 CLI 长时间停在 "extension: waiting"。注册一个最小周期的 alarm，
-   * 让被回收的 worker 也能定期醒来重新拨号。
-   */
-  function ensureKeepaliveAlarm(): void {
-    try {
-      void chrome.alarms?.create?.(KEEPALIVE_ALARM_NAME, {
-        periodInMinutes: KEEPALIVE_ALARM_PERIOD_MINUTES,
-      })
-    } catch (error) {
-      console.warn('failed to register autobrowser keepalive alarm', error)
-    }
-  }
-
-  /** 只有当前没有可用连接时才重拨，避免把正常的连接打掉重来 */
-  function reconnectIfDisconnected(): void {
-    const socket = state.connection.socket
-    if (
-      socket &&
-      socket.readyState !== WebSocket.CLOSED &&
-      socket.readyState !== WebSocket.CLOSING
-    ) {
-      return
-    }
-
-    connect().catch((error) => {
-      console.error('failed to reconnect autobrowser extension on keepalive', error)
-    })
-  }
-
   function initialize(): void {
     Promise.all([getToken(), getRelayPort()])
       .then(([token, relayPort]) => {
@@ -731,6 +465,19 @@ export function createConnectionRuntime({
         setConnectionError(message, 'STARTUP_ERROR')
       })
   }
+
+  const { registerChromeListeners } = createConnectionChromeListeners({
+    state,
+    playwrightCdp,
+    clearTabRuntimeState,
+    detachDebugger,
+    getDialogStatus,
+    getToken,
+    saveToken,
+    connect,
+    requestReconnect,
+    persistDiagnostics,
+  })
 
   return {
     initialize,

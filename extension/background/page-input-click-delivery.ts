@@ -1,4 +1,6 @@
 import { createCodedError } from './errors.js'
+import { isRecord } from '../../src/core/record.js'
+import type { ElementBox } from './page-input-context.js'
 import type { ErrorWithCode } from './types.js'
 
 // 点击送达验证用到的页面脚本与错误工厂。
@@ -340,6 +342,101 @@ export function createClickDeliveryUnknownError(
     delivery,
     "Mouse input was dispatched, but no trusted pointerdown/mousedown proof was captured (the page may have navigated/closed, or the CDP acknowledgement was lost). Check 'status', 'command list' and the current page before retrying; never replay the click blindly.",
   )
+}
+
+function readRect(value: unknown): ClickRect | null {
+  if (!isRecord(value)) return null
+  const { x, y, width, height } = value
+  if (![x, y, width, height].every((item) => typeof item === 'number' && Number.isFinite(item))) {
+    return null
+  }
+  return { x: x as number, y: y as number, width: width as number, height: height as number }
+}
+
+function readPoint(value: unknown): ClickPoint | null {
+  if (!isRecord(value)) return null
+  const { x, y } = value
+  if (typeof x !== 'number' || typeof y !== 'number') return null
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null
+  return { x, y }
+}
+
+function readBlocker(value: unknown): ClickBlockerInfo | null {
+  if (!isRecord(value)) return null
+  return {
+    tag: typeof value.tag === 'string' ? value.tag : 'unknown',
+    id: typeof value.id === 'string' ? value.id : null,
+    className: typeof value.className === 'string' ? value.className : null,
+    text: typeof value.text === 'string' ? value.text : null,
+  }
+}
+
+export function normalizeReadiness(value: unknown): ClickReadinessResult {
+  if (!isRecord(value)) return { ready: false, reason: 'evaluation_failed' }
+  return {
+    ready: value.ready === true,
+    reason: typeof value.reason === 'string' ? value.reason : 'unknown',
+    rect: readRect(value.rect),
+    center: readPoint(value.center),
+    blocker: readBlocker(value.blocker),
+  }
+}
+
+export function normalizeProbeInstall(value: unknown): ClickDeliveryProbeInstallResult {
+  if (!isRecord(value)) return { found: false, installed: false }
+  return {
+    found: value.found === true,
+    installed: value.installed === true,
+    center: readPoint(value.center),
+  }
+}
+
+export function normalizeProbeReport(value: unknown): ClickDeliveryProbeReport {
+  if (!isRecord(value)) {
+    return {
+      found: false,
+      installed: false,
+      delivered: false,
+      blocked: null,
+      blockedEvent: null,
+      events: [],
+      center: null,
+    }
+  }
+  return {
+    found: value.found === true,
+    installed: value.installed === true,
+    delivered: value.delivered === true,
+    blocked: readBlocker(value.blocked),
+    blockedEvent: typeof value.blockedEvent === 'string' ? value.blockedEvent : null,
+    events: Array.isArray(value.events)
+      ? value.events.filter((item): item is string => typeof item === 'string')
+      : [],
+    center: readPoint(value.center),
+  }
+}
+
+/** 几何稳定判定：亚像素抖动（0.5px 内）不算移动，避免动画收尾阶段永远不稳定 */
+export function rectStable(previous: ClickRect, next: ClickRect): boolean {
+  return (
+    Math.abs(previous.x - next.x) < 0.5 &&
+    Math.abs(previous.y - next.y) < 0.5 &&
+    Math.abs(previous.width - next.width) < 0.5 &&
+    Math.abs(previous.height - next.height) < 0.5
+  )
+}
+
+export function centersMatch(box: ElementBox, center: ClickPoint): boolean {
+  return Math.abs(box.x - center.x) <= 1 && Math.abs(box.y - center.y) <= 1
+}
+
+export function describeCdpError(error: unknown): Record<string, unknown> {
+  if (!(error instanceof Error)) return { message: String(error) }
+  const code = (error as { code?: unknown }).code
+  return {
+    message: error.message,
+    ...(typeof code === 'string' ? { code } : {}),
+  }
 }
 
 /** 把 CDP 原错误附到 delivery 证据上，保证调用方仍看得到底层错误 */

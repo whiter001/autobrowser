@@ -54,6 +54,55 @@ function resolveRelative(fromRel: string, specifier: string): string | null {
   return candidates.find((candidate) => existsSync(path.join(ROOT_DIR, candidate))) ?? null
 }
 
+async function collectImportGraph(dirRel: string): Promise<Map<string, string[]>> {
+  const files = await listTsFiles(dirRel)
+  const fileSet = new Set(files)
+  const graph = new Map<string, string[]>()
+  for (const file of files) {
+    const source = await readFile(path.join(ROOT_DIR, file), 'utf8')
+    const dependencies: string[] = []
+    for (const { specifier } of extractImports(source)) {
+      if (!specifier.startsWith('.')) continue
+      const resolved = resolveRelative(file, specifier)
+      if (resolved && fileSet.has(resolved)) dependencies.push(resolved)
+    }
+    graph.set(file, dependencies)
+  }
+  return graph
+}
+
+function findImportCycle(graph: Map<string, string[]>): string[] | null {
+  const visited = new Set<string>()
+  const onPath = new Set<string>()
+  const pathStack: string[] = []
+
+  const visit = (file: string): string[] | null => {
+    visited.add(file)
+    onPath.add(file)
+    pathStack.push(file)
+    for (const dependency of graph.get(file) ?? []) {
+      if (onPath.has(dependency)) {
+        const cycleStart = pathStack.indexOf(dependency)
+        return [...pathStack.slice(cycleStart), dependency]
+      }
+      if (!visited.has(dependency)) {
+        const cycle = visit(dependency)
+        if (cycle) return cycle
+      }
+    }
+    pathStack.pop()
+    onPath.delete(file)
+    return null
+  }
+
+  for (const file of graph.keys()) {
+    if (visited.has(file)) continue
+    const cycle = visit(file)
+    if (cycle) return cycle
+  }
+  return null
+}
+
 async function collectBoundaryViolations(
   fromDir: string,
   allowedPrefixes: readonly string[],
@@ -98,5 +147,11 @@ describe('module boundaries', () => {
       allowNodeBuiltins: true,
     })
     expect(violations).toEqual([])
+  })
+
+  test('extension/background modules have no import cycles', async () => {
+    const graph = await collectImportGraph('extension/background')
+    const cycle = findImportCycle(graph)
+    expect(cycle === null ? null : cycle.join(' -> ')).toBeNull()
   })
 })

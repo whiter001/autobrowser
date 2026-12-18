@@ -1,5 +1,4 @@
-import type { CommandExecutionContext } from './command-queue.js'
-import type { DebuggerCommandCallOptions } from './debugger-command.js'
+import type { CommandExecutionContext, DebuggerCommandCallOptions } from './operation-types.js'
 import type { WorkspaceState } from '../../src/core/workspaces.js'
 import type {
   CommandErrorInfo,
@@ -8,6 +7,8 @@ import type {
   SocketCloseInfo,
 } from '../shared.js'
 
+export type { ErrorWithCode } from './error-types.js'
+
 export interface ScreenshotCaptureOptions {
   full?: boolean
   annotate?: boolean
@@ -15,18 +16,6 @@ export interface ScreenshotCaptureOptions {
   element?: string
   format?: string
   quality?: number
-}
-
-export interface ErrorWithCode extends Error {
-  code?: string
-  retryable?: boolean
-  details?: unknown
-  suggestedAction?: string
-  ref?: string
-  expectedPageEpoch?: number
-  currentPageEpoch?: number
-  /** 页面求值异常是否带运行期调用栈；false 表示脚本在编译期就被拒绝，尚未执行 */
-  hasRuntimeStack?: boolean
 }
 
 export interface DialogState {
