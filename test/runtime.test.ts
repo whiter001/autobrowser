@@ -376,7 +376,7 @@ describe('runtime snapshot', () => {
 
     expect(sentMessages).toHaveLength(1)
 
-    const heartbeatAck = JSON.parse(sentMessages[0]) as {
+    const heartbeatAck = JSON.parse(sentMessages[0]!) as {
       type?: string
       sentAt?: string | null
       receivedAt?: string
@@ -536,8 +536,8 @@ describe('runtime snapshot', () => {
     const persisted = JSON.parse(await readFile(runtimeStatePath, 'utf8'))
     const batchSteps = persisted.snapshot.lastCommand.args.steps as BatchStepRecord[]
     // 嵌套 batch 的命令名带空白时也要命中脱敏规则
-    expect(batchSteps[0].args.headers).toBe('[redacted]')
-    expect(batchSteps[1].args.source).toBe('[redacted]')
+    expect(batchSteps[0]!.args.headers).toBe('[redacted]')
+    expect(batchSteps[1]!.args.source).toBe('[redacted]')
 
     for (const lastCommand of [
       { command: 'network', args: { action: 'route', url: '**/api', headers: '[redacted]' } },
@@ -699,7 +699,7 @@ describe('runtime snapshot', () => {
     runtime.attachExtension(newSocket)
 
     expect(sentPayloads).toHaveLength(1)
-    const displaced = JSON.parse(sentPayloads[0]) as {
+    const displaced = JSON.parse(sentPayloads[0]!) as {
       type?: string
       reason?: string
     }

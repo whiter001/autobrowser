@@ -178,7 +178,7 @@ describe('background server launch arguments', () => {
     expect(
       buildServerLaunchArgs({ relayPort: 58000, ipcPort: 58001 }, 'extension-id', 'work'),
     ).toEqual([
-      process.argv[1],
+      process.argv[1]!,
       '--session',
       'work',
       '--relay-port',

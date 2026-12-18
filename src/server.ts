@@ -280,7 +280,7 @@ function unauthorizedResponse(): Response {
 interface UploadRouteErrorLike extends Error {
   code: string
   httpStatus: number
-  receivedBytes?: number
+  receivedBytes?: number | undefined
 }
 
 interface UploadRouteProgress {
@@ -437,7 +437,7 @@ export async function startServers(options: ServerOptions = {}): Promise<StartSe
           }),
         )
       },
-      message(socket, message) {
+      message(_socket, message) {
         runtime.handleExtensionMessage(message)
       },
       close(socket, code, reason) {

@@ -54,7 +54,7 @@ describe('network har stop/recover output path', () => {
 
     expect(result.exitCode).toBe(0)
     // 路径只用于本地写文件，不能混进发给扩展的参数
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'network',
       args: { action: 'har', subaction: 'stop', timeoutMs: 60000 },
     })
@@ -71,12 +71,12 @@ describe('network har stop/recover output path', () => {
     )
 
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body?.args).toEqual({
+    expect(result.fetchCalls[0]!.body?.args).toEqual({
       action: 'har',
       subaction: 'status',
       timeoutMs: 60000,
     })
-    expect(result.fetchCalls[1].body?.args).toEqual({
+    expect(result.fetchCalls[1]!.body?.args).toEqual({
       action: 'har',
       subaction: 'stop',
       captureId: 'capture-1',
@@ -119,7 +119,7 @@ describe('network har stop/recover output path', () => {
     })
 
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body?.args).toEqual({
+    expect(result.fetchCalls[0]!.body?.args).toEqual({
       action: 'har',
       subaction: 'recover',
       timeoutMs: 5000,
@@ -198,7 +198,7 @@ describe('network har stop/recover output path', () => {
 
     // 没有 --capture-id 就不会先发 status，stop 是当次唯一请求
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body?.args).toEqual({
+    expect(result.fetchCalls[0]!.body?.args).toEqual({
       action: 'har',
       subaction: 'stop',
       includeUrls: true,

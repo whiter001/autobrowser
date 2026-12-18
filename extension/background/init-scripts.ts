@@ -37,7 +37,7 @@ interface PersistedInitScript {
    * 否则损坏/被改写的记录会变成跨 tab、跨 workspace 的注入。
    */
   scope?: 'global' | 'tab'
-  targetTabId?: number | null
+  targetTabId?: number | null | undefined
 }
 
 function createInitScriptId(): string {

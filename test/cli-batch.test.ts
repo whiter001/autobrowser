@@ -143,7 +143,7 @@ describe('cli batch command', () => {
     const requestCalls: Array<{ baseUrl: string; command: string; args: Record<string, unknown> }> =
       []
 
-    const result = await batchCommandRegistry.batch(
+    const result = await batchCommandRegistry.batch!(
       [],
       stub<CommandContext>({
         flags: stub<CommandContext['flags']>({
@@ -233,7 +233,7 @@ describe('cli batch command', () => {
     const deepSteps = (depth: number): unknown =>
       depth >= 20 ? ['snapshot'] : [{ command: 'batch', args: { steps: deepSteps(depth + 1) } }]
 
-    const result = await batchCommandRegistry.batch(
+    const result = await batchCommandRegistry.batch!(
       [],
       stub<CommandContext>({
         flags: stub<CommandContext['flags']>({
@@ -297,12 +297,12 @@ describe('cli batch command', () => {
     expect(requestCalls).toHaveLength(1)
     const steps = (requestCalls[0]?.steps ?? []) as BatchStepRecord[]
     const nested = steps[0]!.args.steps as BatchStepRecord[]
-    expect(nested[0].args).toEqual({ selector: '#a', tabId: 't2', frame: '@f1' })
+    expect(nested[0]!.args).toEqual({ selector: '#a', tabId: 't2', frame: '@f1' })
     // goto keeps ambient frame for a possible additional selector wait.
-    expect(nested[1].args).toEqual({ url: 'https://a.example', tabId: 't9', frame: '@f1' })
+    expect(nested[1]!.args).toEqual({ url: 'https://a.example', tabId: 't9', frame: '@f1' })
     // 显式 handle 优先，全局 --tab 不能覆盖
-    expect(nested[2].args).toEqual({ selector: '#b', handle: 'h7', frame: '@f1' })
-    expect(nested[3].args).toEqual({ selector: '#c', tabId: 't2', frame: '@f9' })
+    expect(nested[2]!.args).toEqual({ selector: '#b', handle: 'h7', frame: '@f1' })
+    expect(nested[3]!.args).toEqual({ selector: '#c', tabId: 't2', frame: '@f9' })
     // 嵌套的字符串步骤同样要注入全局目标
     expect(nested[4]).toEqual({
       command: 'snapshot',
@@ -331,7 +331,7 @@ describe('cli batch command', () => {
   test('keeps nested step metadata and passes nested batches through the real validator', async () => {
     const requestCalls: Array<Record<string, unknown>> = []
 
-    const result = await batchCommandRegistry.batch(
+    const result = await batchCommandRegistry.batch!(
       [],
       stub<CommandContext>({
         flags: stub<CommandContext['flags']>({
@@ -354,7 +354,7 @@ describe('cli batch command', () => {
         writeHelp: () => 0,
         writeResult: () => undefined,
         requestCommand: async (
-          baseUrl: string,
+          _baseUrl: string,
           command: string,
           args: Record<string, unknown> = {},
         ) => {
@@ -431,7 +431,7 @@ describe('cli batch command', () => {
   test('surfaces invalid nested args instead of rewriting them as empty args', async () => {
     const validationErrors: string[] = []
 
-    const result = await batchCommandRegistry.batch(
+    const result = await batchCommandRegistry.batch!(
       [],
       stub<CommandContext>({
         flags: stub<CommandContext['flags']>({

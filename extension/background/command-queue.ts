@@ -114,7 +114,7 @@ export interface CommandQueueStorage {
 }
 
 interface CommandQueueOptions {
-  storage?: CommandQueueStorage
+  storage?: CommandQueueStorage | undefined
   storageKey?: string
 }
 
@@ -361,6 +361,7 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
     if (!queue?.length || queue[0]?.state === 'running') return
 
     const item = queue[0]
+    if (!item) return
     const deadlineMs = item.deadlineAt ? Date.parse(item.deadlineAt) : Number.NaN
     if (Number.isFinite(deadlineMs) && Date.now() >= deadlineMs) {
       queue.shift()
@@ -409,7 +410,7 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
       .finally(() => {
         operation.dispose()
         const current = queues.get(key)
-        if (current?.[0] === item) current.shift()
+        if (current && current[0] === item) current.shift()
         if (!current?.length) queues.delete(key)
         else pump(key)
       })

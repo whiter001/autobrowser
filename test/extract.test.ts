@@ -103,7 +103,7 @@ function assertValidSelector(selector: string): void {
 }
 
 /** 极简 CSS 复合选择器解析，够测试用；合法但不支持的写法抛 UnsupportedSelectorError。 */
-function parseCompound(compound: string): { tag?: string; parts: CompoundPart[] } {
+function parseCompound(compound: string): { tag?: string | undefined; parts: CompoundPart[] } {
   let rest = compound
   const tagMatch = rest.match(/^[a-zA-Z][\w-]*/)
   const tag = tagMatch ? tagMatch[0].toLowerCase() : undefined
@@ -113,13 +113,13 @@ function parseCompound(compound: string): { tag?: string; parts: CompoundPart[] 
   while (rest) {
     const classMatch = rest.match(/^\.([\w-]+)/)
     if (classMatch) {
-      parts.push({ kind: 'class', name: classMatch[1] })
+      parts.push({ kind: 'class', name: classMatch[1]! })
       rest = rest.slice(classMatch[0].length)
       continue
     }
     const idMatch = rest.match(/^#([\w-]+)/)
     if (idMatch) {
-      parts.push({ kind: 'id', name: idMatch[1] })
+      parts.push({ kind: 'id', name: idMatch[1]! })
       rest = rest.slice(idMatch[0].length)
       continue
     }
@@ -128,7 +128,7 @@ function parseCompound(compound: string): { tag?: string; parts: CompoundPart[] 
       const value = attrMatch[3] ?? attrMatch[4] ?? attrMatch[5]
       parts.push({
         kind: 'attr',
-        name: attrMatch[1],
+        name: attrMatch[1]!,
         operator: attrMatch[2] ?? '=',
         ...(value === undefined ? {} : { value }),
       })
@@ -156,7 +156,7 @@ function matchesCompound(element: FakeElement, compound: string): boolean {
     if (part.kind === 'attr') {
       if (!(part.name in element.attributes)) return false
       if (part.value === undefined) continue
-      const actual = element.attributes[part.name]
+      const actual = element.attributes[part.name]!
       if (part.operator === '=') {
         if (actual !== part.value) return false
       } else if (part.operator === '~=') {
@@ -172,11 +172,11 @@ function matchesCompound(element: FakeElement, compound: string): boolean {
 }
 
 function matchesChain(element: FakeElement, parts: string[]): boolean {
-  if (!matchesCompound(element, parts[parts.length - 1])) return false
+  if (!matchesCompound(element, parts[parts.length - 1]!)) return false
   let ancestor = element.parent
   let index = parts.length - 2
   while (index >= 0 && ancestor) {
-    if (matchesCompound(ancestor, parts[index])) index -= 1
+    if (matchesCompound(ancestor, parts[index]!)) index -= 1
     ancestor = ancestor.parent
   }
   return index < 0
@@ -218,7 +218,7 @@ class FakeElement {
   }
 
   getAttribute(name: string): string | null {
-    return name in this.attributes ? this.attributes[name] : null
+    return this.attributes[name] ?? null
   }
 
   querySelectorAll(selector: string): FakeElement[] {
@@ -713,7 +713,7 @@ describe('extract CLI', () => {
 
       expect(result.exitCode).toBe(0)
       expect(result.fetchCalls).toHaveLength(1)
-      const body = result.fetchCalls[0].body
+      const body = result.fetchCalls[0]!.body
       expect(body?.command).toBe('eval')
       expect(body?.args?.script).toBe(EXTRACT_PAGE_SCRIPT)
       expect(body?.args?.responseFormat).toBe('detailed')
@@ -770,8 +770,8 @@ describe('extract CLI', () => {
       expect(result.exitCode).toBe(0)
       const lines = (await readFile(outputPath, 'utf8')).trim().split('\n')
       expect(lines).toHaveLength(2)
-      expect(JSON.parse(lines[0])).toEqual({ name: 'A', price: 1 })
-      expect(JSON.parse(lines[1])).toEqual({ name: 'B', price: null })
+      expect(JSON.parse(lines[0]!)).toEqual({ name: 'A', price: 1 })
+      expect(JSON.parse(lines[1]!)).toEqual({ name: 'B', price: null })
 
       const payload = JSON.parse(result.stdout) as {
         result: { path: string; itemCount: number; quality: { itemCount: number }; items?: unknown }

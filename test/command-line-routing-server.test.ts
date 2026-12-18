@@ -65,10 +65,10 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBeUndefined()
     expect(result.spawnCalls).toHaveLength(1)
-    expect(result.spawnCalls[0].command).toBe('bun')
-    expect(result.spawnCalls[0].args.slice(-2)).toEqual(['server', '--serve'])
-    expect(result.spawnCalls[0].args).toContain('--relay-port')
-    expect(result.spawnCalls[0].args).toContain('--ipc-port')
+    expect(result.spawnCalls[0]!.command).toBe('bun')
+    expect(result.spawnCalls[0]!.args.slice(-2)).toEqual(['server', '--serve'])
+    expect(result.spawnCalls[0]!.args).toContain('--relay-port')
+    expect(result.spawnCalls[0]!.args).toContain('--ipc-port')
     expect(result.stdout).toContain('background')
   })
 
@@ -204,7 +204,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBeUndefined()
     expect(result.fetchCalls).toHaveLength(1)
-    expect(String(result.fetchCalls[0].url)).toBe('http://127.0.0.1:49112/shutdown')
+    expect(String(result.fetchCalls[0]!.url)).toBe('http://127.0.0.1:49112/shutdown')
   })
 
   test('server stop asks the background server to shut down', async () => {
@@ -300,7 +300,7 @@ describe('cli command routing', () => {
     )
     await writeFile(path.join(stateDir, 'token'), JSON.stringify({ token: 'stop-token' }))
 
-    const killCalls: { pid: number; signal?: NodeJS.Signals | number }[] = []
+    const killCalls: { pid: number; signal?: NodeJS.Signals | number | undefined }[] = []
 
     const result = await runCli(
       ['server', 'stop'],
@@ -364,7 +364,7 @@ describe('cli command routing', () => {
     )
     await writeFile(path.join(stateDir, 'token'), JSON.stringify({ token: 'stop-token' }))
 
-    const killCalls: { pid: number; signal?: NodeJS.Signals | number }[] = []
+    const killCalls: { pid: number; signal?: NodeJS.Signals | number | undefined }[] = []
 
     const result = await runCli(
       ['server', 'stop'],
@@ -569,7 +569,7 @@ describe('cli command routing', () => {
     // 顺序很重要：先确认旧服务收到关闭，再拉起新进程，否则就是两个进程抢同一端口。
     expect(spawnIndex).toBeGreaterThan(shutdownIndex)
 
-    const spawnArgs = result.spawnCalls[0].args
+    const spawnArgs = result.spawnCalls[0]!.args
     expect(spawnArgs).toContain('--relay-port')
     expect(spawnArgs).toContain(String(relayPort))
     expect(spawnArgs).toContain('--ipc-port')
@@ -623,7 +623,7 @@ describe('cli command routing', () => {
     expect(spawnIndex).toBeGreaterThan(shutdownIndex)
 
     // 没有显式端口时，state.json 里的 relay/ipc 就是新进程必须复用的那组。
-    const spawnArgs = result.spawnCalls[0].args
+    const spawnArgs = result.spawnCalls[0]!.args
     expect(spawnArgs[spawnArgs.indexOf('--relay-port') + 1]).toBe(String(relayPort))
     expect(spawnArgs[spawnArgs.indexOf('--ipc-port') + 1]).toBe(String(ipcPort))
     expect(spawnArgs.slice(-2)).toEqual(['server', '--serve'])

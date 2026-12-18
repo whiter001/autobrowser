@@ -30,7 +30,10 @@ function isEvaluationTimeoutError(error: unknown): boolean {
   return /timed\s*out|execution was terminated|execution terminated/i.test(message)
 }
 
-function createEvaluationTimeoutError(timeoutMs: number, elapsedMs: number): ErrorWithCode {
+function createEvaluationTimeoutError(
+  timeoutMs: number,
+  elapsedMs: number,
+): ReturnType<typeof createToolError> {
   // 下一步动作由 src/core/error-actions.ts 的 EVALUATION_TIMEOUT 统一给出，这里只补现场数据
   return createToolError('EVALUATION_TIMEOUT', `page evaluation timed out after ${timeoutMs}ms`, {
     details: { timeoutMs, elapsedMs },

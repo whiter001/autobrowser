@@ -25,7 +25,7 @@ describe('snapshot extract command', () => {
     await mkdir(outputDir, { recursive: true })
     const outputPath = path.join(outputDir, 'snapshot-fields.jsonl')
 
-    const result = await pageCommandRegistry.snapshot(
+    const result = await pageCommandRegistry.snapshot!(
       ['extract', outputPath, '--field', 'page.title,page.url', '--field', 'elements[0].name'],
       stub<CommandContext>({
         flags: stub<CommandContext['flags']>({

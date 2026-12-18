@@ -231,8 +231,8 @@ describe('evaluateItemQuality', () => {
     expect(evaluation.failureCount).toBe(30)
     expect(evaluation.failuresTruncated).toBe(true)
     // 每个字段只带有限个样本行号
-    expect(evaluation.failures[0].samples.length).toBeLessThanOrEqual(QUALITY_MAX_SAMPLES)
-    expect(evaluation.failures[0].count).toBe(10)
+    expect(evaluation.failures[0]!.samples.length).toBeLessThanOrEqual(QUALITY_MAX_SAMPLES)
+    expect(evaluation.failures[0]!.count).toBe(10)
   })
 
   test('没有断言时恒定通过', () => {
@@ -314,7 +314,7 @@ describe('evaluateFinalQuality', () => {
     expect(failed.ok).toBe(false)
     expect(failed.duplicateCount).toBe(1)
     expect(failed.failures[0]).toMatchObject({ rule: 'UNIQUE_BY', field: 'id' })
-    expect(failed.failures[0].count).toBe(2)
+    expect(failed.failures[0]!.count).toBe(2)
   })
 
   test('uniqueBy 通过时没有失败', () => {

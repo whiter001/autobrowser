@@ -19,8 +19,8 @@ interface PaginatedList<T> {
 }
 
 interface CursorPaginationOptions<T> {
-  cursor?: string
-  limit?: number
+  cursor?: string | undefined
+  limit?: number | undefined
   defaultLimit?: number
   maxLimit?: number
   /** 过滤条件与排序的指纹输入，防止把 cursor 用到另一项查询。 */
@@ -140,9 +140,10 @@ export function paginateList<T>(
 
   if (options && endIndex < items.length && pageItems.length > 0) {
     const getKey = options.getKey ?? ((item: T, index: number) => `${index}:${fingerprint(item)}`)
+    // 上面刚检查过 pageItems.length > 0，末元素必然存在
     pagination.nextCursor = encodeCursor(
       options.queryKey,
-      getKey(pageItems[pageItems.length - 1], endIndex - 1),
+      getKey(pageItems[pageItems.length - 1]!, endIndex - 1),
     )
   }
 

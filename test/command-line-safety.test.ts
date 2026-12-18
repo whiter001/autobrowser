@@ -37,7 +37,7 @@ describe('command safety regressions', () => {
         const explicit = await runCli([...argv, value])
         expect(explicit.exitCode).toBe(0)
         expect(explicit.fetchCalls).toHaveLength(1)
-        expect(explicit.fetchCalls[0].body).toEqual({
+        expect(explicit.fetchCalls[0]!.body).toEqual({
           command,
           args: { ...args, [command === 'clipboard' ? 'text' : 'value']: value },
         })
@@ -56,7 +56,7 @@ describe('command safety regressions', () => {
           const result = await runCli([...prefix, help])
           expect(result.exitCode).toBe(0)
           expect(result.fetchCalls).toHaveLength(0)
-          expect(result.stdout).toContain(argv[0])
+          expect(result.stdout).toContain(argv[0]!)
           expect(result.stderr).toBe('')
         }
       }
@@ -96,7 +96,7 @@ describe('command safety regressions', () => {
         ])
         expect(result.exitCode).toBe(0)
         expect(result.fetchCalls).toHaveLength(1)
-        expect(result.fetchCalls[0].body).toEqual({
+        expect(result.fetchCalls[0]!.body).toEqual({
           command,
           args: { selector: '#field', value, ...(command === 'type' ? { submit: true } : {}) },
         })
@@ -104,7 +104,7 @@ describe('command safety regressions', () => {
       for (const action of ['type', 'inserttext']) {
         const result = await runCli(['keyboard', action, value])
         expect(result.exitCode).toBe(0)
-        expect(result.fetchCalls[0].body).toEqual({
+        expect(result.fetchCalls[0]!.body).toEqual({
           command: 'keyboard',
           args: { action, text: value },
         })
@@ -113,7 +113,7 @@ describe('command safety regressions', () => {
     for (const action of ['keydown', 'keyup']) {
       const result = await runCli(['keyboard', action, 'Enter'])
       expect(result.exitCode).toBe(0)
-      expect(result.fetchCalls[0].body?.args).toEqual({ action, text: 'Enter' })
+      expect(result.fetchCalls[0]!.body?.args).toEqual({ action, text: 'Enter' })
     }
   })
 

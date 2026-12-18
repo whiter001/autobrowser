@@ -9,7 +9,7 @@ describe('cli network/session command forwarding', () => {
     const result = await runCli(['network', 'route', 'list'])
 
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'network',
       args: { action: 'route', subaction: 'list' },
     })
@@ -29,7 +29,7 @@ describe('cli network/session command forwarding', () => {
     ])
 
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'network',
       args: {
         action: 'route',
@@ -69,7 +69,7 @@ describe('cli network/session command forwarding', () => {
 
         expect(result.exitCode).toBe(0)
         expect(result.fetchCalls).toHaveLength(1)
-        expect(result.fetchCalls[0].body).toEqual({
+        expect(result.fetchCalls[0]!.body).toEqual({
           command: 'network',
           args: {
             action: 'route',
@@ -127,19 +127,19 @@ describe('cli network/session command forwarding', () => {
 
   test('forwards cookies get filters and delete to the extension', async () => {
     const filtered = await runCli(['cookies', 'get', '--domain', 'example.com', '--path', '/'])
-    expect(filtered.fetchCalls[0].body).toEqual({
+    expect(filtered.fetchCalls[0]!.body).toEqual({
       command: 'cookies',
       args: { action: 'get', domain: 'example.com', path: '/' },
     })
 
     const listed = await runCli(['cookies', 'list', '--domain', 'example.com'])
-    expect(listed.fetchCalls[0].body).toEqual({
+    expect(listed.fetchCalls[0]!.body).toEqual({
       command: 'cookies',
       args: { action: 'get', domain: 'example.com' },
     })
 
     const deleted = await runCli(['cookies', 'delete', 'sid'])
-    expect(deleted.fetchCalls[0].body).toEqual({
+    expect(deleted.fetchCalls[0]!.body).toEqual({
       command: 'cookies',
       args: { action: 'delete', name: 'sid' },
     })
@@ -147,13 +147,13 @@ describe('cli network/session command forwarding', () => {
 
   test('forwards storage session flag and delete to the extension', async () => {
     const deleted = await runCli(['storage', 'delete', '--session', 'draft'])
-    expect(deleted.fetchCalls[0].body).toEqual({
+    expect(deleted.fetchCalls[0]!.body).toEqual({
       command: 'storage',
       args: { action: 'delete', key: 'draft', session: true },
     })
 
     const listed = await runCli(['storage', 'get', '--session'])
-    expect(listed.fetchCalls[0].body).toEqual({
+    expect(listed.fetchCalls[0]!.body).toEqual({
       command: 'storage',
       args: { action: 'get', session: true },
     })
@@ -161,37 +161,37 @@ describe('cli network/session command forwarding', () => {
 
   test('forwards set permission/ua/timezone/locale to the extension', async () => {
     const granted = await runCli(['set', 'permission', 'geolocation'])
-    expect(granted.fetchCalls[0].body).toEqual({
+    expect(granted.fetchCalls[0]!.body).toEqual({
       command: 'set',
       args: { type: 'permission', name: 'geolocation' },
     })
 
     const resetPermission = await runCli(['set', 'permission', 'geolocation', '--reset'])
-    expect(resetPermission.fetchCalls[0].body).toEqual({
+    expect(resetPermission.fetchCalls[0]!.body).toEqual({
       command: 'set',
       args: { type: 'permission', name: 'geolocation', reset: true },
     })
 
     const ua = await runCli(['set', 'ua', 'My Agent 1.0'])
-    expect(ua.fetchCalls[0].body).toEqual({
+    expect(ua.fetchCalls[0]!.body).toEqual({
       command: 'set',
       args: { type: 'ua', value: 'My Agent 1.0' },
     })
 
     const resetUa = await runCli(['set', 'ua', '--reset'])
-    expect(resetUa.fetchCalls[0].body).toEqual({
+    expect(resetUa.fetchCalls[0]!.body).toEqual({
       command: 'set',
       args: { type: 'ua', value: '' },
     })
 
     const timezone = await runCli(['set', 'timezone', 'Asia/Shanghai'])
-    expect(timezone.fetchCalls[0].body).toEqual({
+    expect(timezone.fetchCalls[0]!.body).toEqual({
       command: 'set',
       args: { type: 'timezone', value: 'Asia/Shanghai' },
     })
 
     const locale = await runCli(['set', 'locale', 'zh-CN'])
-    expect(locale.fetchCalls[0].body).toEqual({
+    expect(locale.fetchCalls[0]!.body).toEqual({
       command: 'set',
       args: { type: 'locale', value: 'zh-CN' },
     })
@@ -211,7 +211,7 @@ describe('cli network/session command forwarding', () => {
 
     const filtered = await runCli(['console', '--level', 'warning', '--page-size', '1'], payload)
     expect(filtered.exitCode).toBe(0)
-    expect(filtered.fetchCalls[0].body).toEqual({
+    expect(filtered.fetchCalls[0]!.body).toEqual({
       command: 'console',
       args: { action: 'list', level: 'warning', pageSize: 1 },
     })
@@ -222,6 +222,6 @@ describe('cli network/session command forwarding', () => {
     expect(filteredOutput.result.pagination).toEqual({ hasMore: true })
 
     const unfiltered = await runCli(['console'], payload)
-    expect(unfiltered.fetchCalls[0].body?.args).not.toHaveProperty('level')
+    expect(unfiltered.fetchCalls[0]!.body?.args).not.toHaveProperty('level')
   })
 })

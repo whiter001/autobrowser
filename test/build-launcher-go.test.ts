@@ -117,8 +117,8 @@ describe('Go launcher build environment', () => {
 
   test('targets the host platform and disables cgo', () => {
     expect(currentBuildEnv()).toEqual({
-      GOOS: hostGoos[process.platform],
-      GOARCH: hostGoarch[process.arch],
+      GOOS: hostGoos[process.platform]!,
+      GOARCH: hostGoarch[process.arch]!,
       CGO_ENABLED: '0',
     })
   })
@@ -137,8 +137,8 @@ describe('Go launcher build environment', () => {
     process.env.GOARCH = '386'
     try {
       expect(currentBuildEnv()).toEqual({
-        GOOS: hostGoos[process.platform],
-        GOARCH: hostGoarch[process.arch],
+        GOOS: hostGoos[process.platform]!,
+        GOARCH: hostGoarch[process.arch]!,
         CGO_ENABLED: '0',
       })
     } finally {

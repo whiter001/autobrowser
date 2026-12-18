@@ -10,7 +10,7 @@ interface HarnessOptions {
 }
 
 function createHarness(options: HarnessOptions = {}) {
-  const calls: Array<{ method: string; params?: Record<string, unknown> }> = []
+  const calls: Array<{ method: string; params?: Record<string, unknown> | undefined }> = []
   const tools = options.tools || {}
   const supported = new Set(options.supported || Object.keys(tools))
   const domain = createWebMcpDomain({

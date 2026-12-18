@@ -455,9 +455,8 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
 
     if (message?.type === 'extension.hello') {
       const capabilities = message.capabilities
-      runtime.extensionCapabilities = {
-        playwrightRun: isRecord(capabilities) && capabilities.playwrightRun === 1 ? 1 : undefined,
-      }
+      runtime.extensionCapabilities =
+        isRecord(capabilities) && capabilities.playwrightRun === 1 ? { playwrightRun: 1 } : {}
       return
     }
 
@@ -533,8 +532,9 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
         command: pending.command,
       })
       // 扩展侧没写建议时用错误码表兜底：漏设建议会让 agent 只看到一句报错
-      error.suggestedAction =
+      const suggestedAction =
         message.error?.suggestedAction || describeErrorCode(error.code)?.action
+      if (suggestedAction !== undefined) error.suggestedAction = suggestedAction
       pending.reject(error)
       return
     }

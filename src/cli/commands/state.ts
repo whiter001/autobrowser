@@ -71,7 +71,7 @@ function parseNetworkTimeoutArgs(rest: string[]): { timeoutMs?: number } {
   const result: { timeoutMs?: number } = {}
   const seen = new Set<string>()
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
     if (seen.has(value)) throw new Error(`duplicate network option: ${value}`)
     seen.add(value)
     if (value === '--timeout-ms') {
@@ -100,7 +100,7 @@ function parseNetworkHarStopArgs(rest: string[], harStop: boolean): NetworkHarSt
   const seen = new Set<string>()
 
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
 
     if (!value.startsWith('--')) {
       if (!value.trim()) throw new Error('missing value for HAR output path')
@@ -311,7 +311,7 @@ async function handleSet(rest: string[], context: CommandContext): Promise<numbe
       .join(' ')
       .split(',')
       .map((header) => {
-        const [name, ...valueParts] = header.split(':')
+        const [name = '', ...valueParts] = header.split(':')
         return { name: name.trim(), value: valueParts.join(':').trim() }
       })
       .filter((header) => header.name)

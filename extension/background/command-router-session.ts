@@ -16,7 +16,10 @@ export interface SessionDomain {
   handleDialog: (tabId: TabInput, accept: boolean, promptText?: string) => Promise<unknown>
   getDialogAutoAccept: () => boolean
   setDialogAutoAccept: (enabled: boolean) => { autoAccept: boolean }
-  cookiesGet: (tabId: TabInput, filters?: { domain?: string; path?: string }) => Promise<unknown>
+  cookiesGet: (
+    tabId: TabInput,
+    filters?: { domain?: string | undefined; path?: string | undefined },
+  ) => Promise<unknown>
   cookiesSet: (tabId: TabInput, name: string, value: string, domain?: string) => Promise<unknown>
   cookiesClear: (tabId: TabInput) => Promise<unknown>
   cookiesDelete: (tabId: TabInput, name: string) => Promise<unknown>

@@ -32,12 +32,16 @@ class FakeInput {
   checked: boolean
   focusCount = 0
   clickCount = 0
+  readonly selector: string
+  readonly onEvent: (input: FakeInput, event: FakeEvent) => void
 
   constructor(
-    readonly selector: string,
+    selector: string,
     checked: boolean,
-    readonly onEvent: (input: FakeInput, event: FakeEvent) => void,
+    onEvent: (input: FakeInput, event: FakeEvent) => void,
   ) {
+    this.selector = selector
+    this.onEvent = onEvent
     this.checked = checked
   }
 
@@ -82,7 +86,7 @@ class ControlledCheckbox {
   renderCount = 0
 
   private readonly acceptChange: (requested: boolean) => boolean
-  private readonly renderHook?: (harness: ControlledCheckbox) => void
+  private readonly renderHook?: ((harness: ControlledCheckbox) => void) | undefined
 
   constructor(options: ControlledOptions = {}) {
     this.selector = options.selector ?? '.ant-checkbox-input'

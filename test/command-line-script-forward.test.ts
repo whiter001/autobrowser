@@ -20,7 +20,7 @@ describe('cli script command forwarding', () => {
     const result = await runCli(['script', 'add', 'window.__injected = true'])
 
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'script',
       args: { action: 'add', source: 'window.__injected = true' },
     })
@@ -30,7 +30,7 @@ describe('cli script command forwarding', () => {
     const result = await runCli(['script', 'add', '--global', 'window.__injected = true'])
 
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'script',
       args: { action: 'add', source: 'window.__injected = true', global: true },
     })
@@ -39,7 +39,7 @@ describe('cli script command forwarding', () => {
   test('forwards the root --tab target for script add', async () => {
     const result = await runCli(['script', 'add', '--tab', 't3', 'window.__injected = true'])
 
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'script',
       args: { action: 'add', source: 'window.__injected = true', tabId: 't3' },
     })
@@ -86,7 +86,7 @@ describe('cli script command forwarding', () => {
     await writeFile(scriptPath, 'window.__fromFile = 1\n', 'utf8')
 
     const fromFile = await runCli(['script', 'add', '--file', scriptPath])
-    expect(fromFile.fetchCalls[0].body).toEqual({
+    expect(fromFile.fetchCalls[0]!.body).toEqual({
       command: 'script',
       args: { action: 'add', source: 'window.__fromFile = 1' },
     })
@@ -97,7 +97,7 @@ describe('cli script command forwarding', () => {
       '--base64',
       Buffer.from('window.__b64 = 2', 'utf8').toString('base64'),
     ])
-    expect(fromBase64.fetchCalls[0].body).toEqual({
+    expect(fromBase64.fetchCalls[0]!.body).toEqual({
       command: 'script',
       args: { action: 'add', source: 'window.__b64 = 2' },
     })
@@ -105,25 +105,25 @@ describe('cli script command forwarding', () => {
 
   test('forwards script list and remove without any tab target', async () => {
     const listed = await runCli(['script', 'list'])
-    expect(listed.fetchCalls[0].body).toEqual({
+    expect(listed.fetchCalls[0]!.body).toEqual({
       command: 'script',
       args: { action: 'list' },
     })
 
     const listedWithTabFlag = await runCli(['script', 'list', '--tab', 't3'])
-    expect(listedWithTabFlag.fetchCalls[0].body).toEqual({
+    expect(listedWithTabFlag.fetchCalls[0]!.body).toEqual({
       command: 'script',
       args: { action: 'list' },
     })
 
     const removed = await runCli(['script', 'remove', 'script_abc'])
-    expect(removed.fetchCalls[0].body).toEqual({
+    expect(removed.fetchCalls[0]!.body).toEqual({
       command: 'script',
       args: { action: 'remove', id: 'script_abc' },
     })
 
     const removedAll = await runCli(['script', 'remove', '--all'])
-    expect(removedAll.fetchCalls[0].body).toEqual({
+    expect(removedAll.fetchCalls[0]!.body).toEqual({
       command: 'script',
       args: { action: 'remove', all: true },
     })

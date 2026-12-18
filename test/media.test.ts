@@ -322,7 +322,7 @@ describe('media domain', () => {
 
     const result = await domain.list(1, 'top', {})
     expect(result.media).toHaveLength(1)
-    const [item] = result.media
+    const item = result.media[0]!
     expect(item.type).toBe('image')
     expect(item.index).toBe(0)
     expect(item.url).toBe('https://example.com/a.jpg')
@@ -424,7 +424,7 @@ describe('media domain', () => {
     })
 
     const result = await domain.list(1, 'top', {})
-    const [item] = result.media
+    const item = result.media[0]!
     expect(item.type).toBe('video')
     expect(item.url).toBe('https://cdn.example.com/v.mp4')
     expect(item.currentSrc).toBe('https://cdn.example.com/v.mp4')
@@ -440,7 +440,7 @@ describe('media domain', () => {
         page: { items: [BLOB_VIDEO] },
         requests: [{ tabId: 1, pageEpoch: 1, url: 'https://cdn.example.com/history/master.m3u8' }],
       })
-      const result = await domain.list(1, 'top', { selector })
+      const result = await domain.list(1, 'top', { selector: selector ?? null })
       expect(result.media[0]!.sources).toEqual([])
       expect(result.media[0]!.observedSources).toEqual([])
       expect(result.media[0]!.url).not.toBe('https://cdn.example.com/history/master.m3u8')
@@ -468,7 +468,7 @@ describe('media domain', () => {
             },
           },
         })
-        const result = await domain.list(1, 'top', { selector, resolve: true })
+        const result = await domain.list(1, 'top', { selector: selector ?? null, resolve: true })
         const item = result.media[0]!
         expect(item.sources).toEqual([])
         expect(item.url).not.toBe('https://cdn.example.com/outside.mp4')
@@ -551,7 +551,7 @@ describe('media domain', () => {
     })
 
     const result = await domain.list(1, 'top', {})
-    const [item] = result.media
+    const item = result.media[0]!
     expect(item.sources).toHaveLength(1)
     expect(item.sources[0]).toMatchObject({ url: 'https://cdn.example.com/v.mp4', kind: 'mp4' })
     expect(item.primarySource).toBe('dom')
@@ -572,7 +572,7 @@ describe('media domain', () => {
     })
 
     const result = await domain.list(1, 'top', {})
-    const [item] = result.media
+    const item = result.media[0]!
     expect(item.sources).toEqual([])
     expect(item.observedSources).toEqual([])
   })
@@ -586,7 +586,7 @@ describe('media domain', () => {
     const result = await domain.list(1, 'top', {})
     expect(expressions).toHaveLength(1)
     expect(expressions[0]).not.toContain(MEDIA_PLAY_PROBE_MARKER)
-    expect(result.media[0].sources).toHaveLength(0)
+    expect(result.media[0]!.sources).toHaveLength(0)
   })
 
   test('reads the dom instead of the page text', async () => {
@@ -619,7 +619,7 @@ describe('media domain', () => {
     expect(expressions[1]).toContain(MEDIA_PLAY_PROBE_MARKER)
     expect(expressions[1]).toContain('video.pause()')
     expect(expressions[1]).toContain('video.muted = true')
-    const [item] = result.media
+    const item = result.media[0]!
     expect(item.sources).toEqual([])
     expect(item.observedSources[0]?.url).toBe('https://cdn.example.com/hls/master.m3u8')
     expect(item.error).toContain('unverified')
@@ -636,7 +636,7 @@ describe('media domain', () => {
 
     const result = await domain.list(1, 'top', { resolve: true })
     expect(expressions).toHaveLength(2)
-    const [item] = result.media
+    const item = result.media[0]!
     expect(item.sources).toHaveLength(0)
     expect(item.error).toContain('unable to resolve the media stream')
     expect(item.error).toContain('NotAllowedError')
@@ -675,7 +675,7 @@ describe('media domain', () => {
     expect(result.pageUrl).toBe('https://example.com/user/status/123')
     expect(result.pageEpoch).toBe(1)
     expect(Number.isNaN(Date.parse(result.observedAt))).toBe(false)
-    expect(result.media[0].permalink).toBe('https://example.com/user/status/123')
+    expect(result.media[0]!.permalink).toBe('https://example.com/user/status/123')
   })
 
   test('reports the default scope when no selector is given', async () => {
@@ -717,8 +717,8 @@ describe('media domain', () => {
     })
 
     const withoutBackground = await domain.list(1, 'top', {})
-    expect(withoutBackground.media[0].background).toBe(true)
-    expect(withoutBackground.media[0].primarySource).toBe('dom')
+    expect(withoutBackground.media[0]!.background).toBe(true)
+    expect(withoutBackground.media[0]!.primarySource).toBe('dom')
   })
 
   test('does not share network candidates between multiple source-less videos', async () => {
@@ -768,7 +768,7 @@ describe('media domain', () => {
     })
 
     const result = await domain.list(1, 'top', { selector: 'article[data-role="tweet"]' })
-    const [item] = result.media
+    const item = result.media[0]!
     expect(item.sources).toHaveLength(0)
     expect(item.sources.map((source) => source.url)).not.toContain(
       'https://cdn.example.com/recommend/master.m3u8',
@@ -807,7 +807,7 @@ describe('media domain', () => {
       resolve: true,
       selector: 'article[data-role="tweet"]',
     })
-    const [item] = result.media
+    const item = result.media[0]!
     expect(item.sources).toEqual([])
     expect(item.observedSources.map((source) => source.url)).toEqual([
       'https://cdn.example.com/target/master.m3u8',
@@ -849,10 +849,10 @@ describe('media domain', () => {
     expect(probes[1]).toContain('const expectedIdentity = "document-token:second";')
     expect(probes.every((expression) => !expression.includes('probeVideoIndex'))).toBe(true)
     expect(result.media.every((item) => item.sources.length === 0)).toBe(true)
-    expect(result.media[0].observedSources.map((source) => source.url)).toEqual([
+    expect(result.media[0]!.observedSources.map((source) => source.url)).toEqual([
       'https://cdn.example.com/hls/video-0.m3u8',
     ])
-    expect(result.media[1].observedSources.map((source) => source.url)).toEqual([
+    expect(result.media[1]!.observedSources.map((source) => source.url)).toEqual([
       'https://cdn.example.com/hls/video-1.m3u8',
     ])
   })

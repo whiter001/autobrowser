@@ -5,7 +5,11 @@ import type { SendDebuggerCommand } from '../extension/background/types.js'
 import { stub, stubTab } from './test-doubles.js'
 
 function createPressHarness(options: { failKeyDown?: boolean; failKeyUp?: boolean } = {}) {
-  const calls: Array<{ method: string; type?: string; params?: Record<string, unknown> }> = []
+  const calls: Array<{
+    method: string
+    type?: string | undefined
+    params?: Record<string, unknown> | undefined
+  }> = []
 
   const pageInput = createPageInputDomain({
     state: createExtensionState(9222),

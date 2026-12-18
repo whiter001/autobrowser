@@ -34,12 +34,16 @@ type MockNode = {
 
 class MockRoot {
   activeElement: MockNode | null
+  private readonly nodes: MockNode[]
+  readonly childNodes: Array<{ nodeType?: number; textContent?: string | null }>
 
   constructor(
-    private readonly nodes: MockNode[],
+    nodes: MockNode[],
     activeElement: MockNode | null = null,
-    readonly childNodes: Array<{ nodeType?: number; textContent?: string | null }> = [],
+    childNodes: Array<{ nodeType?: number; textContent?: string | null }> = [],
   ) {
+    this.nodes = nodes
+    this.childNodes = childNodes
     this.activeElement = activeElement
     // mock 节点没有原生 matches，遍历整棵 light DOM 树补上，对齐 DeepDomNodeLike 接口
     const attachMatches = (list: MockNode[]) => {

@@ -235,7 +235,7 @@ describe('workspace target isolation', () => {
 
     expect(result).toMatchObject({ summary: { succeeded: 1 } })
     expect(snapshotCalls).toHaveLength(1)
-    expect(snapshotCalls[0].tabId).toBe(1)
+    expect(snapshotCalls[0]!.tabId).toBe(1)
   })
 
   test('tab list exposes ownership and attachability', async () => {

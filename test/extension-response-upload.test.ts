@@ -20,7 +20,7 @@ function mockSocket() {
   }
 }
 
-function options(socket: ReturnType<typeof mockSocket>, fetchImpl: typeof fetch, supports = true) {
+function options(_socket: ReturnType<typeof mockSocket>, fetchImpl: typeof fetch, supports = true) {
   return {
     relayPort: () => 57978,
     token: () => 'test-token',
@@ -96,7 +96,7 @@ describe('extension HTTP response sender', () => {
     const ranges: string[] = []
     let posts = 0
     let totalBytes = 0
-    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method !== 'POST') {
         return Response.json({
           ok: true,

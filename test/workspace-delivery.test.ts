@@ -469,7 +469,7 @@ describe('workspace finish', () => {
 
     expect(result).toMatchObject({ success: false, closed: 0, remainingTabIds: [createdId] })
     expect(browser.closed).toEqual([])
-    expect((result.failedTabs as Array<{ error: string }>)[0].error).toContain('tabs.query failed')
+    expect((result.failedTabs as Array<{ error: string }>)[0]!.error).toContain('tabs.query failed')
   })
 
   test('restores the original tab group for kept tabs and ignores display failures', async () => {

@@ -43,7 +43,10 @@ export function createElementCommands(pageContext: PageInputContext) {
         node.focus();
         return { found: true, focused: isDeepActiveElement(document, node) };
       })()`,
-      withFrameSelectorOptions(frameSelector, { commandContext: context }),
+      withFrameSelectorOptions(
+        frameSelector,
+        context !== undefined ? { commandContext: context } : {},
+      ),
     )
 
     if (value?.found) {
@@ -160,7 +163,10 @@ export function createElementCommands(pageContext: PageInputContext) {
         window.scrollBy(${deltaX}, ${deltaY});
         return { found: true, scrolled: true };
       })()`,
-      withFrameSelectorOptions(frameSelector, { commandContext: context }),
+      withFrameSelectorOptions(
+        frameSelector,
+        context !== undefined ? { commandContext: context } : {},
+      ),
     )
 
     if (selector && value && value.found === false) {
@@ -355,7 +361,10 @@ export function createElementCommands(pageContext: PageInputContext) {
         const result = applyFillValue(node, ${JSON.stringify(value)});
         return { ...result, selector: ${JSON.stringify(selector)} };
       })()`,
-      withFrameSelectorOptions(frameSelector, { commandContext: context }),
+      withFrameSelectorOptions(
+        frameSelector,
+        context !== undefined ? { commandContext: context } : {},
+      ),
     )
 
     if (result?.found) {
@@ -439,7 +448,10 @@ export function createElementCommands(pageContext: PageInputContext) {
           const focused = hasMonacoInputFocus(monaco?.input);
           return { focused, text: focused ? copyMonacoSelection(monaco.input) : null };
         })()`,
-        withFrameSelectorOptions(frameSelector, { commandContext: context }),
+        withFrameSelectorOptions(
+          frameSelector,
+          context !== undefined ? { commandContext: context } : {},
+        ),
       )
       observedValue = value?.text ?? null
       // 读回不可用时也不能把全选留给下一次 type；焦点已转移时不要向其他控件发按键。
@@ -492,7 +504,10 @@ export function createElementCommands(pageContext: PageInputContext) {
               : node.value ?? '';
           return { observedValue: String(current) };
         })()`,
-        withFrameSelectorOptions(frameSelector, { commandContext: context }),
+        withFrameSelectorOptions(
+          frameSelector,
+          context !== undefined ? { commandContext: context } : {},
+        ),
       )
       observedValue = value?.observedValue ?? null
       if (observedValue === expected) {
@@ -521,7 +536,10 @@ export function createElementCommands(pageContext: PageInputContext) {
         node.focus();
         return { found: true };
       })()`,
-      withFrameSelectorOptions(frameSelector, { commandContext: context }),
+      withFrameSelectorOptions(
+        frameSelector,
+        context !== undefined ? { commandContext: context } : {},
+      ),
     )
     await sendDebuggerCommand(
       tab.id,
@@ -633,7 +651,10 @@ export function createElementCommands(pageContext: PageInputContext) {
           };
         }
       })()`,
-      withFrameSelectorOptions(frameSelector, { commandContext: context }),
+      withFrameSelectorOptions(
+        frameSelector,
+        context !== undefined ? { commandContext: context } : {},
+      ),
     )
 
     if (value?.found) {

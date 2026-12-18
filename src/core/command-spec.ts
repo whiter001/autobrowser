@@ -1424,12 +1424,15 @@ function validateCommandArgsShape(command: string, args: unknown): void {
       readTabInputField(normalizedArgs, 'handle', command)
       return
     case 'tab.list':
-      readStringField(normalizedArgs, 'filter', command, { required: false })
-      readBooleanField(normalizedArgs, 'active', command)
-      readBooleanField(normalizedArgs, 'currentWindow', command)
     case 'status':
     case 'console':
     case 'errors':
+      // tab.list 与 status/console/errors 共用分页字段校验
+      if (command === 'tab.list') {
+        readStringField(normalizedArgs, 'filter', command, { required: false })
+        readBooleanField(normalizedArgs, 'active', command)
+        readBooleanField(normalizedArgs, 'currentWindow', command)
+      }
       readOptionalNonNegativeIntegerField(normalizedArgs, 'pageIdx', command)
       readOptionalNonNegativeIntegerField(normalizedArgs, 'pageSize', command)
       readOptionalNonNegativeIntegerField(normalizedArgs, 'since', command)

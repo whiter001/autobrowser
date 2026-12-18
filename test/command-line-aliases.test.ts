@@ -25,8 +25,8 @@ describe('cli command aliases', () => {
     expect(tabs.exitCode).toBe(0)
     expect(tab.fetchCalls).toHaveLength(1)
     expect(tabs.fetchCalls).toHaveLength(1)
-    expect(tabs.fetchCalls[0].body).toEqual(tab.fetchCalls[0].body)
-    expect(tabs.fetchCalls[0].body).toEqual({
+    expect(tabs.fetchCalls[0]!.body).toEqual(tab.fetchCalls[0]!.body)
+    expect(tabs.fetchCalls[0]!.body).toEqual({
       command: 'tab.list',
       args: { active: true, currentWindow: true, filter: 'Sign', pageIdx: 1, pageSize: 5 },
     })

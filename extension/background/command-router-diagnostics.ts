@@ -48,7 +48,7 @@ export interface VideoDomain {
   ) => Promise<unknown>
   showActions: (
     tabId: TabInput,
-    options: { durationMs: number; position: string; highlightStyle?: string },
+    options: { durationMs: number; position: string; highlightStyle?: string | undefined },
   ) => Promise<unknown>
   hideActions: (tabId: TabInput) => Promise<unknown>
   handleAction: (

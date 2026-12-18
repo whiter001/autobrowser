@@ -39,9 +39,10 @@ function createContext(
     requestCommand: async (_baseUrl: string, command: string, args: object = {}) => {
       const result = handler(command, args as Record<string, unknown>)
       if (result instanceof Error) {
+        const code = (result as { code?: string }).code
         return {
           ok: false,
-          error: { message: result.message, code: (result as { code?: string }).code },
+          error: { message: result.message, ...(code === undefined ? {} : { code }) },
         }
       }
       return { ok: true, result }

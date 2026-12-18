@@ -10,7 +10,7 @@ import { stub, stubStorageLocalGet } from './test-doubles.js'
 interface DebuggerCall {
   tabId: number
   method: string
-  params?: Record<string, unknown>
+  params?: Record<string, unknown> | undefined
 }
 
 function createCookiesClearHarness(tabUrl: string, cookies: unknown[]) {

@@ -301,7 +301,7 @@ describe('connection runtime', () => {
 
       expect(MockWebSocket.instances).toHaveLength(1)
 
-      const socket = MockWebSocket.instances[0]
+      const socket = MockWebSocket.instances[0]!
       expect(socket.attemptedSends).toBe(0)
       expect(socket.sentPayloads).toEqual([])
 
@@ -342,7 +342,7 @@ describe('connection runtime', () => {
       intervalCallbacks[0]?.()
       expect(socket.sentPayloads).toHaveLength(3)
 
-      const heartbeatMessage = JSON.parse(socket.sentPayloads[2]) as {
+      const heartbeatMessage = JSON.parse(socket.sentPayloads[2]!) as {
         type?: string
         sentAt?: string
       }

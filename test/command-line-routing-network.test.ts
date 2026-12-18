@@ -13,7 +13,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].url).toBe('http://127.0.0.1:5001/status')
+    expect(result.fetchCalls[0]!.url).toBe('http://127.0.0.1:5001/status')
   }, 30_000)
 
   test('routes network abort commands to the extension', async () => {
@@ -21,7 +21,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'network',
       args: {
         action: 'route',
@@ -49,7 +49,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'network',
       args: {
         action: 'requests',
@@ -152,7 +152,7 @@ describe('cli command routing', () => {
     })
 
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'network',
       args: { action: 'har', subaction: 'stop', timeoutMs: 60000 },
     })
@@ -193,12 +193,12 @@ describe('cli command routing', () => {
       },
     )
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body?.args).toEqual({
+    expect(result.fetchCalls[0]!.body?.args).toEqual({
       action: 'har',
       subaction: 'status',
       timeoutMs: 60000,
     })
-    expect(result.fetchCalls[1].body?.args).toEqual({
+    expect(result.fetchCalls[1]!.body?.args).toEqual({
       action: 'har',
       subaction: 'stop',
       captureId: 'capture-1',
@@ -366,20 +366,20 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls.length).toBeGreaterThanOrEqual(3)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'network',
       args: {
         action: 'har',
         subaction: 'stop',
       },
     })
-    expect(result.fetchCalls[1].body).toEqual({
+    expect(result.fetchCalls[1]!.body).toEqual({
       command: 'network',
       args: {
         action: 'requests',
       },
     })
-    expect(result.fetchCalls[2].body).toEqual({
+    expect(result.fetchCalls[2]!.body).toEqual({
       command: 'network',
       args: {
         action: 'request',

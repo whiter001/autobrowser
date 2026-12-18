@@ -38,14 +38,19 @@ type ResponseUploadResult =
   | (ResponseUploadProgress & { done: true; text: string })
 
 export class ResponseUploadError extends ResponseTransferError {
+  readonly httpStatus: number
+  readonly receivedBytes?: number | undefined
+
   constructor(
     message: string,
-    readonly httpStatus: number = 400,
-    readonly receivedBytes?: number,
+    httpStatus = 400,
+    receivedBytes?: number,
     code: 'RESPONSE_TOO_LARGE' | 'RESPONSE_TRANSFER_ERROR' = 'RESPONSE_TRANSFER_ERROR',
   ) {
     super(message, code)
     this.name = 'ResponseUploadError'
+    this.httpStatus = httpStatus
+    this.receivedBytes = receivedBytes
   }
 }
 
@@ -60,11 +65,13 @@ function transferError(error: unknown, fallbackStatus = 500): ResponseUploadErro
 export class ResponseUploadStore {
   private readonly uploads = new Map<string, IncomingUpload>()
   private reservedBytes = 0
+  private readonly directory: string
+  private readonly idleTimeoutMs: number
 
-  private constructor(
-    private readonly directory: string,
-    private readonly idleTimeoutMs: number,
-  ) {}
+  private constructor(directory: string, idleTimeoutMs: number) {
+    this.directory = directory
+    this.idleTimeoutMs = idleTimeoutMs
+  }
 
   static async create(
     homeDir: string,

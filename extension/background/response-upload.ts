@@ -69,13 +69,13 @@ export function createUploadResponseSender(socket: UploadSocket, options: Upload
   const activeUploads = new Map<string, ActiveUpload>()
   let stopped = false
 
-  function ensureActive(id: string, upload: ActiveUpload, deadline: number): void {
+  function ensureActive(_id: string, upload: ActiveUpload, deadline: number): void {
     if (stopped || upload.cancelled || socket.readyState !== 1)
       throw uploadError('Response upload was cancelled')
     if (Date.now() >= deadline) throw uploadError('Response upload deadline exceeded')
   }
 
-  async function waitBeforeRetry(upload: ActiveUpload, signal: AbortSignal): Promise<void> {
+  async function waitBeforeRetry(_upload: ActiveUpload, signal: AbortSignal): Promise<void> {
     if (retryDelayMs <= 0) return
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {

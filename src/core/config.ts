@@ -112,7 +112,8 @@ function mergeBrowserLaunchConfigEnvironmentArgs(
 
   const mergedArgs = [...browserConfig.args]
   for (const envArg of envArgs) {
-    const prefix = envArg.split('=')[0]
+    // split 必返回至少一项
+    const prefix = envArg.split('=')[0]!
     if (mergedArgs.some((arg) => arg.startsWith(prefix))) {
       continue
     }

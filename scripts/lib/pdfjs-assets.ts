@@ -19,7 +19,7 @@ interface PdfJsAssetBuildResult {
  * "Cannot use 'import.meta' outside a module"。只在打包这两份上游文件时把
  * import.meta.url 换成页面 location，不改 node_modules。
  */
-function pdfjsImportMetaPlugin(): Parameters<typeof Bun.build>[0]['plugins'] {
+function pdfjsImportMetaPlugin(): NonNullable<Parameters<typeof Bun.build>[0]['plugins']> {
   return [
     {
       name: 'pdfjs-legacy-import-meta',

@@ -18,7 +18,7 @@ describe('cli run', () => {
       })
       expect(result.exitCode).toBe(0)
       expect(result.fetchCalls).toHaveLength(1)
-      expect(result.fetchCalls[0].body).toEqual({
+      expect(result.fetchCalls[0]!.body).toEqual({
         command: 'run',
         args: { source, tabId: 't7', timeoutMs: 60000 },
       })
@@ -39,7 +39,7 @@ describe('cli run', () => {
         result: { value: 'https://example.com/' },
       })
       expect(aliased.exitCode).toBe(0)
-      expect(aliased.fetchCalls[0].body).toEqual({
+      expect(aliased.fetchCalls[0]!.body).toEqual({
         command: 'run',
         args: { source, tabId: 't7', timeoutMs: 45000 },
       })
@@ -68,7 +68,7 @@ describe('cli run', () => {
       await writeFile(scriptPath, '\uFEFFasync (page) => await page.url()')
       const result = await runCli(['run', '--file', scriptPath])
       expect(result.exitCode).toBe(0)
-      expect(result.fetchCalls[0].body?.args?.source).toBe('async (page) => await page.url()')
+      expect(result.fetchCalls[0]!.body?.args?.source).toBe('async (page) => await page.url()')
     } finally {
       await rm(directory, { recursive: true, force: true })
     }

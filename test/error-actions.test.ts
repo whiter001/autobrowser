@@ -12,7 +12,7 @@ async function collectSourceCodes(): Promise<string[]> {
       if (file.includes('node_modules')) continue
       const text = await Bun.file(`${import.meta.dir}/../${dir}/${file}`).text()
       for (const match of text.matchAll(CODE_PATTERN)) {
-        codes.add(match[1])
+        codes.add(match[1]!)
       }
     }
   }

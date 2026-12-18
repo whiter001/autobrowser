@@ -396,7 +396,7 @@ export function createNetworkInterceptionController({
             resourceType: mergeTarget.resourceType || fetchRequest.resourceType,
             requestHeaders:
               Object.keys(mergeTarget.requestHeaders || {}).length > 0
-                ? mergeTarget.requestHeaders
+                ? (mergeTarget.requestHeaders ?? fetchRequest.requestHeaders)
                 : fetchRequest.requestHeaders,
             ...(mergeTarget.postData == null && requestBodySummary
               ? {
@@ -408,9 +408,13 @@ export function createNetworkInterceptionController({
           }
         : {
             ...fetchRequest,
-            postData: requestBodySummary?.text,
-            postDataTruncated: requestBodySummary?.truncated,
-            postDataBytes: requestBodySummary?.byteLength,
+            ...(requestBodySummary
+              ? {
+                  postData: requestBodySummary.text,
+                  postDataTruncated: requestBodySummary.truncated,
+                  postDataBytes: requestBodySummary.byteLength,
+                }
+              : {}),
             startedAt: new Date().toISOString(),
             requestWillBeSentAt: typeof payload.timestamp === 'number' ? payload.timestamp : null,
             harCaptureId: capturedHarId,
@@ -600,6 +604,10 @@ export function createNetworkInterceptionController({
       }
 
       const capture = captureController.getCapture()
+      const interceptedPostData = requestBodySummary?.text ?? intercepted?.postData
+      const interceptedPostDataTruncated =
+        requestBodySummary?.truncated ?? intercepted?.postDataTruncated
+      const interceptedPostDataBytes = requestBodySummary?.byteLength ?? intercepted?.postDataBytes
       upsertNetworkRequest(state, {
         id: key,
         requestId,
@@ -613,9 +621,13 @@ export function createNetworkInterceptionController({
           Object.keys(networkRequest.requestHeaders).length > 0 || !intercepted
             ? networkRequest.requestHeaders
             : (intercepted.requestHeaders ?? {}),
-        postData: requestBodySummary?.text ?? intercepted?.postData,
-        postDataTruncated: requestBodySummary?.truncated ?? intercepted?.postDataTruncated,
-        postDataBytes: requestBodySummary?.byteLength ?? intercepted?.postDataBytes,
+        ...(interceptedPostData !== undefined ? { postData: interceptedPostData } : {}),
+        ...(interceptedPostDataTruncated !== undefined
+          ? { postDataTruncated: interceptedPostDataTruncated }
+          : {}),
+        ...(interceptedPostDataBytes !== undefined
+          ? { postDataBytes: interceptedPostDataBytes }
+          : {}),
         // startedAt 取最早：拦截比真正发出更早发生，HAR 的起始时间不应被推后
         startedAt: intercepted?.startedAt ?? new Date().toISOString(),
         requestWillBeSentAt: typeof payload.timestamp === 'number' ? payload.timestamp : null,
@@ -666,10 +678,9 @@ export function createNetworkInterceptionController({
         responseHeaders: normalizeHeaders(payload.response?.headers),
         responseMimeType: String(payload.response?.mimeType || 'application/octet-stream'),
         protocol: String(payload.response?.protocol || ''),
-        timing:
-          payload.response?.timing && typeof payload.response.timing === 'object'
-            ? { ...payload.response.timing }
-            : undefined,
+        ...(payload.response?.timing && typeof payload.response.timing === 'object'
+          ? { timing: { ...payload.response.timing } }
+          : {}),
         responseReceivedAt: typeof payload.timestamp === 'number' ? payload.timestamp : null,
       })
       return

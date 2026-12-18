@@ -10,12 +10,14 @@ export interface NetworkDomain {
 export interface DebuggerEventBridgeDependencies {
   state: ExtensionState
   network: NetworkDomain
-  tracing?: {
-    handleEvent: (source: { tabId?: number }, method: string, params: unknown) => void
-    handleDetach: (tabId: number) => void
-  }
-  video?: { handleDetach: (tabId: number) => void }
-  playwrightCdp?: ReturnType<typeof createPlaywrightCdpBridge>
+  tracing?:
+    | {
+        handleEvent: (source: { tabId?: number }, method: string, params: unknown) => void
+        handleDetach: (tabId: number) => void
+      }
+    | undefined
+  video?: { handleDetach: (tabId: number) => void } | undefined
+  playwrightCdp?: ReturnType<typeof createPlaywrightCdpBridge> | undefined
   sendDebuggerCommand: SendDebuggerCommand
   handlePageNavigation: (tabId: number) => void
   handleDebuggerDetach: (tabId: number) => void
@@ -131,6 +133,8 @@ export function createDebuggerEventBridge({
           }
         }
 
+        const errorLine = exceptionParams.exceptionDetails?.lineNumber
+        const errorColumn = exceptionParams.exceptionDetails?.columnNumber
         pushBounded(
           state.session.pageErrors,
           {
@@ -139,8 +143,8 @@ export function createDebuggerEventBridge({
               exceptionParams.exceptionDetails?.text ||
               '',
             url: exceptionParams.exceptionDetails?.url || null,
-            line: exceptionParams.exceptionDetails?.lineNumber,
-            column: exceptionParams.exceptionDetails?.columnNumber,
+            ...(errorLine !== undefined ? { line: errorLine } : {}),
+            ...(errorColumn !== undefined ? { column: errorColumn } : {}),
             timestamp: Date.now(),
             tabId: typeof source?.tabId === 'number' ? source.tabId : null,
             pageEpoch: typeof source?.tabId === 'number' ? getPageEpoch(state, source.tabId) : null,

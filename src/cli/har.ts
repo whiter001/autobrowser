@@ -246,7 +246,8 @@ export async function collectHarFromNetwork(
     while (nextIndex < filteredSummaries.length) {
       const index = nextIndex
       nextIndex += 1
-      entries[index] = await collectOne(filteredSummaries[index])
+      // while 条件保证 index 对应项存在
+      entries[index] = await collectOne(filteredSummaries[index]!)
     }
   }
 

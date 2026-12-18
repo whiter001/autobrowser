@@ -20,7 +20,7 @@ export const CLI_ERROR_CODES = {
 interface CliUsageErrorInit {
   code?: string
   details?: unknown
-  suggestedAction?: string
+  suggestedAction?: string | undefined
 }
 
 /** 解析期错误：带错误码与修复建议，最终由 CLI 统一出口按 JSON 契约输出。 */

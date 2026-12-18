@@ -12,15 +12,15 @@ export interface CommandResponse {
 }
 
 interface RequestCommandOptions {
-  token?: string | null
+  token?: string | null | undefined
 }
 
 export class CommandRequestError extends Error {
-  constructor(
-    readonly phase: 'fetch' | 'response',
-    cause: unknown,
-  ) {
+  readonly phase: 'fetch' | 'response'
+
+  constructor(phase: 'fetch' | 'response', cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause), { cause })
+    this.phase = phase
     this.name = 'CommandRequestError'
   }
 }
@@ -85,6 +85,6 @@ export async function getStatus(
   baseUrl: string,
   signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
-  const response = await fetch(`${baseUrl}/status`, { signal })
+  const response = await fetch(`${baseUrl}/status`, signal ? { signal } : {})
   return (await response.json()) as Record<string, unknown>
 }

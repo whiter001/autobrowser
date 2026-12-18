@@ -199,10 +199,10 @@ describe('downloads buffer tracking', () => {
       searchCalls += 1
       if (searchCalls === 1) {
         return new Promise((resolve) => {
-          releaseStale = () => resolve([snapshots[0]])
+          releaseStale = () => resolve([snapshots[0]!])
         })
       }
-      return Promise.resolve([snapshots[1]])
+      return Promise.resolve([snapshots[1]!])
     })
 
     downloads.handleCreated({

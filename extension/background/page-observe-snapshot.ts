@@ -64,22 +64,22 @@ const CONCISE_SNAPSHOT_FIELDS = [
 
 export interface SnapshotTabOptions {
   /** CSS selector 或 @eN ref：只截取该元素子树 */
-  selector?: string
+  selector?: string | undefined
   /** 只返回匹配这些 role 的元素；空数组表示不过滤（保持默认行为） */
-  roles?: string[]
+  roles?: string[] | undefined
   /** 增量模式：只返回相对上次快照新增/变化的元素，并带 unchangedCount 汇总 */
-  changed?: boolean
+  changed?: boolean | undefined
   /**
    * 返回元素数量上限。只为 concise 抬升默认 50，硬上限仍是 AGENT_SNAPSHOT_MAX_ELEMENTS；
    * 字节预算不随 limit 放宽。
    */
-  limit?: number
+  limit?: number | undefined
   /**
    * concise 普通快照显式附带整页 text；changed 模式始终是纯 diff，忽略该选项。
    * detailed 本来就带 text，不需要这个开关。
    */
-  includeText?: boolean
-  responseFormat?: 'concise' | 'detailed'
+  includeText?: boolean | undefined
+  responseFormat?: 'concise' | 'detailed' | undefined
 }
 
 // limit 是用户可控输入：非法值回落到该格式的默认值，合法值夹在 [1, 200]，
@@ -173,7 +173,7 @@ export function createSnapshotFeature({
   // limit 同理：不同上限交付的元素不同，共用键会让被截掉的元素在下次更宽的 limit 下丢失 baseline。
   const snapshotSignatureCache = new Map<
     string,
-    { pageEpoch: number; documentId?: string; signatures: string[] }
+    { pageEpoch: number; documentId?: string | undefined; signatures: string[] }
   >()
 
   const snapshotCacheKey = (

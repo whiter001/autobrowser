@@ -15,14 +15,14 @@ interface VideoChapter {
 interface ActionCalloutOptions {
   durationMs: number
   position: string
-  highlightStyle?: string
+  highlightStyle?: string | undefined
 }
 
 interface ActiveVideo {
   startedAt: string
   maxDurationMs: number
   chapters: VideoChapter[]
-  callouts?: ActionCalloutOptions
+  callouts?: ActionCalloutOptions | undefined
   timer: ReturnType<typeof setTimeout>
   stopping?: Promise<Record<string, unknown>>
   completed?: Record<string, unknown>
@@ -236,7 +236,7 @@ export function createVideoDomain({
             }
           }
         })()`,
-        { frameSelector: frameSelector || undefined },
+        frameSelector ? { frameSelector } : {},
       )
     },
     handleDetach(tabId: number): void {

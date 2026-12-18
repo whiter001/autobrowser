@@ -493,7 +493,10 @@ function createClickHarness(options: ClickHarnessOptions = {}) {
   if (options.obstructed) dom.document.hit = overlay
 
   const tab = { id: 1, url: 'https://example.test/source' }
-  const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
+  const debuggerCalls: Array<{
+    method: string
+    params?: Record<string, unknown> | undefined
+  }> = []
   const evaluateCalls: string[] = []
   const mode = options.mode ?? 'deliver'
 

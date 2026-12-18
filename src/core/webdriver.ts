@@ -60,8 +60,12 @@ export function createWebDriverClient({
     try {
       response = await fetchImpl(`${baseUrl}${requestPath}`, {
         method,
-        headers: body === undefined ? undefined : { 'content-type': 'application/json' },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(body === undefined
+          ? {}
+          : {
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(body),
+            }),
       })
     } catch (error) {
       throw webDriverError(

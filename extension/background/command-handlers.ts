@@ -27,8 +27,8 @@ import type {
 interface CommandHandlerInput {
   scope: CommandRunScope
   executionFrame: FrameSelector
-  context?: CommandExecutionContext
-  request?: { id?: string; deadlineAt?: string }
+  context?: CommandExecutionContext | undefined
+  request?: { id?: string; deadlineAt?: string } | undefined
 }
 
 type CommandHandler = (input: CommandHandlerInput) => Promise<unknown>
@@ -743,13 +743,15 @@ export function createCommandHandlers({
       : downloads.listDownloads(scope.pageIdx, scope.pageSize, scope.limit, scope.cursor)
   })
   register(['download'], async ({ scope, context, request }) => {
+    const retries = readOptionalNumberArg(scope.args, 'retries')
+    const retryDelayMs = readOptionalNumberArg(scope.args, 'retryDelayMs')
     return await fileTransfer.download({
       url: scope.url,
-      retries: readOptionalNumberArg(scope.args, 'retries'),
-      retryDelayMs: readOptionalNumberArg(scope.args, 'retryDelayMs'),
+      ...(retries !== undefined ? { retries } : {}),
+      ...(retryDelayMs !== undefined ? { retryDelayMs } : {}),
       ...(typeof request?.id === 'string' ? { requestId: request.id } : {}),
       ...(typeof request?.deadlineAt === 'string' ? { deadlineAt: request.deadlineAt } : {}),
-      context,
+      ...(context !== undefined ? { context } : {}),
     })
   })
   register(['media'], async ({ scope, executionFrame, context }) => {

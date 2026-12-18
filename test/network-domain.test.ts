@@ -8,7 +8,7 @@ import { stub, stubDebuggerCommand, stubTab } from './test-doubles.js'
 describe('network domain routes', () => {
   function createRouteHarness() {
     const state = createExtensionState(57978)
-    const sendCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
+    const sendCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> = []
     const recordCall = async <TResult = unknown>(
       _tabId: number,
       method: string,
@@ -225,7 +225,7 @@ describe('network domain route patterns', () => {
    */
   function createPatternHarness() {
     const state = createExtensionState(57978)
-    const sendCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
+    const sendCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> = []
     const recordCall = async <TResult = unknown>(
       _tabId: number,
       method: string,
@@ -349,7 +349,7 @@ describe('network domain fetch interception', () => {
 
   function createInterceptionHarness(options: { deferFulfill?: boolean } = {}) {
     const state = createExtensionState(57978)
-    const sendCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
+    const sendCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> = []
     const fulfillGates: Array<() => void> = []
     const network = createNetworkDomain({
       state,
@@ -676,7 +676,7 @@ describe('network domain fetch interception', () => {
       method: 'GET',
     })
 
-    const current = state.network.requests[0]
+    const current = state.network.requests[0]!
     expect(state.network.requests).toHaveLength(1)
     expect(current).toMatchObject({
       id: '1:net-x',

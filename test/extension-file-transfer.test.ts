@@ -277,7 +277,7 @@ describe('extension file transfer', () => {
   test('fetches with credentials, uploads the bytes and reports the metadata', async () => {
     const bytes = new Uint8Array([0, 255, 128, 1, 2, 3])
     const sent: SentMessage[] = []
-    const requests: Array<{ url: string; init?: RequestInit }> = []
+    const requests: Array<{ url: string; init?: RequestInit | undefined }> = []
     const socket = createSocket(sent)
     const state = createState(socket)
 

@@ -202,14 +202,18 @@ export function buildHar(records: NetworkRequestRecord[]): Record<string, unknow
     // 同毫秒多跳不能按随机归档 id 排序；先按原始请求分组再按跳序排列。
     const compared = compareHarRecords(
       {
-        ...left,
-        id: left.requestId ? createNetworkRequestKey(left.tabId ?? null, left.requestId) : left.id,
+        id: left.requestId
+          ? createNetworkRequestKey(left.tabId ?? null, left.requestId)
+          : (left.id ?? null),
+        requestId: left.requestId ?? null,
+        startedAt: left.startedAt ?? null,
       },
       {
-        ...right,
         id: right.requestId
           ? createNetworkRequestKey(right.tabId ?? null, right.requestId)
-          : right.id,
+          : (right.id ?? null),
+        requestId: right.requestId ?? null,
+        startedAt: right.startedAt ?? null,
       },
     )
     return compared || Number(left.hopSequence || 0) - Number(right.hopSequence || 0)

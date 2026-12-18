@@ -495,7 +495,7 @@ describe('network domain HAR export', () => {
       har: { log: { entries: Array<{ request: { url: string } }> } }
     }
     expect(result.requestCount).toBe(1)
-    expect(result.har.log.entries.map((entry) => entry.request.url)).toEqual([urls[0]])
+    expect(result.har.log.entries.map((entry) => entry.request.url)).toEqual([urls[0]!])
     expect(state.network.requests.map((record) => record.url)).toEqual(urls)
     expect(network.listRequests({ allTabs: true, allEpochs: true })).toMatchObject({ total: 3 })
   })

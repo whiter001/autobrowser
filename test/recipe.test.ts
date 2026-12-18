@@ -129,7 +129,7 @@ function errorCodeOf(error: unknown): string | undefined {
 }
 
 async function runRecipe(rest: string[], context: CommandContext): Promise<number | void> {
-  return await recipeCommandRegistry.recipe(rest, context)
+  return await recipeCommandRegistry.recipe!(rest, context)
 }
 
 async function expectFailure(promise: Promise<unknown>, code: string): Promise<Error> {

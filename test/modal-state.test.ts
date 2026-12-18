@@ -83,8 +83,11 @@ interface SessionHarnessOptions {
 }
 
 function createSessionHarness(options: SessionHarnessOptions = {}) {
-  const debuggerCalls: Array<{ tabId: number; method: string; params?: Record<string, unknown> }> =
-    []
+  const debuggerCalls: Array<{
+    tabId: number
+    method: string
+    params?: Record<string, unknown> | undefined
+  }> = []
   const state = stub<ExtensionState>({
     targeting: stub<ExtensionState['targeting']>({
       targetTabId: options.targetTabId ?? null,
@@ -334,7 +337,7 @@ describe('connection dialog event tracking', () => {
       await flushMicrotasks()
       expect(harness.listenerRegistry.debuggerEvent).toHaveLength(1)
 
-      harness.listenerRegistry.debuggerEvent[0]({ tabId: 11 }, 'Page.javascriptDialogOpening', {
+      harness.listenerRegistry.debuggerEvent[0]!({ tabId: 11 }, 'Page.javascriptDialogOpening', {
         type: 'confirm',
         message: 'Continue?',
         defaultPrompt: '',
@@ -362,7 +365,7 @@ describe('connection dialog event tracking', () => {
       harness.initialize()
       await flushMicrotasks()
 
-      harness.listenerRegistry.debuggerEvent[0]({ tabId: 11 }, 'Page.javascriptDialogOpening', {
+      harness.listenerRegistry.debuggerEvent[0]!({ tabId: 11 }, 'Page.javascriptDialogOpening', {
         type: 'alert',
         message: 'Hello',
         defaultPrompt: '',
@@ -389,13 +392,13 @@ describe('connection dialog event tracking', () => {
       harness.initialize()
       await flushMicrotasks()
 
-      harness.listenerRegistry.debuggerEvent[0]({ tabId: 11 }, 'Page.javascriptDialogOpening', {
+      harness.listenerRegistry.debuggerEvent[0]!({ tabId: 11 }, 'Page.javascriptDialogOpening', {
         type: 'confirm',
         message: 'Continue?',
         defaultPrompt: '',
         url: null,
       })
-      harness.listenerRegistry.debuggerEvent[0]({ tabId: 11 }, 'Page.javascriptDialogClosed', {})
+      harness.listenerRegistry.debuggerEvent[0]!({ tabId: 11 }, 'Page.javascriptDialogClosed', {})
 
       expect(harness.state.session.dialogs.size).toBe(0)
       expect(harness.state.session.lastDialog).toMatchObject({
@@ -415,7 +418,7 @@ describe('connection dialog event tracking', () => {
       harness.initialize()
       await flushMicrotasks()
 
-      harness.listenerRegistry.debuggerEvent[0]({ tabId: 11 }, 'Page.javascriptDialogOpening', {
+      harness.listenerRegistry.debuggerEvent[0]!({ tabId: 11 }, 'Page.javascriptDialogOpening', {
         type: 'alert',
         message: 'Hello',
         defaultPrompt: '',
@@ -423,7 +426,7 @@ describe('connection dialog event tracking', () => {
       })
       // closed 事件先于 sendDebuggerCommand 回调执行时，auto-accept 的回调后到并覆盖 page-closed 记录，
       // 两种时序下的最终记录一致
-      harness.listenerRegistry.debuggerEvent[0]({ tabId: 11 }, 'Page.javascriptDialogClosed', {})
+      harness.listenerRegistry.debuggerEvent[0]!({ tabId: 11 }, 'Page.javascriptDialogClosed', {})
       await flushMicrotasks()
 
       expect(harness.state.session.dialogs.size).toBe(0)
@@ -444,7 +447,7 @@ describe('connection dialog event tracking', () => {
       harness.initialize()
       await flushMicrotasks()
 
-      harness.listenerRegistry.debuggerEvent[0]({ tabId: 11 }, 'Page.javascriptDialogOpening', {
+      harness.listenerRegistry.debuggerEvent[0]!({ tabId: 11 }, 'Page.javascriptDialogOpening', {
         type: 'alert',
         message: 'Hello',
         defaultPrompt: '',
@@ -472,7 +475,7 @@ describe('connection dialog event tracking', () => {
       harness.initialize()
       await flushMicrotasks()
 
-      harness.listenerRegistry.debuggerEvent[0]({ tabId: 11 }, 'Page.javascriptDialogOpening', {
+      harness.listenerRegistry.debuggerEvent[0]!({ tabId: 11 }, 'Page.javascriptDialogOpening', {
         type: 'beforeunload',
         message: '',
         defaultPrompt: '',

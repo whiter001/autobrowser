@@ -315,7 +315,7 @@ function parseRunOptions(rest: string[], pathLabel: string): RunOptions {
   let timeoutMs: number | undefined
 
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
     if (value === '--timeout-ms') {
       if (timeoutMs !== undefined) {
         throw usageError('duplicate --timeout-ms option', pathLabel)

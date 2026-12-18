@@ -44,7 +44,7 @@ interface PdfViewerCollectResult {
   truncated?: boolean
   /** 命中命令总预算而提前停止。 */
   timedOut?: boolean
-  reason?: string
+  reason?: string | undefined
 }
 
 /** 原始字节回退的来源；只在视图器不可达时由后台补齐。 */
@@ -519,7 +519,7 @@ function isPdfViewerFrame(url: string): boolean {
 
 interface PdfSourceResolution {
   url: string | null
-  reason?: string
+  reason?: string | undefined
 }
 
 /**

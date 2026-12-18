@@ -467,22 +467,22 @@ describe('workspace auto attach CLI flag', () => {
   test('forwards --no-auto-attach only when the flag is set', async () => {
     const disabled = await runCli(['--workspace', 'ai-a', '--no-auto-attach', 'snapshot'])
     expect(disabled.exitCode).toBe(0)
-    expect(disabled.fetchCalls[0].body).toMatchObject({
+    expect(disabled.fetchCalls[0]!.body).toMatchObject({
       command: 'snapshot',
       args: { workspace: 'ai-a', autoAttach: false },
     })
 
     const defaults = await runCli(['--workspace', 'ai-a', 'snapshot'])
-    expect(defaults.fetchCalls[0].body?.args).not.toHaveProperty('autoAttach')
+    expect(defaults.fetchCalls[0]!.body?.args).not.toHaveProperty('autoAttach')
   })
 
   test('forwards an explicit --tab handle without disabling auto attach', async () => {
     const explicit = await runCli(['--workspace', 'ai-a', '--tab', 't2', 'snapshot'])
     expect(explicit.exitCode).toBe(0)
-    expect(explicit.fetchCalls[0].body).toMatchObject({
+    expect(explicit.fetchCalls[0]!.body).toMatchObject({
       command: 'snapshot',
       args: { workspace: 'ai-a', tabId: 't2' },
     })
-    expect(explicit.fetchCalls[0].body?.args).not.toHaveProperty('autoAttach')
+    expect(explicit.fetchCalls[0]!.body?.args).not.toHaveProperty('autoAttach')
   })
 })

@@ -281,9 +281,10 @@ async function loadTargetTab(tabId: TabInput): Promise<TabWithId | null> {
         (candidate): candidate is chrome.tabs.Tab & { id: number } =>
           typeof candidate.id === 'number',
       )
-      .map((candidate) => ({
+      .map(({ url, ...candidate }) => ({
         ...candidate,
         active: Boolean(candidate.active),
+        ...(typeof url === 'string' ? { url } : {}),
       })),
   )
   if (!fallbackTab || typeof fallbackTab.id !== 'number') {

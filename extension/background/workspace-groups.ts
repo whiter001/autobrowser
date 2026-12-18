@@ -73,7 +73,7 @@ function workspaceGroupTitle(workspaceId: string): string {
 function workspaceGroupColor(workspaceId: string): string {
   let hash = 0
   for (const char of workspaceId) hash = (hash * 31 + char.charCodeAt(0)) | 0
-  return GROUP_COLORS[Math.abs(hash) % GROUP_COLORS.length]
+  return GROUP_COLORS[Math.abs(hash) % GROUP_COLORS.length]!
 }
 
 function isMissingGroupError(error: unknown): boolean {

@@ -223,7 +223,7 @@ export interface EmulationOverrides {
   headers?: string[]
 }
 
-interface MediaEmulationState {
+export interface MediaEmulationState {
   media?: string
   features: Record<string, string>
 }

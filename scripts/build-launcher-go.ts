@@ -71,6 +71,7 @@ export function currentBuildEnv(
   arch: string = process.arch,
 ): LauncherBuildEnv {
   const [target] = launcherTargets(['--current'], platform, arch)
+  if (!target) throw new Error(`Unsupported launcher platform: ${platform}/${arch}`)
   return { GOOS: target.goos, GOARCH: target.goarch, CGO_ENABLED: '0' }
 }
 

@@ -9,7 +9,7 @@ interface ToolError extends Error {
   code: string
   retryable: boolean
   details?: unknown
-  suggestedAction?: string
+  suggestedAction?: string | undefined
 }
 
 /** 领域错误只选择稳定错误码；是否可重试由中央错误表统一派生。 */

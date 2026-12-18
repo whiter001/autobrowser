@@ -149,7 +149,10 @@ export function createBatchCommandHandler(executeCommand: BatchCommandExecutor) 
       context?.throwIfCancelled()
       try {
         // batch 已在自身队列槽内执行，嵌套步骤共享取消状态，不能重新创建上下文。
-        const result = await executeCommand(step.command, step.args, { skipQueue: true, context })
+        const result = await executeCommand(step.command, step.args, {
+          skipQueue: true,
+          ...(context !== undefined ? { context } : {}),
+        })
         context?.throwIfCancelled()
         return {
           result: {
@@ -278,6 +281,7 @@ export function createBatchCommandHandler(executeCommand: BatchCommandExecutor) 
     }
 
     const referencedResult = results[referencedIndex]
+    if (!referencedResult) return false
     if (referencedResult.skipped || referencedResult.response?.ok !== true) {
       return false
     }

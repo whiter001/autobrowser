@@ -93,7 +93,10 @@ class MockDocument {
     getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
   }
 
-  constructor(public nodes: MockNode[] = []) {
+  nodes: MockNode[]
+
+  constructor(nodes: MockNode[] = []) {
+    this.nodes = nodes
     this.attach()
   }
 

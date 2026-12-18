@@ -57,7 +57,7 @@ export function parseReadPageArgs(rest: string[]): ReadPageCliOptions {
   const options: ReadPageCliOptions = {}
 
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
     if (value === '--cursor') {
       if (options.cursor !== undefined) throw usageError('duplicate --cursor option')
       const cursor = rest[index + 1]

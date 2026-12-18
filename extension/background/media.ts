@@ -166,7 +166,7 @@ interface RawPageResult {
 interface InternalSource {
   url: string
   kind: MediaKind
-  contentType?: string
+  contentType?: string | undefined
   score: number
   order: number
   origin: 'dom' | 'network'
@@ -175,7 +175,7 @@ interface InternalSource {
 interface NetworkCandidate {
   url: string
   kind: MediaKind
-  contentType?: string
+  contentType?: string | undefined
   order: number
 }
 
@@ -254,7 +254,7 @@ function extensionOf(url: string): string {
 
 function kindFromContentType(contentType: string | null | undefined): MediaKind | null {
   if (!contentType) return null
-  const mime = contentType.split(';')[0].trim().toLowerCase()
+  const mime = contentType.split(';')[0]!.trim().toLowerCase()
   if (!mime) return null
   if (HLS_CONTENT_TYPES.has(mime)) return 'hls'
   if (mime === 'application/dash+xml') return 'dash'
@@ -291,7 +291,7 @@ function classifyMediaRequest(
 ): { kind: MediaKind; contentType?: string } | null {
   const mime =
     typeof record.responseMimeType === 'string'
-      ? record.responseMimeType.split(';')[0].trim().toLowerCase()
+      ? record.responseMimeType.split(';')[0]!.trim().toLowerCase()
       : ''
   const extension = extensionOf(url)
 

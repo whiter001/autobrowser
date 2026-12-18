@@ -52,7 +52,7 @@ function parseExtractArgs(rest: string[]): ExtractCliOptions {
   let limit: number | undefined
 
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
     if (value === '--output') {
       if (outputPath !== undefined) throw new Error('duplicate --output option')
       const next = rest[index + 1]
@@ -129,8 +129,8 @@ async function handleExtract(rest: string[], context: CommandContext): Promise<n
   const options = parseOrThrow(() => parseExtractArgs(rest))
   const spec = await readExtractSpec(options.specPath)
   const limit = resolveExtractLimit({
-    specLimit: spec.limit,
-    cliLimit: options.limit,
+    ...(spec.limit !== undefined ? { specLimit: spec.limit } : {}),
+    ...(options.limit !== undefined ? { cliLimit: options.limit } : {}),
     dryRun: options.dryRun,
   })
 

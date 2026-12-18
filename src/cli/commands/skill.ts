@@ -237,7 +237,8 @@ async function ensureTargetParent(targetDir: string, relPath: string): Promise<s
   const parts = relPath.split('/')
   let current = targetDir
   for (let i = 0; i < parts.length - 1; i++) {
-    current = path.join(current, parts[i])
+    // 循环边界保证 i 落在 parts 下标内
+    current = path.join(current, parts[i]!)
     const info = await lstat(current).catch((error: unknown) => {
       if (isNotFoundError(error)) return null
       throw inspectFailure(current, error)

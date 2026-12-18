@@ -175,12 +175,12 @@ function matchesCompound(node: FakeElement, compound: string): boolean {
   const pattern = /^([a-zA-Z][\w-]*)?((?:\[[^\]]+\])*)$/
   const matched = pattern.exec(compound)
   if (!matched) return false
-  const [, tag, attributes] = matched
+  const [, tag, attributes = ''] = matched
   if (tag && node.tagName !== tag.toUpperCase()) return false
   for (const attribute of attributes.match(/\[[^\]]+\]/g) ?? []) {
     const body = attribute.slice(1, -1)
     const [name, expected] = body.split('=')
-    const value = node.getAttribute(name)
+    const value = node.getAttribute(name!)
     if (value === null) return false
     if (expected !== undefined && value !== expected.replace(/^['"]|['"]$/g, '')) return false
   }

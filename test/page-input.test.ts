@@ -237,7 +237,7 @@ describe('production evaluate and debugger dispatch cancellation gates', () => {
   })
 
   test('stale isolated world retries before mapping context destruction', async () => {
-    const calls: Array<{ expression: string; contextId?: number }> = []
+    const calls: Array<{ expression: string; contextId?: number | undefined }> = []
     const cleared: string[] = []
     let lookups = 0
     const { evaluateInTabContext } = createPageEvaluation({
@@ -478,7 +478,7 @@ return eval(${JSON.stringify(script)}) })()`
     })
   // 求值桩：calls 按顺序记录每次求值的表达式与选项，evaluate 按调用序号决定行为
   const evalHarness = (
-    calls: Array<{ expression: string; options?: Record<string, unknown> }>,
+    calls: Array<{ expression: string; options?: Record<string, unknown> | undefined }>,
     evaluate: (callIndex: number) => unknown,
     compilesAsClassic: boolean,
   ) => ({
@@ -534,7 +534,7 @@ return eval(${JSON.stringify(script)}) })()`
   })
 
   test('retries an illegal top-level return as an async IIFE', async () => {
-    const calls: Array<{ expression: string; options?: Record<string, unknown> }> = []
+    const calls: Array<{ expression: string; options?: Record<string, unknown> | undefined }> = []
     const script = 'return { ok: true }'
     const pageInput = createPageInputDomain(
       stub<PageInputDependencies>({
@@ -559,7 +559,7 @@ return eval(${JSON.stringify(script)}) })()`
   })
 
   test('falls back to async IIFE when a script mixes top-level await and return', async () => {
-    const calls: Array<{ expression: string; options?: Record<string, unknown> }> = []
+    const calls: Array<{ expression: string; options?: Record<string, unknown> | undefined }> = []
     const script = 'const result = await Promise.resolve(42);\nreturn result'
     const pageInput = createPageInputDomain(
       stub<PageInputDependencies>({
@@ -582,7 +582,7 @@ return eval(${JSON.stringify(script)}) })()`
   })
 
   test('retries top-level await as a replMode evaluation that keeps the completion value', async () => {
-    const calls: Array<{ expression: string; options?: Record<string, unknown> }> = []
+    const calls: Array<{ expression: string; options?: Record<string, unknown> | undefined }> = []
     const script = 'const result = await Promise.resolve(42);\nresult'
     const pageInput = createPageInputDomain(
       stub<PageInputDependencies>({
@@ -608,7 +608,7 @@ return eval(${JSON.stringify(script)}) })()`
   })
 
   test('falls back to replMode when a nested top-level await breaks the direct eval parse', async () => {
-    const calls: Array<{ expression: string; options?: Record<string, unknown> }> = []
+    const calls: Array<{ expression: string; options?: Record<string, unknown> | undefined }> = []
     const script = 'const body = await (await fetch("/api")).text();\nbody'
     const pageInput = createPageInputDomain(
       stub<PageInputDependencies>({
@@ -631,7 +631,7 @@ return eval(${JSON.stringify(script)}) })()`
   })
 
   test('does not fall back to async IIFE after a replMode runtime error', async () => {
-    const calls: Array<{ expression: string; options?: Record<string, unknown> }> = []
+    const calls: Array<{ expression: string; options?: Record<string, unknown> | undefined }> = []
     const script =
       'const r = await Promise.resolve(1);\nthrow new SyntaxError("Illegal return statement")'
     const pageInput = createPageInputDomain(
@@ -834,7 +834,7 @@ return eval(${JSON.stringify(script)}) })()`
   })
 
   test('injects args into all three eval paths without changing the script', async () => {
-    const calls: Array<{ expression: string; options?: Record<string, unknown> }> = []
+    const calls: Array<{ expression: string; options?: Record<string, unknown> | undefined }> = []
     const script = 'const result = await Promise.resolve(args.keyword);\nreturn result'
     const pageInput = createPageInputDomain(
       stub<PageInputDependencies>({
@@ -1077,7 +1077,7 @@ function createPageInput(evaluateValue: unknown) {
       state: createExtensionState(1),
       getTargetTab: async () => stubTab(1),
       resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
-        async (tabId: unknown, selector: unknown) => ({
+        async (_tabId: unknown, selector: unknown) => ({
           tab: { id: 1 },
           resolvedSelector: selector,
         }),
@@ -1159,7 +1159,7 @@ describe('page input type with submit', () => {
   function createTypePageInput(
     debuggerCalls: Array<{
       method: string
-      params?: Record<string, unknown>
+      params?: Record<string, unknown> | undefined
     }>,
     locations: string[] = [],
   ) {
@@ -1203,7 +1203,8 @@ describe('page input type with submit', () => {
   }
 
   test('presses Enter after typing when submit is set', async () => {
-    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
+    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> =
+      []
     const pageInput = createTypePageInput(debuggerCalls, [
       'https://example.test/',
       'https://example.test/next',
@@ -1227,7 +1228,8 @@ describe('page input type with submit', () => {
   })
 
   test('reports navigationDetected when the page navigates after Enter', async () => {
-    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
+    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> =
+      []
     const pageInput = createTypePageInput(debuggerCalls, [
       'https://example.test/',
       'https://example.test/next',
@@ -1242,7 +1244,8 @@ describe('page input type with submit', () => {
   test('reports navigationDetected false and advises when the page stays put', async () => {
     // 组件化表单常常不响应 Enter：这里如实回报"没有观察到导航"，
     // 而不是让 submitted:true 把调用方引向错误结论。
-    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
+    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> =
+      []
     const pageInput = createTypePageInput(debuggerCalls, ['https://example.test/'])
 
     const result = await pageInput.typeIntoSelector(1, '#q', 'hi', null, true)
@@ -1252,7 +1255,8 @@ describe('page input type with submit', () => {
   })
 
   test('does not press Enter without submit', async () => {
-    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
+    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> =
+      []
     const pageInput = createTypePageInput(debuggerCalls)
 
     const result = await pageInput.typeIntoSelector(1, '#q', 'hi', null)
@@ -1553,7 +1557,8 @@ describe('Monaco page input', () => {
 
 describe('page input insertText chunking', () => {
   function createDebuggerInput() {
-    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
+    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> =
+      []
     const pageInput = createPageInputDomain(
       stub<PageInputDependencies>({
         state: createExtensionState(1),
@@ -1957,7 +1962,8 @@ describe('page input click CDP-first priority', () => {
 
   function createClickHarness(options: ClickHarnessOptions) {
     const state = createExtensionState(9222)
-    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
+    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> =
+      []
     const evaluateCalls: string[] = []
     // 页面求值与 CDP 输入按发生顺序记录，用来断言"先聚焦、后按键"
     const trace: string[] = []
@@ -2689,18 +2695,16 @@ function executePageExpression(expression: string, document: unknown) {
   )(
     document,
     class {
-      constructor(
-        public type: string,
-        options: object,
-      ) {
+      type: string
+      constructor(type: string, options: object) {
+        this.type = type
         Object.assign(this, options)
       }
     },
     class {
-      constructor(
-        public type: string,
-        options: object,
-      ) {
+      type: string
+      constructor(type: string, options: object) {
+        this.type = type
         Object.assign(this, options)
       }
     },
@@ -2977,7 +2981,8 @@ describe('contenteditable fill with complete executed expressions', () => {
   describe('page input cancellation between input chunks', () => {
     test('stops sending insertText chunks after the command is cancelled', async () => {
       const { context, cancel } = createCancellableContext()
-      const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
+      const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> =
+        []
       const pageInput = createPageInputDomain(
         stub<PageInputDependencies>({
           state: createExtensionState(1),
@@ -3017,7 +3022,7 @@ describe('contenteditable fill with complete executed expressions', () => {
 
   describe('page input type cancellation', () => {
     function createBlockingTypePageInput(
-      debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }>,
+      debuggerCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }>,
       focusGate: Promise<void>,
     ) {
       return createPageInputDomain(
@@ -3053,7 +3058,8 @@ describe('contenteditable fill with complete executed expressions', () => {
 
     test('emits no insertText and no Enter once the command is cancelled while focusing', async () => {
       const { context, cancel } = createCancellableContext()
-      const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
+      const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> =
+        []
       let releaseFocus!: () => void
       const focusGate = new Promise<void>((resolve) => {
         releaseFocus = resolve

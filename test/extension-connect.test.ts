@@ -149,15 +149,15 @@ describe('extension connect page', () => {
 
       await flushMicrotasks()
 
-      expect(elements['status-text'].textContent).toBe('waiting for extension')
+      expect(elements['status-text']!.textContent).toBe('waiting for extension')
       expect(intervalCallbacks).toHaveLength(1)
       expect(removeCalls).toHaveLength(0)
       expect(closeCalls).toHaveLength(0)
 
-      intervalCallbacks[0]()
+      intervalCallbacks[0]!()
       await flushMicrotasks()
 
-      expect(elements['status-text'].textContent).toBe('extension connected')
+      expect(elements['status-text']!.textContent).toBe('extension connected')
       expect(removeCalls).toEqual([123])
       expect(closeCalls).toHaveLength(0)
       expect(clearIntervalCalls).toEqual([1])

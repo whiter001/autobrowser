@@ -33,7 +33,7 @@ export interface FileUploadProgress {
 
 export class FileUploadError extends Error {
   readonly httpStatus: number
-  readonly receivedBytes?: number
+  readonly receivedBytes?: number | undefined
   readonly code: string
 
   constructor(
@@ -88,8 +88,11 @@ interface IncomingFileUpload {
 export class FileUploadStore {
   private readonly uploads = new Map<string, IncomingFileUpload>()
   private reservedBytes = 0
+  private readonly idleTimeoutMs: number
 
-  constructor(private readonly idleTimeoutMs: number = FILE_UPLOAD_IDLE_TIMEOUT_MS) {}
+  constructor(idleTimeoutMs: number = FILE_UPLOAD_IDLE_TIMEOUT_MS) {
+    this.idleTimeoutMs = idleTimeoutMs
+  }
 
   register(input: {
     requestId: string

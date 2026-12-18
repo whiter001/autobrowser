@@ -87,11 +87,11 @@ const DEFAULT_MAX_RETRIES = 3
 const RETRYABLE_STATUS = new Set([408, 409])
 
 class FileUploadClientError extends Error {
-  constructor(
-    message: string,
-    readonly retryable = false,
-  ) {
+  readonly retryable: boolean
+
+  constructor(message: string, retryable = false) {
     super(message)
+    this.retryable = retryable
     this.name = 'FileUploadClientError'
   }
 }
@@ -217,7 +217,7 @@ async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
 async function readSource(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   signal?: AbortSignal,
-): Promise<{ done: boolean; value?: Uint8Array }> {
+): Promise<{ done: boolean; value?: Uint8Array | undefined }> {
   if (!signal) return await reader.read()
   if (signal.aborted) throw new FileUploadClientError('File upload was cancelled')
   let onAbort: (() => void) | undefined
@@ -288,7 +288,7 @@ export async function uploadFileBytes(options: FileUploadOptions): Promise<FileU
     try {
       const response = await fetchImpl(endpoint(), {
         headers: { authorization: `Bearer ${options.token()}` },
-        signal: options.signal,
+        ...(options.signal !== undefined ? { signal: options.signal } : {}),
       })
       if (!response.ok) return null
       return await readConfirmedOffset(response)
@@ -314,7 +314,7 @@ export async function uploadFileBytes(options: FileUploadOptions): Promise<FileU
           'content-type': 'application/octet-stream',
         },
         body: chunk,
-        signal: options.signal,
+        ...(options.signal !== undefined ? { signal: options.signal } : {}),
       })
       if (!response.ok) {
         throw new FileUploadClientError(
@@ -407,7 +407,7 @@ export async function uploadFileStream(
     try {
       const response = await fetchImpl(endpoint(), {
         headers: { authorization: `Bearer ${options.token()}` },
-        signal: options.signal,
+        ...(options.signal !== undefined ? { signal: options.signal } : {}),
       })
       if (!response.ok) return null
       return await readUploadResult(response)
@@ -477,7 +477,7 @@ export async function uploadFileStream(
             ...(complete ? { [FILE_UPLOAD_COMPLETE_HEADER]: '1' } : {}),
           },
           body: payload,
-          signal: options.signal,
+          ...(options.signal !== undefined ? { signal: options.signal } : {}),
         })
         if (!response.ok) {
           throw new FileUploadClientError(

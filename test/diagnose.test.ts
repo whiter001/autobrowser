@@ -106,7 +106,7 @@ describe('diagnose CLI 路由', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'diagnose',
       args: { commandId: 'cmd_1' },
     })

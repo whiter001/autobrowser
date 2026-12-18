@@ -88,7 +88,7 @@ describe('command surface consistency', () => {
       }
       // 带命名空间的命令（tab.list）对应帮助树里的命名空间 + 子命令。
       const [namespace, action] = command.split('.')
-      return !findTopLevelNode(namespace)?.children?.some((child) => child.name === action)
+      return !findTopLevelNode(namespace!)?.children?.some((child) => child.name === action)
     })
 
     expect(undocumented).toEqual([])
@@ -157,7 +157,7 @@ describe('cli argument parsing matches the command spec', () => {
 
       // 参数没过本地校验时 CLI 根本不会发请求，这里必须能发出去。
       expect(result.fetchCalls).toHaveLength(1)
-      const body = result.fetchCalls[0].body
+      const body = result.fetchCalls[0]!.body
       expect(body?.command).toBe(command)
       expect(() => validateCommandArgs(command, body?.args ?? {})).not.toThrow()
     })
@@ -178,7 +178,7 @@ describe('agent command reference list only names real commands', () => {
 
     // 命令必须真的能分发，而不是只在文档里出现过。
     const unknownCommands = COMMAND_LIST_PATHS.filter(
-      (path) => !REGISTRY_KEYS.includes(path.split(' ')[0]),
+      (path) => !REGISTRY_KEYS.includes(path.split(' ')[0]!),
     )
     expect(unknownCommands).toEqual([])
 

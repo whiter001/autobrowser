@@ -19,7 +19,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'get',
       args: {
         selector: '#panel',
@@ -63,7 +63,7 @@ describe('cli command routing', () => {
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
     // bareDuration 只是 CLI 侧的歧义标记，不能混进扩展协议参数。
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'wait',
       args: {
         timeout: 100000,
@@ -168,7 +168,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'wait',
       args: {
         timeout: 100000,
@@ -184,7 +184,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'wait',
       args: {
         timeout: 100000,
@@ -217,7 +217,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'wait',
       args: {
         timeout: 100000,
@@ -233,7 +233,7 @@ describe('cli command routing', () => {
 
     expect(loadResult.exitCode).toBe(0)
     expect(loadResult.fetchCalls).toHaveLength(1)
-    expect(loadResult.fetchCalls[0].body).toEqual({
+    expect(loadResult.fetchCalls[0]!.body).toEqual({
       command: 'wait',
       args: {
         timeout: 100000,
@@ -246,7 +246,7 @@ describe('cli command routing', () => {
 
     expect(fnResult.exitCode).toBe(0)
     expect(fnResult.fetchCalls).toHaveLength(1)
-    expect(fnResult.fetchCalls[0].body).toEqual({
+    expect(fnResult.fetchCalls[0]!.body).toEqual({
       command: 'wait',
       args: {
         timeout: 100000,
@@ -270,7 +270,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'dialog',
       args: {
         accept: true,
@@ -284,7 +284,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'dialog',
       args: {
         accept: false,
@@ -308,7 +308,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls.length).toBeGreaterThanOrEqual(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'dialog',
       args: {
         action: 'status',
@@ -351,7 +351,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls.length).toBeGreaterThanOrEqual(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'screenshot',
       args: {
         full: true,
@@ -420,7 +420,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'screenshot',
       args: {
         full: false,
@@ -479,7 +479,7 @@ describe('cli command routing', () => {
     const savedPath = JSON.parse(result.stdout).result.path
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'screenshot',
       args: {
         full: false,
@@ -516,7 +516,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(1)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'click',
       args: {
         selector: '#submit',
@@ -536,7 +536,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'type',
       args: {
         selector: '#editor',
@@ -549,7 +549,7 @@ describe('cli command routing', () => {
     const result = await runCli(['fill', '#date', '2026-11-07', '--expect-value', '2026-11-07'])
 
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'fill',
       args: { selector: '#date', value: '2026-11-07', expectedValue: '2026-11-07' },
     })
@@ -559,7 +559,7 @@ describe('cli command routing', () => {
     const result = await runCli(['type', '#q', 'new', '--expect-value', 'oldnew'])
 
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'type',
       args: { selector: '#q', value: 'new', expectedValue: 'oldnew' },
     })
@@ -570,7 +570,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'type',
       args: {
         selector: '#q',
@@ -595,7 +595,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'screenshot',
       args: {
         full: false,
@@ -620,7 +620,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'wait',
       args: {
         timeout: 100000,
@@ -637,7 +637,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'snapshot',
       args: {
         selector: '#panel',
@@ -651,7 +651,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'snapshot',
       args: {
         roles: ['button', 'link'],
@@ -666,7 +666,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'find',
       args: {
         strategy: 'role',
@@ -683,7 +683,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls.length).toBeGreaterThanOrEqual(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'find',
       args: {
         strategy: 'text',
@@ -699,7 +699,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'find',
       args: {
         strategy: 'label',
@@ -716,7 +716,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'find',
       args: {
         strategy: 'text',
@@ -732,7 +732,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'find',
       args: {
         strategy: 'role',
@@ -764,7 +764,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'click',
       args: {
         selector: '@e3',
@@ -790,7 +790,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'find',
       args: {
         strategy: 'role',
@@ -809,7 +809,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'search',
       args: {
         query: 'Sign in',
@@ -825,7 +825,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'search',
       args: {
         query: '/foo/i',
@@ -841,7 +841,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'search',
       args: {
         query: 'Sign in',
@@ -908,7 +908,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'upload',
       args: {
         selector: '#avatar',
@@ -933,7 +933,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'storage',
       args: {
         action: 'set',
@@ -950,7 +950,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'keyboard',
       args: {
         action: 'type',
@@ -964,7 +964,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'scrollintoview',
       args: {
         selector: '#footer',
@@ -977,7 +977,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'scrollintoview',
       args: {
         selector: '@e12',
@@ -990,7 +990,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'scrollintoview',
       args: {
         selector: '.draw-button',
@@ -1048,7 +1048,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'frame',
       args: {
         selector: '@f1',
@@ -1061,7 +1061,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'close',
       args: {
         all: true,

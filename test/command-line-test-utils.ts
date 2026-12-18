@@ -180,8 +180,12 @@ export async function runCli(
       }
     }
 
-    dependencies.findProcessIdByPort = options.findProcessIdByPort
-    dependencies.killProcess = options.killProcess
+    if (options.findProcessIdByPort) {
+      dependencies.findProcessIdByPort = options.findProcessIdByPort
+    }
+    if (options.killProcess) {
+      dependencies.killProcess = options.killProcess
+    }
 
     try {
       const exitCode = await main(argv, dependencies)

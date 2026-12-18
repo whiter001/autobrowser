@@ -63,6 +63,7 @@ function createRecordingObserve(value: unknown = { pageEpoch: 1, elements: [], s
 // 执行真正的注入表达式；只模拟 DOM API，不模拟 snapshot 的返回值。
 class ObserveNode {
   attributes = new Map<string, string>()
+  tagName: string
   children: ObserveNode[] = []
   shadowRoot: ObserveDocument | null = null
   innerText = ''
@@ -78,7 +79,9 @@ class ObserveNode {
   disabled = false
   ownerDocument!: ObserveDocument
   treeScope: ObserveDocument | null = null
-  constructor(public tagName = 'BUTTON') {}
+  constructor(tagName = 'BUTTON') {
+    this.tagName = tagName
+  }
   getRootNode() {
     return this.treeScope ?? this.ownerDocument ?? null
   }
@@ -138,7 +141,10 @@ class ObserveDocument {
   defaultView = {
     getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
   }
-  constructor(public nodes: ObserveNode[] = []) {
+  nodes: ObserveNode[]
+
+  constructor(nodes: ObserveNode[] = []) {
+    this.nodes = nodes
     this.attach()
   }
   attach() {
@@ -263,7 +269,7 @@ describe('snapshot flag forwarding', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'snapshot',
       args: {
         limit: 120,
@@ -275,7 +281,7 @@ describe('snapshot flag forwarding', () => {
   test('does not send a limit key when the flag is missing', async () => {
     const result = await runCli(['snapshot'])
 
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'snapshot',
       args: {
         responseFormat: 'concise',
@@ -286,7 +292,7 @@ describe('snapshot flag forwarding', () => {
   test('forwards --include-text only when explicitly requested', async () => {
     const result = await runCli(['snapshot', '--include-text'])
 
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'snapshot',
       args: {
         includeText: true,

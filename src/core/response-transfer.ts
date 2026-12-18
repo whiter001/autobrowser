@@ -9,13 +9,15 @@ const encoder = new TextEncoder()
 
 export class ResponseTransferError extends Error {
   readonly suggestedAction: string
+  readonly code: 'RESPONSE_TOO_LARGE' | 'RESPONSE_TRANSFER_ERROR'
 
   constructor(
     message: string,
-    readonly code: 'RESPONSE_TOO_LARGE' | 'RESPONSE_TRANSFER_ERROR' = 'RESPONSE_TRANSFER_ERROR',
+    code: 'RESPONSE_TOO_LARGE' | 'RESPONSE_TRANSFER_ERROR' = 'RESPONSE_TRANSFER_ERROR',
   ) {
     super(message)
     this.name = 'ResponseTransferError'
+    this.code = code
     this.suggestedAction =
       code === 'RESPONSE_TOO_LARGE'
         ? 'Request a smaller result (narrow the query or capture fewer network requests), and wait for other transfers to finish before retrying. Do not blindly replay side-effecting commands.'

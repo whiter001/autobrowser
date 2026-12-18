@@ -539,7 +539,11 @@ async function collectNetworkPage(context: CommandContext, session: CollectSessi
   let matchedResponses = 0
   let nextUrl = ''
   // 一页里可能命中多个响应：候选先聚合，再统一评估一次页级闸门。
-  const groups: Array<{ values: unknown[]; requestId?: string; pageEpoch?: number }> = []
+  const groups: Array<{
+    values: unknown[]
+    requestId?: string | undefined
+    pageEpoch?: number | undefined
+  }> = []
   const candidates: unknown[] = []
   for (const summary of requests) {
     const requestId = typeof summary.id === 'string' ? summary.id : ''

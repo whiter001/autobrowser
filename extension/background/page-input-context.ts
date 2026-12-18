@@ -54,8 +54,8 @@ export interface PageInputContext {
   evaluateInTabContext: EvaluateInTabContext
   evaluateInTabContextBase: EvaluateInTabContext
   sendDebuggerCommand: SendDebuggerCommand
-  updateTab?: (tabId: number, url: string) => Promise<unknown>
-  reloadTab?: (tabId: number) => Promise<void>
+  updateTab?: ((tabId: number, url: string) => Promise<unknown>) | undefined
+  reloadTab?: ((tabId: number) => Promise<void>) | undefined
   sleep: (ms: number) => Promise<void>
 }
 

@@ -15,7 +15,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'get',
       args: { attr: 'title' },
     })
@@ -33,7 +33,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(String(result.fetchCalls[0].url)).toBe('http://127.0.0.1:57979/status')
+    expect(String(result.fetchCalls[0]!.url)).toBe('http://127.0.0.1:57979/status')
     expect(JSON.parse(result.stdout)).toBe('ws://127.0.0.1:48001/ws?token=test-token')
   })
 
@@ -45,7 +45,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(String(result.fetchCalls[0].url)).toBe('http://127.0.0.1:57979/status')
+    expect(String(result.fetchCalls[0]!.url)).toBe('http://127.0.0.1:57979/status')
     expect(result.stdout.trim()).toBe('ws://127.0.0.1:48001/ws?token=test-token')
   })
 
@@ -149,7 +149,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].init.headers?.authorization).toBe('Bearer command-token')
+    expect(result.fetchCalls[0]!.init.headers?.authorization).toBe('Bearer command-token')
   }, 30_000)
 
   test('refreshes command auth after an unauthorized response', async () => {
@@ -199,7 +199,7 @@ describe('cli command routing', () => {
       'http://127.0.0.1:57979/status',
       'http://127.0.0.1:57979/command',
     ])
-    expect(result.fetchCalls[2].init.headers?.authorization).toBe('Bearer fresh-token')
+    expect(result.fetchCalls[2]!.init.headers?.authorization).toBe('Bearer fresh-token')
     expect(JSON.parse(await readFile(path.join(stateDir, 'token'), 'utf8'))).toEqual({
       token: 'fresh-token',
     })
@@ -210,7 +210,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'tab.select',
       args: {
         handle: 't2',
@@ -223,7 +223,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'tab.select',
       args: {
         handle: 't3',
@@ -236,7 +236,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'tab.close',
       args: {
         handle: 't4',
@@ -255,7 +255,7 @@ describe('cli command routing', () => {
       '--dom-quiet-ms',
       '250',
     ])
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'goto',
       args: {
         url: 'https://example.com/app#route',
@@ -268,19 +268,19 @@ describe('cli command routing', () => {
 
   test('routes the --timeout alias for goto, open and reload while keeping timeoutMs', async () => {
     const goto = await runCli(['goto', 'https://example.com/app', '--timeout', '7000'])
-    expect(goto.fetchCalls[0].body).toEqual({
+    expect(goto.fetchCalls[0]!.body).toEqual({
       command: 'goto',
       args: { url: 'https://example.com/app', timeoutMs: 7000 },
     })
 
     const open = await runCli(['open', 'https://example.com/open', '--timeout', '7100'])
-    expect(open.fetchCalls[0].body).toEqual({
+    expect(open.fetchCalls[0]!.body).toEqual({
       command: 'goto',
       args: { url: 'https://example.com/open', timeoutMs: 7100 },
     })
 
     const reload = await runCli(['reload', '--timeout', '7200'])
-    expect(reload.fetchCalls[0].body).toEqual({
+    expect(reload.fetchCalls[0]!.body).toEqual({
       command: 'reload',
       args: { timeoutMs: 7200 },
     })
@@ -315,13 +315,13 @@ describe('cli command routing', () => {
       '5000',
     ])
 
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'reload',
       args: { waitUntil: 'none', waitFor: 'url', url: '#/outNet', timeoutMs: 5000 },
     })
 
     const selector = await runCli(['reload', '--wait-for', 'selector', '#app'])
-    expect(selector.fetchCalls[0].body).toEqual({
+    expect(selector.fetchCalls[0]!.body).toEqual({
       command: 'reload',
       args: { waitFor: 'selector', selector: '#app' },
     })
@@ -395,13 +395,13 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(2)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'goto',
       args: {
         url: 'https://www.baidu.com',
       },
     })
-    expect(result.fetchCalls[1].body).toEqual({
+    expect(result.fetchCalls[1]!.body).toEqual({
       command: 'tab.new',
       args: {
         url: 'https://www.baidu.com',
@@ -790,8 +790,8 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(2)
-    expect(String(result.fetchCalls[0].url)).toBe('http://127.0.0.1:57979/status')
-    expect(result.fetchCalls[1].body).toEqual({
+    expect(String(result.fetchCalls[0]!.url)).toBe('http://127.0.0.1:57979/status')
+    expect(result.fetchCalls[1]!.body).toEqual({
       command: 'goto',
       args: {
         url: 'https://example.com',

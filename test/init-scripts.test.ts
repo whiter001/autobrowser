@@ -205,10 +205,10 @@ describe('init script domain', () => {
     }
 
     expect(result.scripts).toHaveLength(1)
-    expect(result.scripts[0].sourceLength).toBe(503)
-    expect(result.scripts[0].preview.length).toBeLessThanOrEqual(121)
-    expect(result.scripts[0].preview.endsWith('…')).toBe(true)
-    expect(result.scripts[0].createdAt.length).toBeGreaterThan(0)
+    expect(result.scripts[0]!.sourceLength).toBe(503)
+    expect(result.scripts[0]!.preview.length).toBeLessThanOrEqual(121)
+    expect(result.scripts[0]!.preview.endsWith('…')).toBe(true)
+    expect(result.scripts[0]!.createdAt.length).toBeGreaterThan(0)
   })
 
   test('remove unregisters on attached tabs only and drops the record', async () => {
@@ -313,12 +313,12 @@ describe('init script domain', () => {
     }
 
     expect(listed.scripts).toHaveLength(1)
-    expect(listed.scripts[0].id).toBe(added.script.id)
-    expect(listed.scripts[0].createdAt).toBe(added.script.createdAt)
-    expect(listed.scripts[0].sourceLength).toBe('window.__flag = true'.length)
-    expect(listed.scripts[0].scope).toBe('global')
+    expect(listed.scripts[0]!.id).toBe(added.script.id)
+    expect(listed.scripts[0]!.createdAt).toBe(added.script.createdAt)
+    expect(listed.scripts[0]!.sourceLength).toBe('window.__flag = true'.length)
+    expect(listed.scripts[0]!.scope).toBe('global')
     // identifier 属于旧 CDP 会话，恢复后必须为空，等重新 attach 时 replay 重建
-    expect(listed.scripts[0].registeredTabs).toEqual([])
+    expect(listed.scripts[0]!.registeredTabs).toEqual([])
 
     // 重新 attach 后的 replay 能把恢复出来的脚本注册到新会话
     await restarted.domain.replayForTab(9)

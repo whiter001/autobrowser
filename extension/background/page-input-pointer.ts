@@ -78,7 +78,7 @@ const ANT_SELECT_PROBE_SOURCE = `
  */
 export function recordCreatedTab(
   state: ExtensionState,
-  tab: { id?: number; openerTabId?: number },
+  tab: { id?: number | undefined; openerTabId?: number | undefined },
 ): void {
   if (typeof tab.id !== 'number') {
     return
@@ -319,7 +319,10 @@ export function createPointerCommands(
           ${frameExpression}
           frame.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
         })()`,
-        { frameSelector: 'top', commandContext: context },
+        {
+          frameSelector: 'top',
+          ...(context !== undefined ? { commandContext: context } : {}),
+        },
       )
     }
     context?.throwIfCancelled()
@@ -340,7 +343,10 @@ export function createPointerCommands(
           downloadUrl: typeof node.href === 'string' ? node.href : undefined
         };
       })()`,
-      withFrameSelectorOptions(effectiveFrame || 'top', { commandContext: context }),
+      withFrameSelectorOptions(
+        effectiveFrame || 'top',
+        context !== undefined ? { commandContext: context } : {},
+      ),
     )
     if (!value || !effectiveFrame) return value
 
@@ -353,7 +359,10 @@ export function createPointerCommands(
         ${frameExpression}
         return { left: frame.clientLeft, top: frame.clientTop };
       })()`,
-      { frameSelector: 'top', commandContext: context },
+      {
+        frameSelector: 'top',
+        ...(context !== undefined ? { commandContext: context } : {}),
+      },
     )
     if (!border) throw new Error(`frame not found: ${effectiveFrame}`)
     return { ...value, x: value.x + frame.left + border.left, y: value.y + frame.top + border.top }
@@ -457,7 +466,10 @@ export function createPointerCommands(
         };
         return { found: true };
       })()`,
-      withFrameSelectorOptions(frameSelector, { commandContext: context }),
+      withFrameSelectorOptions(
+        frameSelector,
+        context !== undefined ? { commandContext: context } : {},
+      ),
     )
     if (!value?.found) throw createElementNotFoundError(selector)
   }
@@ -510,7 +522,10 @@ export function createPointerCommands(
           selectOpen: isAntSelectOpen(antSelect, node)
         };
       })()`,
-      withFrameSelectorOptions(frameSelector, { commandContext: context }),
+      withFrameSelectorOptions(
+        frameSelector,
+        context !== undefined ? { commandContext: context } : {},
+      ),
     )
     return value ?? null
   }
@@ -804,11 +819,18 @@ export function createPointerCommands(
     timeoutMs: number,
     context?: CommandExecutionContext,
     onBeforeInput?: () => Promise<void>,
-  ): Promise<{ delivery: ClickDeliverySuccess; downloadHint: boolean; downloadUrl?: string }> {
+  ): Promise<{
+    delivery: ClickDeliverySuccess
+    downloadHint: boolean
+    downloadUrl?: string | undefined
+  }> {
     const tab = await getTargetTab(tabId)
     const effectiveFrame = resolveEffectiveFrameSelector(state, tab, frameSelector)
     const frameTarget = effectiveFrame || 'top'
-    const readinessOptions = withFrameSelectorOptions(frameTarget, { commandContext: context })
+    const readinessOptions = withFrameSelectorOptions(
+      frameTarget,
+      context !== undefined ? { commandContext: context } : {},
+    )
     const inspectOptions = withFrameSelectorOptions(frameTarget, {})
 
     // 与默认路径一致：先滚动到视口再判断 ready；目标不存在时由 readiness 给出具体 reason
@@ -1052,7 +1074,10 @@ export function createPointerCommands(
           node.click();
           return { found: true, downloadHint, downloadUrl, selector: ${JSON.stringify(selector)} };
         })()`,
-          withFrameSelectorOptions(frameSelector, { commandContext: context }),
+          withFrameSelectorOptions(
+            frameSelector,
+            context !== undefined ? { commandContext: context } : {},
+          ),
         )
 
         if (!jsResult?.found) {
@@ -1182,7 +1207,10 @@ export function createPointerCommands(
         node.dispatchEvent(new MouseEvent('mousemove', opts));
         return true;
       })()`,
-      withFrameSelectorOptions(frameSelector, { commandContext: context }),
+      withFrameSelectorOptions(
+        frameSelector,
+        context !== undefined ? { commandContext: context } : {},
+      ),
     )
 
     if (value) {
@@ -1331,7 +1359,10 @@ export function createPointerCommands(
         }
         return { found: true, dropped: true };
       })()`,
-      withFrameSelectorOptions(frameSelector, { commandContext: context }),
+      withFrameSelectorOptions(
+        frameSelector,
+        context !== undefined ? { commandContext: context } : {},
+      ),
     )
     if (!value?.found) throw createElementNotFoundError(selector)
     return { ...value, selector, textItems: Object.keys(data).length, fileCount: files.length }

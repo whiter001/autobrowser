@@ -73,7 +73,7 @@ export function readYouTubeHandle(node: FeedDomNode): string | null {
       const match = path.match(/^\/@([^/?#]+)/)
       if (match) {
         try {
-          return `@${decodeURIComponent(match[1])}`
+          return `@${decodeURIComponent(match[1]!)}`
         } catch {
           return `@${match[1]}`
         }

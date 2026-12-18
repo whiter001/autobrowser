@@ -53,7 +53,7 @@ describe('page observe search', () => {
     expect(result.regex).toBe(true)
     // 相邻命中（1-3 行，context 0）合并成一个窗口
     expect(result.windows).toHaveLength(1)
-    expect(result.windows[0].lines.map((line) => line.text)).toEqual([
+    expect(result.windows[0]!.lines.map((line) => line.text)).toEqual([
       'Log in',
       'Logged out',
       'login',
@@ -188,7 +188,7 @@ describe('page observe search', () => {
     )
     expect(overlapping.windows).toHaveLength(1)
     expect(overlapping.windows[0]).toEqual({ startLine: 1, endLine: 5, lines: expect.any(Array) })
-    expect(overlapping.windows[0].lines).toHaveLength(5)
+    expect(overlapping.windows[0]!.lines).toHaveLength(5)
 
     // line 3 与 line 6 的窗口（2-4 与 5-7）相邻，也合并为 2-7
     const adjacent = computeSearchPageTextMatches(
@@ -202,8 +202,8 @@ describe('page observe search', () => {
       'complete',
     )
     expect(adjacent.windows).toHaveLength(1)
-    expect(adjacent.windows[0].startLine).toBe(2)
-    expect(adjacent.windows[0].endLine).toBe(7)
+    expect(adjacent.windows[0]!.startLine).toBe(2)
+    expect(adjacent.windows[0]!.endLine).toBe(7)
   })
 
   test('caps returned windows at the limit', () => {
@@ -222,8 +222,8 @@ describe('page observe search', () => {
     const longLine = 'x'.repeat(50)
     const result = computeSearchPageTextMatches(longLine, 'x', 'x', 'i', 0, 20, 10, 'complete')
 
-    expect(result.windows[0].lines[0].text).toHaveLength(10)
-    expect(result.windows[0].lines[0].truncated).toBe(true)
+    expect(result.windows[0]!.lines[0]!.text).toHaveLength(10)
+    expect(result.windows[0]!.lines[0]!.truncated).toBe(true)
   })
 
   test('handles empty text and zero limit', () => {

@@ -34,7 +34,7 @@ async function handleTab(rest: string[], context: CommandContext): Promise<numbe
       }
       const args: Record<string, unknown> = {}
       for (let index = 0; index < tabArgs.length; index += 1) {
-        const value = tabArgs[index]
+        const value = tabArgs[index]!
         if (value === '--active' || value === '--current-window') {
           args[value === '--active' ? 'active' : 'currentWindow'] = true
           continue
@@ -492,7 +492,7 @@ function parseTabNewArgs(rest: string[]): GotoArgs {
   const remaining: string[] = []
 
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
     if (value !== '--url') {
       remaining.push(value)
       continue
@@ -524,7 +524,7 @@ function parseGotoArgs(rest: string[]): GotoArgs {
   const parsed: GotoArgs = {}
 
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
 
     // --timeout 是 --timeout-ms 的兼容别名；两个名字指向同一设置，
     // 重复出现（同名或跨名）说明调用方参数有冲突，必须报错而不是 last-wins。
@@ -559,7 +559,7 @@ function parseGotoArgs(rest: string[]): GotoArgs {
 
     if (value === '--wait-until') {
       const waitUntil = rest[index + 1]
-      if (!isValidWaitUntil(waitUntil)) {
+      if (waitUntil === undefined || !isValidWaitUntil(waitUntil)) {
         throw new Error(
           'invalid --wait-until (expected none|commit|domcontentloaded|interactive|load|networkidle|domquiet)',
         )

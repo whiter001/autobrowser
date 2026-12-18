@@ -138,7 +138,7 @@ function createInstalledListenerHarness(options: { token: string; readError?: bo
   runtime.registerChromeListeners()
 
   return {
-    listener: installedListeners[0],
+    listener: installedListeners[0]!,
     openOptionsPageCalls: () => openOptionsPageCalls,
     restore: () => {
       defineGlobalValue('chrome', originalGlobals.chrome)
@@ -307,7 +307,7 @@ describe('extension background connection', () => {
 
       state.targeting.pageEpochs.set(11, 4)
 
-      const socket = MockWebSocket.instances[0]
+      const socket = MockWebSocket.instances[0]!
       expect(socket.url).toContain('ws://127.0.0.1:49002/ws')
       expect(socket.url).toContain('token=saved-token')
       expect(socket.sentMessages).toHaveLength(0)
@@ -316,8 +316,11 @@ describe('extension background connection', () => {
       await flushMicrotasks()
       expect(socket.sentMessages).toHaveLength(2)
 
-      const helloMessage = JSON.parse(socket.sentMessages[0]) as { type?: string; version?: string }
-      const stateMessage = JSON.parse(socket.sentMessages[1]) as {
+      const helloMessage = JSON.parse(socket.sentMessages[0]!) as {
+        type?: string
+        version?: string
+      }
+      const stateMessage = JSON.parse(socket.sentMessages[1]!) as {
         type?: string
         activeTabId?: unknown
         pageEpochs?: Record<string, unknown>
@@ -464,7 +467,7 @@ describe('extension background connection', () => {
 
       expect(MockWebSocket.instances).toHaveLength(1)
 
-      const socket = MockWebSocket.instances[0]
+      const socket = MockWebSocket.instances[0]!
       socket.dispatch('open')
       await flushMicrotasks()
 
@@ -495,7 +498,7 @@ describe('extension background connection', () => {
   test('registers a keepalive alarm and redials only when the connection is gone', async () => {
     const originalGlobals = { chrome: globalThis.chrome, WebSocket: globalThis.WebSocket }
     const alarmListeners: Array<(alarm: { name?: string }) => void> = []
-    const createdAlarms: Array<{ name: string; periodInMinutes?: number }> = []
+    const createdAlarms: Array<{ name: string; periodInMinutes?: number | undefined }> = []
     const diagnosticsWrites: Array<Record<string, unknown>> = []
 
     defineGlobalValue('chrome', {
@@ -561,14 +564,14 @@ describe('extension background connection', () => {
       expect(MockWebSocket.instances).toHaveLength(1)
 
       // 连接还活着时，alarm 不应把正常连接踢掉重来
-      MockWebSocket.instances[0].readyState = MockWebSocket.OPEN
-      alarmListeners[0]({ name: 'autobrowser-keepalive' })
+      MockWebSocket.instances[0]!.readyState = MockWebSocket.OPEN
+      alarmListeners[0]!({ name: 'autobrowser-keepalive' })
       await flushMicrotasks()
       expect(MockWebSocket.instances).toHaveLength(1)
 
       // service worker 被回收后连接是 CLOSED，alarm 应把拨号补回来
-      MockWebSocket.instances[0].readyState = MockWebSocket.CLOSED
-      alarmListeners[0]({ name: 'autobrowser-keepalive' })
+      MockWebSocket.instances[0]!.readyState = MockWebSocket.CLOSED
+      alarmListeners[0]!({ name: 'autobrowser-keepalive' })
       await flushMicrotasks()
       expect(MockWebSocket.instances).toHaveLength(2)
 
@@ -731,7 +734,7 @@ describe('extension background connection', () => {
       await flushMicrotasks()
 
       expect(MockWebSocket.instances).toHaveLength(1)
-      const staleSocket = MockWebSocket.instances[0]
+      const staleSocket = MockWebSocket.instances[0]!
       staleSocket.dispatch('open')
       await flushMicrotasks()
 
@@ -750,7 +753,7 @@ describe('extension background connection', () => {
       await flushMicrotasks()
 
       expect(MockWebSocket.instances).toHaveLength(2)
-      const currentSocket = MockWebSocket.instances[1]
+      const currentSocket = MockWebSocket.instances[1]!
       currentSocket.dispatch('open')
       await flushMicrotasks()
 

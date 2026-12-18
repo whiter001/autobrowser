@@ -14,7 +14,7 @@ describe('tab selection', () => {
       { id: 3, active: false },
     ]
 
-    expect(pickLastNonActiveTab(tabs)).toBe(tabs[2])
+    expect(pickLastNonActiveTab(tabs)).toBe(tabs[2]!)
   })
 
   test('falls back to the last tab when every tab is active', () => {
@@ -23,7 +23,7 @@ describe('tab selection', () => {
       { id: 2, active: true },
     ]
 
-    expect(pickLastNonActiveTab(tabs)).toBe(tabs[1])
+    expect(pickLastNonActiveTab(tabs)).toBe(tabs[1]!)
   })
 
   test('returns null when there are no tabs', () => {

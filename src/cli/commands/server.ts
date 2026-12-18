@@ -487,7 +487,8 @@ async function handleServer(rest: string[], context: CommandContext): Promise<nu
   }
 
   if (isCommandAction('server', rest[0])) {
-    const action = rest[0]
+    // isCommandAction 已保证首个参数是已知 action
+    const action = rest[0]!
 
     if (isHelpToken(rest[1])) {
       return context.writeHelp(['server', action])

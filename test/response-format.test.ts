@@ -115,12 +115,12 @@ describe('response format', () => {
       ok: true,
       result: 2,
     })
-    expect(defaulted.fetchCalls[0].body?.args?.responseFormat).toBe('detailed')
+    expect(defaulted.fetchCalls[0]!.body?.args?.responseFormat).toBe('detailed')
 
     const explicit = await runCli(
       ['eval', '--expr', '1 + 1', '--output', outputPath, '--response-format', 'concise'],
       { ok: true, result: 2 },
     )
-    expect(explicit.fetchCalls[0].body?.args?.responseFormat).toBe('concise')
+    expect(explicit.fetchCalls[0]!.body?.args?.responseFormat).toBe('concise')
   })
 })

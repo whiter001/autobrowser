@@ -7,6 +7,7 @@ import type {
   ExtensionState,
   FrameSelector,
   GetTargetTab,
+  MediaEmulationState,
   SavedStateData,
   SavedStatesMap,
   SendDebuggerCommand,
@@ -120,7 +121,10 @@ export function createSessionDomain({
     return value || {}
   }
 
-  async function cookiesGet(tabId: TabInput, filters: { domain?: string; path?: string } = {}) {
+  async function cookiesGet(
+    tabId: TabInput,
+    filters: { domain?: string | undefined; path?: string | undefined } = {},
+  ) {
     const tab = await getTargetTab(tabId)
     const result = await sendDebuggerCommand<{ cookies?: unknown[] }>(
       tab.id,
@@ -418,10 +422,11 @@ export function createSessionDomain({
     const tab = await getTargetTab(tabId)
     state.session.mediaEmulation ||= new Map()
     const current = state.session.mediaEmulation.get(tab.id) || { features: {} }
-    const next = {
-      media: mediaType === undefined ? current.media : mediaType || undefined,
+    const nextMedia = mediaType === undefined ? current.media : mediaType || undefined
+    const next: MediaEmulationState = {
       features: { ...current.features },
     }
+    if (nextMedia !== undefined) next.media = nextMedia
     for (const [name, value] of Object.entries(featureUpdates)) {
       if (value) next.features[name] = value
       else delete next.features[name]

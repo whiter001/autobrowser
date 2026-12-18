@@ -550,8 +550,8 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
       frameSelector,
       queryTargetTabId,
       pageIdx,
-      pageSize,
-      limit,
+      ...(pageSize !== undefined ? { pageSize } : {}),
+      ...(limit !== undefined ? { limit } : {}),
       cursor,
     }
     // 供 actionLog 使用：记录本次实际执行解析出的 frame，中途抛错则保持 raw 值

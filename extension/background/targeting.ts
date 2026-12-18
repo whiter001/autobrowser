@@ -19,14 +19,14 @@ import type {
 import { createCodedError } from './errors.js'
 
 interface TabSummarySource {
-  id?: number
-  title?: string
-  url?: string
-  pendingUrl?: string
-  active?: boolean
-  pinned?: boolean
-  status?: string
-  windowId?: number
+  id?: number | undefined
+  title?: string | undefined
+  url?: string | undefined
+  pendingUrl?: string | undefined
+  active?: boolean | undefined
+  pinned?: boolean | undefined
+  status?: string | undefined
+  windowId?: number | undefined
 }
 
 /**
@@ -312,7 +312,7 @@ function createStaleRefError(
   )
   error.suggestedAction = 'run snapshot again'
   error.ref = normalizedSelector
-  error.expectedPageEpoch = expectedPageEpoch ?? undefined
+  if (expectedPageEpoch !== null) error.expectedPageEpoch = expectedPageEpoch
   error.currentPageEpoch = currentPageEpoch
   return error
 }

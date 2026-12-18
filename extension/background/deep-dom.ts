@@ -331,6 +331,7 @@ export function deepQuerySelectorAll(
         results.push(node)
         if (results.length >= nodeLimit) return 'stop-root'
       }
+      return undefined
     },
   })
   return results
@@ -367,6 +368,7 @@ export function deepGetElementById(
         found = node
         return 'stop-all'
       }
+      return undefined
     },
   })
   return found

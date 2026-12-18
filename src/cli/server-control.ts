@@ -12,7 +12,7 @@ import { getStatus } from './client.js'
 const execFileAsync = promisify(execFile)
 
 export interface DetachedProcessHandle {
-  pid?: number
+  pid?: number | undefined
   unref(): void
   kill?(signal?: NodeJS.Signals | number): boolean
   waitForExit?: () => Promise<{ code: number | null; signal: string | null }>
@@ -399,7 +399,8 @@ export function buildServerLaunchArgs(
   session = '',
 ): string[] {
   return [
-    process.argv[1],
+    // 启动器进程自身总有入口脚本路径
+    process.argv[1]!,
     ...(session ? ['--session', session] : []),
     '--relay-port',
     String(ports.relayPort),

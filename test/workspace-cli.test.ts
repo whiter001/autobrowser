@@ -31,7 +31,7 @@ describe('workspace CLI context', () => {
     const result = await runCli(['--workspace', 'ai-a', 'snapshot'])
 
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'snapshot',
       args: { workspace: 'ai-a', responseFormat: 'concise' },
     })
@@ -39,19 +39,19 @@ describe('workspace CLI context', () => {
 
   test('routes attach, detach and workspace release', async () => {
     const attached = await runCli(['--workspace', 'ai-a', 'tab', 'attach', 't12', '--readonly'])
-    expect(attached.fetchCalls[0].body).toMatchObject({
+    expect(attached.fetchCalls[0]!.body).toMatchObject({
       command: 'tab.attach',
       args: { workspace: 'ai-a', handle: 't12', readonly: true },
     })
 
     const detached = await runCli(['--workspace', 'ai-a', 'tab', 'detach', 't12'])
-    expect(detached.fetchCalls[0].body).toMatchObject({
+    expect(detached.fetchCalls[0]!.body).toMatchObject({
       command: 'tab.detach',
       args: { workspace: 'ai-a', handle: 't12' },
     })
 
     const released = await runCli(['--workspace', 'ai-a', 'workspace', 'release', 'ai-old'])
-    expect(released.fetchCalls[0].body).toMatchObject({
+    expect(released.fetchCalls[0]!.body).toMatchObject({
       command: 'workspace',
       args: { workspace: 'ai-a', action: 'release', workspaceId: 'ai-old' },
     })
@@ -60,25 +60,25 @@ describe('workspace CLI context', () => {
   test('routes tab mark/unmark and workspace finish', async () => {
     const marked = await runCli(['--workspace', 'ai-a', 'tab', 'mark', 't12', 'deliverable'])
     expect(marked.exitCode).toBe(0)
-    expect(marked.fetchCalls[0].body).toMatchObject({
+    expect(marked.fetchCalls[0]!.body).toMatchObject({
       command: 'tab.mark',
       args: { workspace: 'ai-a', handle: 't12', mode: 'deliverable' },
     })
 
     const handoff = await runCli(['--workspace', 'ai-a', 'tab', 'mark', 't12', 'handoff'])
-    expect(handoff.fetchCalls[0].body).toMatchObject({
+    expect(handoff.fetchCalls[0]!.body).toMatchObject({
       command: 'tab.mark',
       args: { workspace: 'ai-a', handle: 't12', mode: 'handoff' },
     })
 
     const unmarked = await runCli(['--workspace', 'ai-a', 'tab', 'unmark', 't12'])
-    expect(unmarked.fetchCalls[0].body).toMatchObject({
+    expect(unmarked.fetchCalls[0]!.body).toMatchObject({
       command: 'tab.unmark',
       args: { workspace: 'ai-a', handle: 't12' },
     })
 
     const finished = await runCli(['--workspace', 'ai-a', 'workspace', 'finish'])
-    expect(finished.fetchCalls[0].body).toMatchObject({
+    expect(finished.fetchCalls[0]!.body).toMatchObject({
       command: 'workspace',
       args: { workspace: 'ai-a', action: 'finish' },
     })
@@ -103,13 +103,13 @@ describe('workspace CLI context', () => {
 
   test('open creates a workspace target while goto keeps navigation semantics', async () => {
     const opened = await runCli(['--workspace', 'ai-a', 'open', 'https://example.com'])
-    expect(opened.fetchCalls[0].body).toMatchObject({
+    expect(opened.fetchCalls[0]!.body).toMatchObject({
       command: 'open',
       args: { workspace: 'ai-a', url: 'https://example.com' },
     })
 
     const navigated = await runCli(['--workspace', 'ai-a', 'goto', 'https://example.com'])
-    expect(navigated.fetchCalls[0].body).toMatchObject({ command: 'goto' })
+    expect(navigated.fetchCalls[0]!.body).toMatchObject({ command: 'goto' })
   })
 
   test('auto mode derives a stable workspace from the injected caller identity', async () => {
@@ -122,9 +122,9 @@ describe('workspace CLI context', () => {
       const second = await withWorkspaceEnv('auto', () =>
         runCli(['workspace', 'current'], undefined, { preserveWorkspaceEnv: true }),
       )
-      const firstWorkspace = first.fetchCalls[0].body?.args?.workspace
+      const firstWorkspace = first.fetchCalls[0]!.body?.args?.workspace
       expect(firstWorkspace).toMatch(/^ws_[0-9a-f]{32}$/)
-      expect(second.fetchCalls[0].body?.args?.workspace).toBe(firstWorkspace)
+      expect(second.fetchCalls[0]!.body?.args?.workspace).toBe(firstWorkspace)
     } finally {
       if (previousCaller === undefined) delete process.env.AUTOBROWSER_CALLER_ID
       else process.env.AUTOBROWSER_CALLER_ID = previousCaller
@@ -141,9 +141,9 @@ describe('workspace CLI context', () => {
         runCli(['snapshot'], undefined, { preserveWorkspaceEnv: true }),
       )
 
-      const firstWorkspace = first.fetchCalls[0].body?.args?.workspace
+      const firstWorkspace = first.fetchCalls[0]!.body?.args?.workspace
       expect(firstWorkspace).toMatch(/^ws_[0-9a-f]{32}$/)
-      expect(second.fetchCalls[0].body?.args?.workspace).toBe(firstWorkspace)
+      expect(second.fetchCalls[0]!.body?.args?.workspace).toBe(firstWorkspace)
     })
   })
 
@@ -153,7 +153,7 @@ describe('workspace CLI context', () => {
     )
 
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body?.args).not.toHaveProperty('workspace')
+    expect(result.fetchCalls[0]!.body?.args).not.toHaveProperty('workspace')
   })
 
   test('AUTOBROWSER_WORKSPACE=off disables workspace case-insensitively', async () => {
@@ -162,7 +162,7 @@ describe('workspace CLI context', () => {
     )
 
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body?.args).not.toHaveProperty('workspace')
+    expect(result.fetchCalls[0]!.body?.args).not.toHaveProperty('workspace')
   })
 
   test('rejects --no-workspace combined with --workspace before dispatching', async () => {
@@ -178,7 +178,7 @@ describe('workspace CLI context', () => {
       runCli(['--workspace', 'ai-a', 'snapshot'], undefined, { preserveWorkspaceEnv: true }),
     )
 
-    expect(result.fetchCalls[0].body).toMatchObject({
+    expect(result.fetchCalls[0]!.body).toMatchObject({
       command: 'snapshot',
       args: { workspace: 'ai-a' },
     })
@@ -282,7 +282,7 @@ describe('workspace groups CLI', () => {
       const result = await runCli(argv)
 
       expect(result.exitCode).toBe(0)
-      expect(result.fetchCalls[0].body).toEqual({
+      expect(result.fetchCalls[0]!.body).toEqual({
         command: 'workspace',
         args: { action: 'groups' },
       })
@@ -291,13 +291,13 @@ describe('workspace groups CLI', () => {
 
   test('on and off map to a boolean enabled flag', async () => {
     const on = await runCli(['workspace', 'groups', 'on'])
-    expect(on.fetchCalls[0].body).toEqual({
+    expect(on.fetchCalls[0]!.body).toEqual({
       command: 'workspace',
       args: { action: 'groups', enabled: true },
     })
 
     const off = await runCli(['workspace', 'groups', 'off'])
-    expect(off.fetchCalls[0].body).toEqual({
+    expect(off.fetchCalls[0]!.body).toEqual({
       command: 'workspace',
       args: { action: 'groups', enabled: false },
     })
@@ -307,7 +307,7 @@ describe('workspace groups CLI', () => {
     const result = await runCli(['--no-workspace', 'workspace', 'groups', 'off'])
 
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'workspace',
       args: { action: 'groups', enabled: false },
     })

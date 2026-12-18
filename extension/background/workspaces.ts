@@ -25,27 +25,27 @@ const WORKSPACE_STORAGE_KEY = 'autobrowser.workspaces.v1'
 
 /** 自动认领只需要 id/active/url；chrome.tabs.Tab 与 TabSummary 都满足 */
 interface AutoAttachTab {
-  id?: number | null
-  active?: boolean
-  url?: string
-  pendingUrl?: string
+  id?: number | null | undefined
+  active?: boolean | undefined
+  url?: string | undefined
+  pendingUrl?: string | undefined
 }
 
 interface WorkspaceManagerDependencies {
   state: ExtensionState
   getTargetTab: GetTargetTab
-  createTab?: (url: string) => Promise<chrome.tabs.Tab | undefined>
-  listTabs?: () => Promise<AutoAttachTab[]>
+  createTab?: ((url: string) => Promise<chrome.tabs.Tab | undefined>) | undefined
+  listTabs?: (() => Promise<AutoAttachTab[]>) | undefined
   /** finish 关闭临时页；与 tabsRemove 同样的签名，测试可注入假浏览器 */
-  closeTabs?: (tabIds: number[]) => Promise<void>
-  storageGet?: (keys: string | string[] | null) => Promise<Record<string, unknown>>
-  storageSet?: (items: Record<string, unknown>) => Promise<void>
+  closeTabs?: ((tabIds: number[]) => Promise<void>) | undefined
+  storageGet?: ((keys: string | string[] | null) => Promise<Record<string, unknown>>) | undefined
+  storageSet?: ((items: Record<string, unknown>) => Promise<void>) | undefined
   /** 标签组展示层；null 表示浏览器不支持，传 undefined 时探测当前环境 */
-  groupApi?: WorkspaceGroupApi | null
-  now?: () => number
-  leaseMs?: number
+  groupApi?: WorkspaceGroupApi | null | undefined
+  now?: (() => number) | undefined
+  leaseMs?: number | undefined
   /** 展示层/落盘尾部的有界等待上限；超时只记 warnings，不影响归属提交 */
-  backgroundTaskTimeoutMs?: number
+  backgroundTaskTimeoutMs?: number | undefined
 }
 
 /** 浏览器自身页面无法被 debugger 附加，自动认领时必须跳过；about:blank 仍可调试 */

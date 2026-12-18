@@ -86,10 +86,11 @@ function editDistance(a: string, b: string): number {
   for (let row = 1; row < rows; row += 1) {
     const current = [row]
     for (let col = 1; col < cols; col += 1) {
-      const substitution = previous[col - 1] + (a[row - 1] === b[col - 1] ? 0 : 1)
-      current[col] = Math.min(previous[col] + 1, current[col - 1] + 1, substitution)
+      // 循环边界保证 col-1 落在已填充的下标范围内
+      const substitution = previous[col - 1]! + (a[row - 1] === b[col - 1] ? 0 : 1)
+      current[col] = Math.min(previous[col]! + 1, current[col - 1]! + 1, substitution)
     }
     previous = current
   }
-  return previous[cols - 1]
+  return previous[cols - 1]!
 }

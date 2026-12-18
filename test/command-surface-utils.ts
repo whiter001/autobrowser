@@ -27,9 +27,9 @@ export function extractCommandListPaths(section: string): string[] {
   for (const line of section.split('\n')) {
     if (!line.trimStart().startsWith('- ')) continue
     for (const span of line.matchAll(/`([^`]+)`/g)) {
-      const raw = span[1].trim()
+      const raw = span[1]!.trim()
       if (!raw || raw.startsWith('-')) continue
-      const path = raw.split(/[<[{]/)[0].trim().replace(/\s+/g, ' ')
+      const path = raw.split(/[<[{]/)[0]!.trim().replace(/\s+/g, ' ')
       if (path) paths.push(path)
     }
   }

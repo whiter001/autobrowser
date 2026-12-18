@@ -8,6 +8,16 @@ autobrowser 主要方向是用 AI操作浏览器和抓取页面里的数据
 
 autobrowser的提示宗旨,为了让AI更好的了解和使用autobrowser的操作逻辑,而不是让AI执行失败之后觉得不行改换别的方案
 
+## 类型检查配置
+
+三个工程配置都继承 `tsconfig.base.json`：`tsconfig.json`（`src/`）、`extension/tsconfig.json`（扩展）、`tsconfig.tools.json`（`scripts/` 与 `test/`）。共用严格项统一写在 base 里，只改其中一个工程会导致三项漂移。
+
+已启用的严格项包括 `noUncheckedIndexedAccess`、`exactOptionalPropertyTypes`、`erasableSyntaxOnly`、`noUnusedLocals`/`noUnusedParameters`、`noImplicitReturns`、`noFallthroughCasesInSwitch`、`verbatimModuleSyntax`。按这套标准写代码，不要绕过去：
+
+- 下标访问要么显式收窄，要么在循环下标、长度已校验、`find` 已知必然命中等不变量成立处用 `!`；不要用 `as any` 掩盖。
+- 可选属性要么把声明放宽成 `prop?: T | undefined`，要么在调用点用条件展开省略该键，不要直接传 `undefined`。
+- 不写 enum、namespace 和参数属性（`constructor(private readonly x: T)`）；参数属性拆成显式字段声明加构造函数赋值。
+
 ## 本仓库安装与升级约定
 
 在本仓库安装或升级本机 autobrowser 时，默认使用当前源码构建并全局链接，不使用 `npm i -g @whiter001/autobrowser`、`npm rebuild -g` 等 npm 发布包安装方式，也不要把 `bun run src/cli.ts` 当成安装后的日常入口。

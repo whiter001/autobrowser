@@ -12,7 +12,7 @@ import { runCli } from './command-line-test-utils.js'
 interface DebuggerCall {
   tabId: number
   method: string
-  params?: Record<string, unknown>
+  params?: Record<string, unknown> | undefined
 }
 
 function createFocusHarness(options: { tabId?: number; tabUrl?: string } = {}) {
@@ -64,7 +64,7 @@ describe('cli set focus forwarding', () => {
 
       expect(result.exitCode).toBe(0)
       expect(result.fetchCalls).toHaveLength(1)
-      expect(result.fetchCalls[0].body).toEqual({
+      expect(result.fetchCalls[0]!.body).toEqual({
         command: 'set',
         args: { type: 'focus', enabled },
       })

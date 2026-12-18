@@ -7,7 +7,7 @@ function createHarness(
   chunks: Array<{ data: string; eof?: boolean; base64Encoded?: boolean }>,
   maxBytes?: number,
 ) {
-  const calls: Array<{ method: string; params?: Record<string, unknown> }> = []
+  const calls: Array<{ method: string; params?: Record<string, unknown> | undefined }> = []
   const pendingChunks = [...chunks]
   let domain: ReturnType<typeof createTracingDomain>
   domain = createTracingDomain(

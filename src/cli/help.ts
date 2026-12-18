@@ -1329,7 +1329,8 @@ function resolveHelpNode(
   let index = 0
 
   for (; index < pathParts.length; index += 1) {
-    const next = findChildByNameOrAlias(current, pathParts[index])
+    // 循环条件保证下标的元素存在
+    const next = findChildByNameOrAlias(current, pathParts[index]!)
     if (!next) {
       break
     }

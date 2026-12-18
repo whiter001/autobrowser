@@ -29,7 +29,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(1)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(String(result.fetchCalls[0].url)).toBe('http://127.0.0.1:57979/status')
+    expect(String(result.fetchCalls[0]!.url)).toBe('http://127.0.0.1:57979/status')
     expect(cliErrorPayload(result.stdout).error.message).toContain('cannot be replayed safely')
   })
 
@@ -48,7 +48,7 @@ describe('cli command routing', () => {
     }
     const status = await runCli(['--session', 'alpha', 'status'], statusPayload, { homeDir })
     expect(status.exitCode).toBe(0)
-    expect(String(status.fetchCalls[0].url)).toBe(`http://127.0.0.1:${record.ipcPort}/status`)
+    expect(String(status.fetchCalls[0]!.url)).toBe(`http://127.0.0.1:${record.ipcPort}/status`)
 
     const config = await runCli(['--session', 'alpha', 'config'], undefined, { homeDir })
     const configResult = JSON.parse(config.stdout).result
@@ -63,8 +63,8 @@ describe('cli command routing', () => {
     })
     const closed = await runCli(['session', 'close-all', 'alpha'], undefined, { homeDir })
     expect(closed.exitCode).toBe(0)
-    expect(String(closed.fetchCalls[0].url)).toBe(`http://127.0.0.1:${record.ipcPort}/command`)
-    expect(closed.fetchCalls[0].body).toMatchObject({ command: 'close', args: { all: true } })
+    expect(String(closed.fetchCalls[0]!.url)).toBe(`http://127.0.0.1:${record.ipcPort}/command`)
+    expect(closed.fetchCalls[0]!.body).toMatchObject({ command: 'close', args: { all: true } })
     const detached = await runCli(['session', 'detach', 'alpha'], undefined, { homeDir })
     expect(JSON.parse(detached.stdout).result).toMatchObject({
       session: 'alpha',
@@ -115,10 +115,10 @@ describe('cli command routing', () => {
     })
     expect(attached.exitCode).toBe(0)
     expect(attached.spawnCalls).toHaveLength(1)
-    expect(attached.spawnCalls[0].args.slice(1, 3)).toEqual(['--session', 'alpha'])
-    expect(attached.spawnCalls[0].args.slice(-2)).toEqual(['server', '--serve'])
-    expect(attached.spawnCalls[0].args).toContain(String(record.relayPort))
-    expect(attached.spawnCalls[0].args).toContain(String(record.ipcPort))
+    expect(attached.spawnCalls[0]!.args.slice(1, 3)).toEqual(['--session', 'alpha'])
+    expect(attached.spawnCalls[0]!.args.slice(-2)).toEqual(['server', '--serve'])
+    expect(attached.spawnCalls[0]!.args).toContain(String(record.relayPort))
+    expect(attached.spawnCalls[0]!.args).toContain(String(record.ipcPort))
     // 优先打开扩展的 connect 页；测试里只记录 URL，不会真的打开浏览器
     expect(attached.openCalls).toHaveLength(1)
     expect(attached.openCalls[0]).toContain('connect')
@@ -165,7 +165,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'state',
       args: {
         action: 'save',
@@ -194,7 +194,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'state',
       args: {
         action: 'load',

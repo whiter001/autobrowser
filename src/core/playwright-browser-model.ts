@@ -30,7 +30,7 @@ export type CDPMessage = {
   id?: number
   sessionId?: string
   method?: string
-  params?: CDPParams
+  params?: CDPParams | undefined
   result?: CDPResult
   error?: { code?: number; message: string }
 }

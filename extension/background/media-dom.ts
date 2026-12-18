@@ -67,7 +67,7 @@ function mediaParseSrcset(value: string | null): string[] {
   return value
     .split(',')
     .map((part) => part.trim().split(/\s+/)[0])
-    .filter(Boolean)
+    .filter((part): part is string => Boolean(part))
 }
 
 /**
@@ -208,7 +208,7 @@ function mediaReadBackgroundUrl(element: Element, view: Window, baseURI: string)
   if (!value || value === 'none') {
     const inline = element.getAttribute('style') || ''
     const match = inline.match(/background(?:-image)?\s*:\s*([^;]+)/i)
-    value = match ? match[1] : ''
+    value = match?.[1] ?? ''
   }
   if (!value || value === 'none') return null
   const match = value.match(/url\(\s*(['"]?)([^'")]+)\1\s*\)/)

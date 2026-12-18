@@ -158,7 +158,7 @@ describe('tab new navigation wait options', () => {
         'goto',
         'tab.list',
       ])
-      expect(result.fetchCalls[1].body?.args).toMatchObject({
+      expect(result.fetchCalls[1]!.body?.args).toMatchObject({
         tabId: 't42',
         waitUntil: mode,
       })
@@ -172,7 +172,7 @@ describe('tab new navigation wait options', () => {
     )
 
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body?.args).toEqual({ url: 'https://example.com' })
+    expect(result.fetchCalls[0]!.body?.args).toEqual({ url: 'https://example.com' })
   })
 
   test('keeps the existing wait-for behavior and can combine it with navigation waiting', async () => {
@@ -301,8 +301,8 @@ describe('tab new navigation wait options', () => {
 
     expect(result.exitCode).toBe(0)
     // 发往 relay 的字段仍是 timeoutMs，别名只影响 CLI 解析
-    expect(result.fetchCalls[1].body?.args).toMatchObject({ timeoutMs: 7000 })
-    expect(result.fetchCalls[2].body).toEqual({
+    expect(result.fetchCalls[1]!.body?.args).toMatchObject({ timeoutMs: 7000 })
+    expect(result.fetchCalls[2]!.body).toEqual({
       command: 'wait',
       args: { tabId: 't42', type: 'selector', selector: '#ready', state: 'visible', timeout: 7000 },
     })
@@ -322,7 +322,7 @@ describe('tab new navigation wait options', () => {
       { fetchImpl: navigationFetchMock() },
     )
     expect(waited.exitCode).toBe(0)
-    expect(waited.fetchCalls[1].body?.args).toMatchObject({
+    expect(waited.fetchCalls[1]!.body?.args).toMatchObject({
       tabId: 't42',
       url: 'https://example.com',
     })

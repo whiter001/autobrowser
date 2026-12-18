@@ -189,8 +189,9 @@ function parseNetworkStatusFilter(
       }
 
       if (/^\d{3}-\d{3}$/.test(token)) {
+        // 正则已保证是两段数字
         const [start, end] = token.split('-').map((value) => Number(value))
-        return numericStatus >= start && numericStatus <= end
+        return numericStatus >= start! && numericStatus <= end!
       }
 
       return numericStatus === Number(token)

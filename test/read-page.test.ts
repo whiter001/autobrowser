@@ -310,10 +310,10 @@ describe('read_page DOM 扫描', () => {
     expect(first.truncated).toBe(true)
     expect(first.nextCursor).toBeTruthy()
 
-    const second = await domain.readPage(1, { cursor: first.nextCursor, maxChars: 60 }, null)
+    const second = await domain.readPage(1, { cursor: first.nextCursor!, maxChars: 60 }, null)
     expect(second.text).toBe(full.slice(60, 120))
 
-    const third = await domain.readPage(1, { cursor: second.nextCursor, maxChars: 60_000 }, null)
+    const third = await domain.readPage(1, { cursor: second.nextCursor!, maxChars: 60_000 }, null)
     expect(third.text).toBe(full.slice(120))
     expect(third.truncated).toBe(false)
     expect(third.nextCursor).toBeUndefined()
@@ -328,7 +328,7 @@ describe('read_page DOM 扫描', () => {
     const readsAfterScan = page.screenReads
     const scrollsAfterScan = page.scrollCalls
 
-    await domain.readPage(1, { cursor: first.nextCursor, maxChars: 60 }, null)
+    await domain.readPage(1, { cursor: first.nextCursor!, maxChars: 60 }, null)
 
     expect(page.screenReads).toBe(readsAfterScan)
     expect(page.scrollCalls).toBe(scrollsAfterScan)
@@ -576,7 +576,7 @@ describe('read_page 观察缓存与游标', () => {
     const { domain } = createReadPageHarness(page)
 
     const first = await domain.readPage(1, { maxChars: 60 }, null)
-    await expect(domain.readPage(2, { cursor: first.nextCursor }, null)).rejects.toMatchObject({
+    await expect(domain.readPage(2, { cursor: first.nextCursor! }, null)).rejects.toMatchObject({
       code: 'STALE_READ_CURSOR',
     })
   })
@@ -588,7 +588,7 @@ describe('read_page 观察缓存与游标', () => {
     const first = await domain.readPage(1, { maxChars: 60 }, null)
     state.targeting.pageEpochs.set(1, 2)
 
-    await expect(domain.readPage(1, { cursor: first.nextCursor }, null)).rejects.toMatchObject({
+    await expect(domain.readPage(1, { cursor: first.nextCursor! }, null)).rejects.toMatchObject({
       code: 'STALE_READ_CURSOR',
     })
   })
@@ -600,7 +600,7 @@ describe('read_page 观察缓存与游标', () => {
     const first = await domain.readPage(1, { maxChars: 60 }, null)
     page.url = 'https://example.com/changed'
 
-    await expect(domain.readPage(1, { cursor: first.nextCursor }, null)).rejects.toMatchObject({
+    await expect(domain.readPage(1, { cursor: first.nextCursor! }, null)).rejects.toMatchObject({
       code: 'STALE_READ_CURSOR',
     })
   })
@@ -626,7 +626,7 @@ describe('read_page 观察缓存与游标', () => {
       await domain.readPage(1, { maxChars: 60 }, null)
     }
 
-    await expect(domain.readPage(1, { cursor: first.nextCursor }, null)).rejects.toMatchObject({
+    await expect(domain.readPage(1, { cursor: first.nextCursor! }, null)).rejects.toMatchObject({
       code: 'STALE_READ_CURSOR',
     })
   })

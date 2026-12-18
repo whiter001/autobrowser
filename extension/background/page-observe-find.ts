@@ -98,7 +98,7 @@ function normalizeWithinLayers(value: FindSemanticTargetOptions['within']): stri
   return layers
 }
 
-const WITHIN_SUGGESTED_ACTIONS: Record<string, string> = {
+const WITHIN_SUGGESTED_ACTIONS = {
   WITHIN_SCOPE_NOT_FOUND:
     'The --within layer matched nothing. Check details.layer/details.selector, and confirm the container is rendered inside the previous layer before retrying.',
   WITHIN_SCOPE_AMBIGUOUS:

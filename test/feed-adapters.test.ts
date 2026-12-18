@@ -69,7 +69,7 @@ class FakeElement implements FeedDomNode {
   }
 
   getAttribute(name: string): string | null {
-    return name in this.attrs ? this.attrs[name] : null
+    return this.attrs[name] ?? null
   }
 
   descendants(): FakeElement[] {

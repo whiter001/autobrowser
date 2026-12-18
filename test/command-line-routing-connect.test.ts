@@ -17,7 +17,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(String(result.fetchCalls[0].url)).toBe('http://127.0.0.1:57979/status')
+    expect(String(result.fetchCalls[0]!.url)).toBe('http://127.0.0.1:57979/status')
     expect(result.openCalls).toEqual([
       'chrome-extension://bfccnpkjkbhceghimfjgnkigilidldep/connect.html?token=live-token&relayPort=48011&ipcPort=48012',
     ])
@@ -277,7 +277,7 @@ describe('cli command routing', () => {
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(3)
     expect(result.spawnCalls).toHaveLength(1)
-    expect(result.spawnCalls[0].command).toBe('bun')
+    expect(result.spawnCalls[0]!.command).toBe('bun')
     expect(result.openCalls).toEqual([
       'chrome-extension://bfccnpkjkbhceghimfjgnkigilidldep/connect.html?token=live-token&relayPort=57978&ipcPort=57979',
     ])

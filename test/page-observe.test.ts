@@ -162,7 +162,7 @@ function createObserveForScreenshot(
   evaluateValue: unknown,
   debuggerCalls: Array<{
     method: string
-    params?: Record<string, unknown>
+    params?: Record<string, unknown> | undefined
   }>,
   expressions: string[] = [],
   options: {
@@ -215,7 +215,8 @@ function createObserveForScreenshot(
 
 describe('page observe element screenshot', () => {
   test('scrolls, waits for frames and lazy images before measuring the element rect', async () => {
-    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
+    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> =
+      []
     const expressions: string[] = []
     const pageObserve = createObserveForScreenshot(
       { x: 10.4, y: 20.2, width: 100, height: 50 },
@@ -246,7 +247,8 @@ describe('page observe element screenshot', () => {
   })
 
   test('captures an element clip in document coordinates after scrolling', async () => {
-    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
+    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> =
+      []
     const pageObserve = createObserveForScreenshot(
       { x: 10.4, y: 20.2, width: 100, height: 50 },
       debuggerCalls,
@@ -274,7 +276,8 @@ describe('page observe element screenshot', () => {
   })
 
   test('adds the main page scroll only once for an element inside a frame', async () => {
-    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
+    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> =
+      []
     const evaluateOptions: Array<Record<string, unknown> | undefined> = []
     const pageObserve = createObserveForScreenshot(
       { x: 10.4, y: 20.2, width: 100, height: 50 },
@@ -301,7 +304,8 @@ describe('page observe element screenshot', () => {
   })
 
   test('adds the main page scroll to a frame clip', async () => {
-    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
+    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> =
+      []
     const pageObserve = createObserveForScreenshot(null, debuggerCalls, [], {
       mainScroll: { x: 5, y: 900 },
       frameTarget: { left: 40, top: 120, width: 300, height: 200 },
@@ -318,7 +322,8 @@ describe('page observe element screenshot', () => {
   })
 
   test('never overrides the device metrics on the screenshot path', async () => {
-    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
+    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> =
+      []
     const pageObserve = createObserveForScreenshot(
       { x: 0, y: 0, width: 10, height: 10 },
       debuggerCalls,
@@ -337,7 +342,8 @@ describe('page observe element screenshot', () => {
   })
 
   test('does not clean up device metrics when CDP screenshot rejects', async () => {
-    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
+    const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> =
+      []
     const pageObserve = createObserveForScreenshot(
       { x: 0, y: 0, width: 10, height: 10 },
       debuggerCalls,
@@ -1061,8 +1067,11 @@ describe('page observe semantic find', () => {
 
 class MockRefNode {
   private readonly attributes = new Map<string, string>()
+  readonly id: string
 
-  constructor(private readonly id: string) {}
+  constructor(id: string) {
+    this.id = id
+  }
 
   getAttribute(name: string): string | null {
     return this.attributes.get(name) ?? null
@@ -1338,7 +1347,10 @@ class ObserveNode {
   /** 显式 tree scope；缺省按 ownerDocument 判定，影子树节点天然落在各自 shadow root */
   treeScope: ObserveDocument | null = null
   reads = new Map<string, number>()
-  constructor(public tagName = 'BUTTON') {}
+  tagName: string
+  constructor(tagName = 'BUTTON') {
+    this.tagName = tagName
+  }
   checkVisibility() {
     if (this.hidden) return false
     return !(
@@ -1418,7 +1430,9 @@ class ObserveDocument {
   defaultView = {
     getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
   }
-  constructor(public nodes: ObserveNode[] = []) {
+  nodes: ObserveNode[]
+  constructor(nodes: ObserveNode[] = []) {
+    this.nodes = nodes
     this.attach()
   }
   attach() {
@@ -2325,7 +2339,7 @@ interface ProjectedSnapshotFrame {
 }
 
 interface ProjectedSnapshotHeading {
-  ref?: string | null
+  ref?: string | null | undefined
   tag?: string
   text?: string
   id?: string | null
@@ -2380,7 +2394,7 @@ describe('snapshot concise projection', () => {
     expect(result).not.toHaveProperty('buttons')
     expect(result.title).toBe('')
     expect(result.pageEpoch).toBe(1)
-    expect(Object.keys(result.elements[0]).sort()).toEqual(
+    expect(Object.keys(result.elements[0]!).sort()).toEqual(
       [
         'checked',
         'disabled',
@@ -2399,7 +2413,7 @@ describe('snapshot concise projection', () => {
     expect(result.frames[0]).not.toHaveProperty('width')
     expect(result.frames[0]).toMatchObject({ src: '/frame' })
     expect(result.headings[0]).toEqual({
-      ref: result.headings[0].ref,
+      ref: result.headings[0]!.ref,
       tag: 'H2',
       text: 'Section title',
     })
@@ -2465,7 +2479,7 @@ describe('snapshot concise projection', () => {
 
     expect(result.text).toBe('Full page text body')
     expect(result.buttons).toHaveLength(1)
-    expect(result.elements[0].text).toBe('Save')
+    expect(result.elements[0]!.text).toBe('Save')
     expect(result.elements[0]).toHaveProperty('x')
     expect(result.frames[0]).toHaveProperty('width')
     expect(result.headings[0]).toHaveProperty('id', 'heading-id')

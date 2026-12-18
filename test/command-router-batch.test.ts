@@ -262,9 +262,8 @@ describe('command router batch handling', () => {
       },
     })
 
-    const [failedStep] = (
-      result as { steps: Array<{ response: { ok: boolean; error?: unknown } }> }
-    ).steps
+    const failedStep = (result as { steps: Array<{ response: { ok: boolean; error?: unknown } }> })
+      .steps[0]!
     expect(failedStep.response).toEqual({
       ok: false,
       error: {

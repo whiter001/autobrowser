@@ -127,7 +127,7 @@ function chunkedResponse(
   })
   return new Response(body, {
     status: options.status ?? 200,
-    headers: options.headers,
+    ...(options.headers === undefined ? {} : { headers: options.headers }),
   })
 }
 
@@ -229,7 +229,7 @@ describe('PDF 文本抽取（MAIN world 函数）', () => {
 describe('原始 PDF 字节回退（MAIN world 函数）', () => {
   test('按登录态 fetch 原始字节并逐页抽取', async () => {
     const fake = createFakePdfLib({ pages: [['Hello'], ['World']] })
-    const requests: Array<{ url: string; init?: RequestInit }> = []
+    const requests: Array<{ url: string; init?: RequestInit | undefined }> = []
     const result = await withGlobals(
       {
         viewer: undefined,
@@ -594,7 +594,7 @@ describe('read_page 的 PDF 读取', () => {
     expect(first.nextCursor).toBeTruthy()
     expect(first.text.length).toBe(20)
 
-    const second = await domain.readPage(1, { cursor: first.nextCursor, maxChars: 100 }, null)
+    const second = await domain.readPage(1, { cursor: first.nextCursor!, maxChars: 100 }, null)
     expect(first.text + second.text).toBe('[page 1/2]\n0123456789\n[page 2/2]\nabcdefghij\n')
     expect(second.totalChars).toBe(first.totalChars)
     expect(second.truncated).toBe(false)

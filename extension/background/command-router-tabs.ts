@@ -29,7 +29,7 @@ interface TabsCommandDependencies {
   extensionControl: ExtensionControlDomain
   listTabs: () => Promise<TabSummary[]>
   getTargetTab: GetTargetTab
-  createTab?: (url: string) => Promise<chrome.tabs.Tab | undefined>
+  createTab?: ((url: string) => Promise<chrome.tabs.Tab | undefined>) | undefined
   workspaceManager: ReturnType<typeof createWorkspaceManager>
   /** 命令队列：供 command list/reset 查询与重置 */
   commandQueue: CommandQueue
@@ -61,7 +61,8 @@ export function createTabsCommandHandler({
 
   async function presentTab(tab: chrome.tabs.Tab, detailed = false): Promise<TabSummary> {
     const [decorated] = await workspaceManager.decorateTabs([toTabSummary(state, tab)], detailed)
-    return decorated
+    // decorateTabs 按输入一对一回填，单个输入必有结果
+    return decorated!
   }
 
   async function selectTab(tabHandle: TabInput, workspace: string | null) {

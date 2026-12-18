@@ -52,7 +52,7 @@ function parseFeedArgs(rest: string[]): {
   let stallRounds = 3
 
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
 
     if (value === '--selector') {
       const rawSelector = rest[index + 1]
@@ -183,7 +183,7 @@ function parseSnapshotFieldSelectors(rest: string[]): {
   let outputPath: string | null = null
 
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
 
     if (value === '--field') {
       const rawField = rest[index + 1]
@@ -219,13 +219,13 @@ function parseSnapshotFieldSelectors(rest: string[]): {
 // 从 eval 参数里抽走执行选项，其余原样交给 resolveEvalScript 当脚本内容
 function extractEvalOptions(rest: string[]): {
   scriptRest: string[]
-  timeoutMs?: number
-  element?: string
-  maxResultBytes?: number
-  outputPath?: string
-  evalArgs?: Record<string, unknown>
-  offset?: number
-  limit?: number
+  timeoutMs?: number | undefined
+  element?: string | undefined
+  maxResultBytes?: number | undefined
+  outputPath?: string | undefined
+  evalArgs?: Record<string, unknown> | undefined
+  offset?: number | undefined
+  limit?: number | undefined
 } {
   const scriptRest: string[] = []
   let timeoutMs: number | undefined
@@ -251,7 +251,7 @@ function extractEvalOptions(rest: string[]): {
   }
 
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
     // --timeout 是 --timeout-ms 的兼容别名；重复出现（同名或跨名）按用法错误拒绝，
     // 避免脚本里两个超时互相覆盖却静默生效。
     if (value === '--timeout-ms' || value === '--timeout') {
@@ -403,7 +403,7 @@ async function handleRun(rest: string[], context: CommandContext): Promise<numbe
   let filePath: string | null = null
   let timeoutMs: number | undefined
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
     // --timeout 是 --timeout-ms 的兼容别名，重复使用同样视为参数冲突
     if (value === '--timeout-ms' || value === '--timeout') {
       if (timeoutMs !== undefined) {

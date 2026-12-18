@@ -123,7 +123,7 @@ describe('paginateList', () => {
     const withInserted = [{ id: 0 }, ...initial]
     const second = paginateList(withInserted, 0, undefined, {
       ...options,
-      cursor: first.pagination.nextCursor,
+      cursor: first.pagination.nextCursor!,
     })
 
     expect(second.items.map((item) => item.id)).toEqual(
@@ -145,7 +145,7 @@ describe('paginateList', () => {
         paginateList(records, 0, undefined, {
           ...options,
           queryKey: 'two',
-          cursor: first.pagination.nextCursor,
+          cursor: first.pagination.nextCursor!,
         }),
       'INVALID_CURSOR',
     )
@@ -153,7 +153,7 @@ describe('paginateList', () => {
       () =>
         paginateList([{ id: 'b' }], 0, undefined, {
           ...options,
-          cursor: first.pagination.nextCursor,
+          cursor: first.pagination.nextCursor!,
         }),
       'STALE_CURSOR',
     )

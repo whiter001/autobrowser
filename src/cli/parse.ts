@@ -203,7 +203,7 @@ function parsePaginationOption(
 export function parseNetworkRequestsArgs(rest: string[]): Record<string, unknown> {
   const result: Record<string, unknown> & PaginationFields = {}
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
     if (value === '--filter') {
       const filterValue = rest[index + 1]
       if (filterValue === undefined) {
@@ -307,7 +307,7 @@ export function parseNetworkHarStartArgs(rest: string[]): NetworkHarStartArgs {
   }
 
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
 
     if (value === '--har-unlimited') {
       result.maxRequests = null
@@ -367,7 +367,7 @@ export function parseNetworkRouteArgs(rest: string[]): NetworkRouteArgs {
   }
 
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
     if (value === '--abort') {
       result.abort = true
       continue
@@ -506,7 +506,7 @@ export function parseConsoleArgs(rest: string[]): {
   let allEpochs = false
 
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
 
     // list 是默认子命令：显式写出来应与省略等价，而不是被当成多余参数。
     if ((value === 'list' || value === 'clear') && index === 0) {
@@ -583,14 +583,15 @@ export function parsePaginationArgs(rest: string[]): {
 } {
   const result: ReturnType<typeof parsePaginationArgs> = {}
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
     if (parsePaginationOption(result, value, rest[index + 1])) {
       index += 1
       continue
     }
     if (value === '--cursor') {
-      result.cursor = rest[++index]
-      if (!result.cursor) throw new Error('missing cursor value')
+      const cursor = rest[++index]
+      if (!cursor) throw new Error('missing cursor value')
+      result.cursor = cursor
       continue
     }
     throw new Error(`unsupported list option: ${value}${optionHintSuffix(value, CONSOLE_OPTIONS)}`)
@@ -626,7 +627,7 @@ interface CommandListArgs {
 export function parseCommandListArgs(rest: string[]): CommandListArgs {
   const result: CommandListArgs = {}
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
     if (value === '--sort') {
       const sortValue = rest[index + 1]
       if (sortValue === undefined) throw new Error('missing sort value')
@@ -656,8 +657,9 @@ export function parseCommandListArgs(rest: string[]): CommandListArgs {
       continue
     }
     if (value === '--cursor') {
-      result.cursor = rest[++index]
-      if (!result.cursor) throw new Error('missing cursor value')
+      const cursor = rest[++index]
+      if (!cursor) throw new Error('missing cursor value')
+      result.cursor = cursor
       continue
     }
     if (value.startsWith('--')) {
@@ -685,7 +687,7 @@ export function parseWaitArgs(rest: string[]): WaitArgs {
   }
 
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
 
     if (value === '--timeout-ms' || value === '--timeout') {
       const rawTimeout = rest[index + 1]
@@ -784,7 +786,8 @@ export function parseWaitArgs(rest: string[]): WaitArgs {
   }
 
   if (!waitArgs.type && positionals.length > 0) {
-    const [first, second] = positionals
+    const first = positionals[0]!
+    const second = positionals[1]
 
     if (first === 'selector') {
       waitArgs.type = 'selector'
@@ -818,15 +821,15 @@ export function parseWaitArgs(rest: string[]): WaitArgs {
   }
 
   if (waitArgs.type === 'selector' && !waitArgs.selector && positionals.length > 0) {
-    waitArgs.selector = positionals[0]
+    waitArgs.selector = positionals[0]!
   }
 
   if (waitArgs.type === 'url' && !waitArgs.url && positionals.length > 0) {
-    waitArgs.url = positionals[0]
+    waitArgs.url = positionals[0]!
   }
 
   if (waitArgs.type === 'text' && !waitArgs.text && positionals.length > 0) {
-    waitArgs.text = positionals[0]
+    waitArgs.text = positionals[0]!
   }
 
   // --gone 只适用于文本等待（对齐 Playwright textGone），其它类型给了属于误用
@@ -894,7 +897,7 @@ export function parseFindArgs(rest: string[]): FindArgs {
   const positionals: string[] = []
 
   for (let index = 2; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
 
     if (value === '--name') {
       const rawName = rest[index + 1]
@@ -969,7 +972,7 @@ export function parseFindArgs(rest: string[]): FindArgs {
     return findArgs
   }
 
-  const action = positionals[0]
+  const action = positionals[0]!
   if (!FIND_ACTIONS.has(action)) {
     throw new Error(`unsupported find action: ${action}`)
   }
@@ -1008,7 +1011,7 @@ export function parseScreenshotArgs(rest: string[]): ScreenshotArgs {
   }
 
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
 
     if (value === '--full') {
       screenshotArgs.full = true
@@ -1112,7 +1115,7 @@ export function parseSnapshotArgs(rest: string[]): SnapshotArgs {
   let limit: number | undefined
 
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
 
     if (value === '--limit') {
       // 上限与扩展侧 AGENT_SNAPSHOT_MAX_ELEMENTS 对齐，避免 CLI 先接受再被扩展静默收缩
@@ -1202,7 +1205,7 @@ export function parseSearchArgs(rest: string[], defaultLimit = 20): SearchArgs {
   let startLine: number | undefined
 
   for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]
+    const value = rest[index]!
 
     if (value === '--context') {
       const rawContext = rest[index + 1]

@@ -39,7 +39,7 @@ interface FakeDownloader {
     outputPath: string,
     timeoutMs?: number,
   ) => Promise<BrowserDownloadResult>
-  calls: Array<{ url: string; outputPath: string; timeoutMs?: number }>
+  calls: Array<{ url: string; outputPath: string; timeoutMs?: number | undefined }>
   concurrent: number
   maxConcurrent: number
 }

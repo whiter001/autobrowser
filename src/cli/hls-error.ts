@@ -1,9 +1,9 @@
 export class HlsDownloadError extends Error {
-  constructor(
-    message: string,
-    readonly detail?: string,
-  ) {
+  readonly detail?: string | undefined
+
+  constructor(message: string, detail?: string) {
     super(message)
     this.name = 'HlsDownloadError'
+    this.detail = detail
   }
 }

@@ -121,7 +121,11 @@ export function createMinimalRouter(overrides?: {
     set: (items: Record<string, unknown>) => Promise<void>
   }
 }) {
-  const cdpCalls: Array<{ tabId: number; method: string; params?: Record<string, unknown> }> = []
+  const cdpCalls: Array<{
+    tabId: number
+    method: string
+    params?: Record<string, unknown> | undefined
+  }> = []
   const snapshotCalls: Array<{ tabId: unknown; frameSelector: unknown; options?: unknown }> = []
   const feedCalls: Array<{
     tabId: unknown
@@ -139,7 +143,7 @@ export function createMinimalRouter(overrides?: {
   const evalCalls: Array<{
     tabId: unknown
     script: unknown
-    maxResultBytes?: number
+    maxResultBytes?: number | undefined
     options?: unknown
   }> = []
   const cookieGetCalls: Array<{ tabId: unknown; filters: unknown }> = []
@@ -158,7 +162,10 @@ export function createMinimalRouter(overrides?: {
   const tracingCalls: Array<{ action: string; tabId: unknown }> = []
   const videoCalls: Array<{ action: string; args: unknown[] }> = []
   const webmcpCalls: Array<{ action: string; args: unknown[] }> = []
-  const addScriptCalls: Array<{ source: string; options?: Record<string, unknown> }> = []
+  const addScriptCalls: Array<{
+    source: string
+    options?: Record<string, unknown> | undefined
+  }> = []
   const extensionEnabledCalls: Array<{ extensionId: string; enabled: boolean }> = []
 
   const state = stub<ExtensionState>({
@@ -540,12 +547,16 @@ export function createMinimalRouter(overrides?: {
       getTargetTab: stub<Parameters<typeof createCommandRouter>[0]['getTargetTab']>(
         overrides?.getTargetTab ?? (async () => ({ id: 1 })),
       ),
-      createTab: overrides?.createTab
-        ? stub<NonNullable<Parameters<typeof createCommandRouter>[0]['createTab']>>(
-            overrides.createTab,
-          )
-        : undefined,
-      commandQueueStorage: overrides?.commandQueueStorage,
+      ...(overrides?.createTab
+        ? {
+            createTab: stub<NonNullable<Parameters<typeof createCommandRouter>[0]['createTab']>>(
+              overrides.createTab,
+            ),
+          }
+        : {}),
+      ...(overrides?.commandQueueStorage
+        ? { commandQueueStorage: overrides.commandQueueStorage }
+        : {}),
       sendDebuggerCommand: stub<SendDebuggerCommand>(
         async (tabId: number, method: string, params?: Record<string, unknown>) => {
           cdpCalls.push({ tabId, method, params })
@@ -909,7 +920,7 @@ describe('command router script management', () => {
 
     // tN 句柄先被解析成 tabId（9），再由 getTargetTab 拿真实 tab（mock 返回 7）
     expect(resolved).toEqual([9])
-    expect(addScriptCalls[0].options).toEqual({ targetTabId: 7 })
+    expect(addScriptCalls[0]!.options).toEqual({ targetTabId: 7 })
   })
 
   test('keeps script list and remove target-less', async () => {
@@ -990,7 +1001,7 @@ describe('command router playwright parity commands', () => {
     })
 
     expect(screenshotCalls).toHaveLength(1)
-    expect(screenshotCalls[0].options).toMatchObject({
+    expect(screenshotCalls[0]!.options).toMatchObject({
       full: false,
       annotate: false,
       element: '#card',

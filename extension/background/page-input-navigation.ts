@@ -48,9 +48,9 @@ function isRelayDeadlineStop(error: unknown, context?: CommandExecutionContext):
 }
 
 interface WaitForPageSettledOptions {
-  timeoutMs?: number
-  waitUntil?: string
-  domQuietMs?: number
+  timeoutMs?: number | undefined
+  waitUntil?: string | undefined
+  domQuietMs?: number | undefined
 }
 
 /**
@@ -62,7 +62,7 @@ interface WaitForPageSettledOptions {
  *   再只在 commit/settle 之间按比例缩放，保证 prepare+commit+settle+reserve 不越界
  */
 export function resolveNavigationBudgets(
-  options: { timeoutMs?: number; settleTimeoutMs?: number },
+  options: { timeoutMs?: number | undefined; settleTimeoutMs?: number | undefined },
   waitUntil = 'domquiet',
   context?: CommandExecutionContext,
 ): {
@@ -186,7 +186,9 @@ export function createNavigationCommands(pageContext: PageInputContext) {
 
   async function waitForPageSettled(
     tabId: number,
-    options: WaitForPageSettledOptions & { commandContext?: CommandExecutionContext } = {},
+    options: WaitForPageSettledOptions & {
+      commandContext?: CommandExecutionContext | undefined
+    } = {},
   ): Promise<{ settled: boolean; settleReason?: string; settledInMs?: number }> {
     const timeoutMs = options.timeoutMs ?? DEFAULT_NAVIGATION_SETTLE_TIMEOUT_MS
     const waitUntil = options.waitUntil || 'domquiet'
@@ -208,7 +210,9 @@ export function createNavigationCommands(pageContext: PageInputContext) {
             withHardDeadline(
               evaluateInTabContextBase<string>(tabId, 'document.readyState', {
                 timeoutMs: 2000,
-                commandContext: options.commandContext,
+                ...(options.commandContext !== undefined
+                  ? { commandContext: options.commandContext }
+                  : {}),
               }),
               Math.min(READY_STATE_PROBE_HARD_TIMEOUT_MS, Math.max(1, remaining())),
               'document.readyState probe',
@@ -264,7 +268,9 @@ export function createNavigationCommands(pageContext: PageInputContext) {
               buildMutationQuietExpression(action),
               {
                 timeoutMs: Math.min(2000, Math.max(1, remaining() + 500)),
-                commandContext: options.commandContext,
+                ...(options.commandContext !== undefined
+                  ? { commandContext: options.commandContext }
+                  : {}),
               },
             ),
             options.commandContext,
@@ -490,7 +496,9 @@ export function createNavigationCommands(pageContext: PageInputContext) {
   /** 等页面稳定；relay deadline 降级为 unsettled，并标记给调用方跳过后置取消检查。 */
   async function awaitPageSettled(
     tabId: number,
-    options: WaitForPageSettledOptions & { commandContext?: CommandExecutionContext },
+    options: WaitForPageSettledOptions & {
+      commandContext?: CommandExecutionContext | undefined
+    },
     context: CommandExecutionContext | undefined,
   ): Promise<{
     settle: Awaited<ReturnType<typeof waitForPageSettled>>
@@ -556,7 +564,7 @@ export function createNavigationCommands(pageContext: PageInputContext) {
   function navigationObservation(
     tabId: number,
     baselineEpoch: number,
-    observed: { url?: string; title?: string } | null,
+    observed: { url?: string | undefined; title?: string | undefined } | null,
   ) {
     return {
       observedUrl: observed?.url || null,
@@ -570,12 +578,12 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     tabId: TabInput,
     url: string,
     options: {
-      timeoutMs?: number
-      wait?: boolean
-      waitUntil?: string
-      settleTimeoutMs?: number
-      domQuietMs?: number
-      commandContext?: CommandExecutionContext
+      timeoutMs?: number | undefined
+      wait?: boolean | undefined
+      waitUntil?: string | undefined
+      settleTimeoutMs?: number | undefined
+      domQuietMs?: number | undefined
+      commandContext?: CommandExecutionContext | undefined
     } = {},
   ): Promise<Record<string, unknown>> {
     const context = options.commandContext
@@ -815,9 +823,9 @@ export function createNavigationCommands(pageContext: PageInputContext) {
   async function reloadPage(
     tabId: TabInput,
     options: {
-      timeoutMs?: number
-      waitUntil?: string
-      commandContext?: CommandExecutionContext
+      timeoutMs?: number | undefined
+      waitUntil?: string | undefined
+      commandContext?: CommandExecutionContext | undefined
     } = {},
   ): Promise<Record<string, unknown>> {
     const context = options.commandContext

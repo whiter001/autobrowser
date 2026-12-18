@@ -179,8 +179,8 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body?.command).toBe('batch')
-    expect(result.fetchCalls[0].body?.args?.steps).toEqual([
+    expect(result.fetchCalls[0]!.body?.command).toBe('batch')
+    expect(result.fetchCalls[0]!.body?.args?.steps).toEqual([
       expectedRequestStep('snapshot', {}),
       expectedRequestStep('goto', { url: 'https://example.com' }),
     ])
@@ -253,7 +253,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body?.args?.steps).toEqual([
+    expect(result.fetchCalls[0]!.body?.args?.steps).toEqual([
       expectedRequestStep('screenshot', {
         full: true,
         annotate: true,
@@ -665,7 +665,7 @@ describe('cli command routing', () => {
 
     expect(result.exitCode).toBe(1)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body?.command).toBe('batch')
+    expect(result.fetchCalls[0]!.body?.command).toBe('batch')
     expect(JSON.parse(result.stdout)).toMatchObject({
       ok: false,
       error: {

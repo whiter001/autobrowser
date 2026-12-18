@@ -64,13 +64,16 @@ export function createNetworkCommandHandler({ state, network }: NetworkCommandDe
         return network.listRoutes(pageIdx, pageSize, limit, cursor)
       }
       const removeHeaders = readStringArrayArg(args, 'removeHeaders')
+      const status = typeof args.status === 'number' ? args.status : undefined
+      const contentType = readOptionalStringArg(args, 'contentType')
+      const headers = readObjectArg(args, 'headers') as Record<string, string> | undefined
       return await network.routeRequest(tabId, url, {
         abort: args.abort === true,
         body: args.body,
-        status: typeof args.status === 'number' ? args.status : undefined,
-        contentType: readOptionalStringArg(args, 'contentType'),
-        headers: readObjectArg(args, 'headers') as Record<string, string> | undefined,
-        removeHeaders: removeHeaders.length > 0 ? removeHeaders : undefined,
+        ...(status !== undefined ? { status } : {}),
+        ...(contentType !== undefined ? { contentType } : {}),
+        ...(headers !== undefined ? { headers } : {}),
+        ...(removeHeaders.length > 0 ? { removeHeaders } : {}),
       })
     }
     if (action === 'unroute') {
@@ -103,23 +106,29 @@ export function createNetworkCommandHandler({ state, network }: NetworkCommandDe
     }
     if (action === 'har') {
       if (subaction === 'start') {
+        const maxRequests =
+          typeof args.maxRequests === 'number' || args.maxRequests === null
+            ? (args.maxRequests as number | null)
+            : undefined
+        const maxBodyBytes =
+          typeof args.maxBodyBytes === 'number' || args.maxBodyBytes === null
+            ? (args.maxBodyBytes as number | null)
+            : undefined
+        const includePattern = readOptionalStringArg(args, 'includePattern')
+        const excludePattern = readOptionalStringArg(args, 'excludePattern')
         return await network.startHar(tabId, {
-          maxRequests:
-            typeof args.maxRequests === 'number' || args.maxRequests === null
-              ? (args.maxRequests as number | null)
-              : undefined,
-          maxBodyBytes:
-            typeof args.maxBodyBytes === 'number' || args.maxBodyBytes === null
-              ? (args.maxBodyBytes as number | null)
-              : undefined,
-          includePattern: readOptionalStringArg(args, 'includePattern'),
-          excludePattern: readOptionalStringArg(args, 'excludePattern'),
+          ...(maxRequests !== undefined ? { maxRequests } : {}),
+          ...(maxBodyBytes !== undefined ? { maxBodyBytes } : {}),
+          ...(includePattern !== undefined ? { includePattern } : {}),
+          ...(excludePattern !== undefined ? { excludePattern } : {}),
         })
       }
       if (subaction === 'stop') {
+        const captureId = typeof args.captureId === 'string' ? args.captureId : undefined
+        const includeUrls = typeof args.includeUrls === 'boolean' ? args.includeUrls : undefined
         return await network.stopHar({
-          captureId: typeof args.captureId === 'string' ? args.captureId : undefined,
-          includeUrls: typeof args.includeUrls === 'boolean' ? args.includeUrls : undefined,
+          ...(captureId !== undefined ? { captureId } : {}),
+          ...(includeUrls !== undefined ? { includeUrls } : {}),
         })
       }
       if (subaction === 'status') {

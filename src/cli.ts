@@ -53,7 +53,8 @@ function addCommandOptionHint(error: unknown, command: string, rest: string[]): 
   if (!(error instanceof Error) || error.message.includes('did you mean')) return error
   const match = /^(?:unsupported .*option|unexpected .*argument).*:\s*(--\S+)/.exec(error.message)
   if (!match) return error
-  const suffix = optionHintSuffix(match[1], getCommandOptionCandidates([command, ...rest]))
+  // 正则命中即保证捕获组存在
+  const suffix = optionHintSuffix(match[1]!, getCommandOptionCandidates([command, ...rest]))
   if (suffix) error.message += suffix
   return error
 }
@@ -124,7 +125,8 @@ async function runMain(
   const { requestCommand, openConnectFlow, getCommandStatus, getCdpUrl, resolveCommandToken } = flow
   let lastResponseFailed = false
   const writeResult = (payload: CommandResultPayload): void => {
-    const presented = presentCommandResponse(command, payload, flags.responseFormat)
+    // 下方 !command 的提前返回保证调用 writeResult 时 command 必已确定
+    const presented = presentCommandResponse(command!, payload, flags.responseFormat)
     baseWriteResult(presented as CommandResultPayload, {
       json: flags.json,
       responseFormat: flags.responseFormat,

@@ -77,10 +77,10 @@ function resolveOutputPath(sourceUrl: string, outputPath: string | null, outputD
 }
 
 interface MediaScopeOptions {
-  selector?: string
-  includeBackground?: boolean
-  mediaEpoch?: number
-  waitFor?: string
+  selector?: string | undefined
+  includeBackground?: boolean | undefined
+  mediaEpoch?: number | undefined
+  waitFor?: string | undefined
 }
 
 function validateMediaResponse(result: Record<string, unknown>, options: MediaScopeOptions) {
@@ -165,7 +165,7 @@ async function handleDownload(rest: string[], context: CommandContext): Promise<
 
   try {
     for (let index = 0; index < rest.length; index += 1) {
-      const value = rest[index]
+      const value = rest[index]!
       if (
         [
           '--media',
@@ -174,10 +174,10 @@ async function handleDownload(rest: string[], context: CommandContext): Promise<
           '--media-epoch',
           '--timeout-ms',
           '--dedupe-by-content',
-        ].includes(value!)
+        ].includes(value)
       ) {
-        if (retryOptionsSeen.has(value!)) throw new Error(`duplicate option: ${value}`)
-        retryOptionsSeen.add(value!)
+        if (retryOptionsSeen.has(value)) throw new Error(`duplicate option: ${value}`)
+        retryOptionsSeen.add(value)
       }
       if (value === '--selector') {
         const next = rest[++index]

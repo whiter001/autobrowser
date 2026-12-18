@@ -19,7 +19,9 @@ interface SearchQuerySpec {
 export function parseSearchQueryRegex(query: string): SearchQuerySpec {
   const literalMatch = /^\/(.+)\/([a-zA-Z]*)$/.exec(query)
   if (literalMatch) {
-    const [, pattern, rawFlags] = literalMatch
+    // 正则命中即保证两个捕获组都存在
+    const pattern = literalMatch[1]!
+    const rawFlags = literalMatch[2]!
     const flags = rawFlags.replace(/g/g, '')
     try {
       return {

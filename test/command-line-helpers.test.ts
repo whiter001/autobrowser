@@ -344,7 +344,7 @@ describe('cli helpers', () => {
     ])
 
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'eval',
       args: { script, timeoutMs: 5000, maxResultBytes: 1024, responseFormat: 'concise' },
     })
@@ -359,7 +359,7 @@ describe('cli helpers', () => {
     const script = 'document.title'
     const aliased = await runCli(['eval', '--expr', script, '--timeout', '4500'])
     expect(aliased.exitCode).toBe(0)
-    expect(aliased.fetchCalls[0].body?.args).toMatchObject({ timeoutMs: 4500 })
+    expect(aliased.fetchCalls[0]!.body?.args).toMatchObject({ timeoutMs: 4500 })
 
     for (const timeoutArgs of [
       ['--timeout-ms', '4500', '--timeout', '5000'],
@@ -389,7 +389,7 @@ describe('cli helpers', () => {
     ])
 
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'eval',
       args: {
         script,
@@ -403,7 +403,7 @@ describe('cli helpers', () => {
     const script = 'args'
     const result = await runCli(['eval', '--expr', script, '--args-json', '{"keyword":"shoes"}'])
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body?.args).toMatchObject({ args: { keyword: 'shoes' } })
+    expect(result.fetchCalls[0]!.body?.args).toMatchObject({ args: { keyword: 'shoes' } })
 
     for (const argv of [
       ['--arg', 'keyword=shoes', '--args-json', '{"keyword":"other"}'],
@@ -443,7 +443,7 @@ describe('cli helpers', () => {
     const script = 'document.body.innerText'
     const result = await runCli(['eval', '--expr', script, '--offset', '10', '--limit', '50'])
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body?.args).toMatchObject({ offset: 10, limit: 50 })
+    expect(result.fetchCalls[0]!.body?.args).toMatchObject({ offset: 10, limit: 50 })
 
     for (const [argv, message] of [
       [['--offset', '-1'], 'expected >= 0'],
@@ -474,7 +474,7 @@ describe('cli helpers', () => {
 
     expect(result.exitCode).toBe(0)
     // output 是客户端侧落盘选项，不发给 relay；未显式指定格式时按 detailed 执行
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'eval',
       args: { script, responseFormat: 'detailed' },
     })
@@ -543,7 +543,7 @@ describe('cli helpers', () => {
     )
 
     // 显式 concise 不被 --output 改写，扩展仍按 32KiB 拒绝
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'eval',
       args: { script: 'document.body.innerText', responseFormat: 'concise' },
     })
@@ -563,7 +563,7 @@ describe('cli helpers', () => {
       ['eval', '--expr', 'value', '--output', outputPath, '--max-result-bytes', '1024'],
       { ok: true, result: { value: 1 } },
     )
-    expect(explicit.fetchCalls[0].body?.args).toEqual({
+    expect(explicit.fetchCalls[0]!.body?.args).toEqual({
       script: 'value',
       maxResultBytes: 1024,
       responseFormat: 'detailed',
@@ -584,7 +584,7 @@ describe('cli helpers', () => {
       { ok: true, result: { value: 1 } },
     )
     // 上限显式给出时优先级最高；显式 concise 也保持不变
-    expect(concise.fetchCalls[0].body?.args).toEqual({
+    expect(concise.fetchCalls[0]!.body?.args).toEqual({
       script: 'value',
       maxResultBytes: 1024,
       responseFormat: 'concise',
@@ -619,14 +619,14 @@ describe('cli helpers', () => {
       '{"expression":"6 * 7","returnByValue":true}',
     ])
     expect(positional.exitCode).toBe(0)
-    expect(positional.fetchCalls[0].body).toEqual({
+    expect(positional.fetchCalls[0]!.body).toEqual({
       command: 'cdp',
       args: { method: 'Runtime.evaluate', params: { expression: '6 * 7', returnByValue: true } },
     })
 
     const flagged = await runCli(['cdp', 'Page.getLayoutMetrics', '--params', '{}'])
     expect(flagged.exitCode).toBe(0)
-    expect(flagged.fetchCalls[0].body?.args).toEqual({
+    expect(flagged.fetchCalls[0]!.body?.args).toEqual({
       method: 'Page.getLayoutMetrics',
       params: {},
     })
@@ -641,9 +641,9 @@ describe('cli helpers', () => {
 
   test('routes WebMCP discovery and object args with strict input validation', async () => {
     const listed = await runCli(['webmcp', 'list'])
-    expect(listed.fetchCalls[0].body).toEqual({ command: 'webmcp', args: { action: 'list' } })
+    expect(listed.fetchCalls[0]!.body).toEqual({ command: 'webmcp', args: { action: 'list' } })
     const called = await runCli(['webmcp', 'call', 'lookup', '--params', '{"id":42}'])
-    expect(called.fetchCalls[0].body).toEqual({
+    expect(called.fetchCalls[0]!.body).toEqual({
       command: 'webmcp',
       args: { action: 'call', name: 'lookup', args: { id: 42 } },
     })
@@ -684,26 +684,26 @@ describe('cli helpers', () => {
   test('routes numeric scroll arguments as page scrolling instead of CSS selectors', async () => {
     const pageVertical = await runCli(['scroll', '600'])
     expect(pageVertical.exitCode).toBe(0)
-    expect(pageVertical.fetchCalls[0].body).toEqual({
+    expect(pageVertical.fetchCalls[0]!.body).toEqual({
       command: 'scroll',
       args: { selector: null, deltaX: 0, deltaY: 600 },
     })
 
     const pageXY = await runCli(['scroll', '0', '1800'])
     expect(pageXY.exitCode).toBe(0)
-    expect(pageXY.fetchCalls[0].body).toEqual({
+    expect(pageXY.fetchCalls[0]!.body).toEqual({
       command: 'scroll',
       args: { selector: null, deltaX: 0, deltaY: 1800 },
     })
 
     const elementScroll = await runCli(['scroll', '#main', '0', '1800'])
-    expect(elementScroll.fetchCalls[0].body).toEqual({
+    expect(elementScroll.fetchCalls[0]!.body).toEqual({
       command: 'scroll',
       args: { selector: '#main', deltaX: 0, deltaY: 1800 },
     })
 
     const emptySelector = await runCli(['scroll', '', '0', '1800'])
-    expect(emptySelector.fetchCalls[0].body).toEqual({
+    expect(emptySelector.fetchCalls[0]!.body).toEqual({
       command: 'scroll',
       args: { selector: null, deltaX: 0, deltaY: 1800 },
     })
@@ -754,7 +754,7 @@ describe('cli helpers', () => {
       '2',
     ])
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'feed',
       args: {
         selector: 'article',
@@ -809,19 +809,19 @@ describe('cli helpers', () => {
 
   test('routes coordinate mouse commands and file/text drops', async () => {
     const move = await runCli(['mousemove', '15', '25'])
-    expect(move.fetchCalls[0].body).toEqual({ command: 'mousemove', args: { x: 15, y: 25 } })
+    expect(move.fetchCalls[0]!.body).toEqual({ command: 'mousemove', args: { x: 15, y: 25 } })
     const down = await runCli(['mousedown', 'right'])
-    expect(down.fetchCalls[0].body).toEqual({ command: 'mousedown', args: { button: 'right' } })
+    expect(down.fetchCalls[0]!.body).toEqual({ command: 'mousedown', args: { button: 'right' } })
     const wheel = await runCli(['mousewheel', '0', '100'])
-    expect(wheel.fetchCalls[0].body).toEqual({
+    expect(wheel.fetchCalls[0]!.body).toEqual({
       command: 'mousewheel',
       args: { deltaX: 0, deltaY: 100 },
     })
     const up = await runCli(['mouseup'])
-    expect(up.fetchCalls[0].body).toEqual({ command: 'mouseup', args: { button: 'left' } })
+    expect(up.fetchCalls[0]!.body).toEqual({ command: 'mouseup', args: { button: 'left' } })
 
     const textDrop = await runCli(['drop', '#target', '--data', 'text/plain=hello'])
-    expect(textDrop.fetchCalls[0].body).toEqual({
+    expect(textDrop.fetchCalls[0]!.body).toEqual({
       command: 'drop',
       args: { selector: '#target', data: { 'text/plain': 'hello' }, files: [] },
     })
@@ -829,7 +829,7 @@ describe('cli helpers', () => {
     const filePath = path.join(dir, 'note.txt')
     await writeFile(filePath, 'file contents')
     const fileDrop = await runCli(['drop', '#target', `--path=${filePath}`])
-    expect(fileDrop.fetchCalls[0].body?.args?.files).toEqual([
+    expect(fileDrop.fetchCalls[0]!.body?.args?.files).toEqual([
       {
         name: 'note.txt',
         mimeType: 'text/plain',
@@ -840,19 +840,19 @@ describe('cli helpers', () => {
 
   test('routes element eval, locator and highlight commands', async () => {
     const evalResult = await runCli(['eval', '--element', '@e1', '--expr', 'el => el.textContent'])
-    expect(evalResult.fetchCalls[0].body).toEqual({
+    expect(evalResult.fetchCalls[0]!.body).toEqual({
       command: 'eval',
       args: { script: 'el => el.textContent', element: '@e1', responseFormat: 'concise' },
     })
     const locator = await runCli(['generate-locator', '@e1'])
-    expect(locator.fetchCalls[0].body).toEqual({ command: 'locator', args: { selector: '@e1' } })
+    expect(locator.fetchCalls[0]!.body).toEqual({ command: 'locator', args: { selector: '@e1' } })
     const highlight = await runCli(['highlight', '@e1', '--style', '2px dashed red'])
-    expect(highlight.fetchCalls[0].body).toEqual({
+    expect(highlight.fetchCalls[0]!.body).toEqual({
       command: 'highlight',
       args: { selector: '@e1', style: '2px dashed red' },
     })
     const clear = await runCli(['highlight', '--hide'])
-    expect(clear.fetchCalls[0].body).toEqual({ command: 'highlight', args: { hide: true } })
+    expect(clear.fetchCalls[0]!.body).toEqual({ command: 'highlight', args: { hide: true } })
   })
 
   test('routes media features and device presets with independent resets', async () => {
@@ -868,17 +868,17 @@ describe('cli helpers', () => {
     for (const [args, expected] of cases) {
       const result = await runCli(args)
       expect(result.exitCode).toBe(0)
-      expect(result.fetchCalls[0].body).toEqual({ command: 'set', args: expected })
+      expect(result.fetchCalls[0]!.body).toEqual({ command: 'set', args: expected })
     }
   })
 
   test('routes tracing, action log and automatic snapshot controls', async () => {
     const start = await runCli(['tracing', 'start'])
-    expect(start.fetchCalls[0].body).toEqual({ command: 'tracing', args: { action: 'start' } })
+    expect(start.fetchCalls[0]!.body).toEqual({ command: 'tracing', args: { action: 'start' } })
     const actions = await runCli(['actions', 'clear'])
-    expect(actions.fetchCalls[0].body).toEqual({ command: 'actions', args: { action: 'clear' } })
+    expect(actions.fetchCalls[0]!.body).toEqual({ command: 'actions', args: { action: 'clear' } })
     const automatic = await runCli(['set', 'auto-snapshot', 'on'])
-    expect(automatic.fetchCalls[0].body).toEqual({
+    expect(automatic.fetchCalls[0]!.body).toEqual({
       command: 'set',
       args: { type: 'auto-snapshot', enabled: true },
     })
@@ -896,7 +896,7 @@ describe('cli helpers', () => {
 
   test('routes video lifecycle and writes WebM with chapter sidecar', async () => {
     const started = await runCli(['video', 'start', '--max-duration-ms', '1000'])
-    expect(started.fetchCalls[0].body).toEqual({
+    expect(started.fetchCalls[0]!.body).toEqual({
       command: 'video',
       args: { action: 'start', maxDurationMs: 1000 },
     })
@@ -909,7 +909,7 @@ describe('cli helpers', () => {
       '--duration',
       '500',
     ])
-    expect(chapter.fetchCalls[0].body?.args).toEqual({
+    expect(chapter.fetchCalls[0]!.body?.args).toEqual({
       action: 'chapter',
       title: 'One',
       description: 'Details',
@@ -923,7 +923,7 @@ describe('cli helpers', () => {
       '--highlight-style',
       '2px solid red',
     ])
-    expect(callouts.fetchCalls[0].body?.args).toEqual({
+    expect(callouts.fetchCalls[0]!.body?.args).toEqual({
       action: 'show-actions',
       durationMs: 600,
       highlightStyle: '2px solid red',
@@ -1020,7 +1020,7 @@ describe('cli helpers', () => {
     const result = await runCli(['click', '@e12'])
 
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'click',
       args: { selector: '@e12' },
     })
@@ -1190,14 +1190,14 @@ describe('cli helpers', () => {
   test('passes flag-shaped text literally after a separator', async () => {
     const typed = await runCli(['type', '#field', '--', '--submit'])
     expect(typed.exitCode).toBe(0)
-    expect(typed.fetchCalls[0].body).toEqual({
+    expect(typed.fetchCalls[0]!.body).toEqual({
       command: 'type',
       args: { selector: '#field', value: '--submit' },
     })
 
     const stored = await runCli(['storage', 'set', 'flag', '--', '--session'])
     expect(stored.exitCode).toBe(0)
-    expect(stored.fetchCalls[0].body).toEqual({
+    expect(stored.fetchCalls[0]!.body).toEqual({
       command: 'storage',
       args: { action: 'set', key: 'flag', value: '--session' },
     })
@@ -1216,31 +1216,31 @@ describe('cli helpers', () => {
   test('forwards console and errors pagination flags to the extension', async () => {
     const consoleResult = await runCli(['console', '--page-idx', '2', '--page-size', '10'])
     expect(consoleResult.exitCode).toBe(0)
-    expect(consoleResult.fetchCalls[0].body).toEqual({
+    expect(consoleResult.fetchCalls[0]!.body).toEqual({
       command: 'console',
       args: { action: 'list', pageIdx: 2, pageSize: 10 },
     })
 
     const errorsResult = await runCli(['errors', '--page-idx', '0', '--page-size', '25'])
     expect(errorsResult.exitCode).toBe(0)
-    expect(errorsResult.fetchCalls[0].body).toEqual({
+    expect(errorsResult.fetchCalls[0]!.body).toEqual({
       command: 'errors',
       args: { action: 'list', pageIdx: 0, pageSize: 25 },
     })
 
     // 不带分页参数时仍显式传 list，便于扩展区分 clear
     const bareErrors = await runCli(['errors'])
-    expect(bareErrors.fetchCalls[0].body).toEqual({ command: 'errors', args: { action: 'list' } })
+    expect(bareErrors.fetchCalls[0]!.body).toEqual({ command: 'errors', args: { action: 'list' } })
   })
 
   test('accepts the page alias and routes current-epoch log clearing', async () => {
     const paged = await runCli(['console', '--page', '3', '--all-epochs'])
-    expect(paged.fetchCalls[0].body).toEqual({
+    expect(paged.fetchCalls[0]!.body).toEqual({
       command: 'console',
       args: { action: 'list', pageIdx: 3, allEpochs: true },
     })
     const cleared = await runCli(['errors', 'clear'])
-    expect(cleared.fetchCalls[0].body).toEqual({
+    expect(cleared.fetchCalls[0]!.body).toEqual({
       command: 'errors',
       args: { action: 'clear' },
     })
@@ -1248,12 +1248,12 @@ describe('cli helpers', () => {
 
   test('routes explicit recovery controls without page commands', async () => {
     const target = await runCli(['target', 'clear'])
-    expect(target.fetchCalls[0].body).toEqual({
+    expect(target.fetchCalls[0]!.body).toEqual({
       command: 'target',
       args: { action: 'clear' },
     })
     const cancel = await runCli(['command', 'cancel', 'cmd_1'])
-    expect(cancel.fetchCalls[0].body).toEqual({
+    expect(cancel.fetchCalls[0]!.body).toEqual({
       command: 'command',
       args: { action: 'cancel', commandId: 'cmd_1' },
     })
@@ -1271,7 +1271,7 @@ describe('cli helpers', () => {
       '100',
     ])
     expect(result.exitCode).toBe(0)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'network',
       args: { action: 'requests', filter: '/api/', pageIdx: 1, pageSize: 100 },
     })
@@ -1299,7 +1299,7 @@ describe('cli helpers', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.fetchCalls).toHaveLength(1)
-    expect(result.fetchCalls[0].body).toEqual({
+    expect(result.fetchCalls[0]!.body).toEqual({
       command: 'network',
       args: {
         action: 'har',

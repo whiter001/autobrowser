@@ -71,7 +71,9 @@ class MockNode {
   value = ''
   rect = { left: 0, top: 0, width: 40, height: 20 }
 
-  constructor(public tagName: string) {
+  tagName: string
+
+  constructor(tagName: string) {
     this.tagName = tagName.toUpperCase()
   }
 
@@ -174,7 +176,10 @@ class MockDocument {
   }
   __autobrowserObservation?: unknown
 
-  constructor(public roots: MockNode[] = []) {
+  roots: MockNode[]
+
+  constructor(roots: MockNode[] = []) {
+    this.roots = roots
     this.attach()
   }
 
