@@ -44,19 +44,21 @@ interface ConnectionFlowOptions {
   webDriverCommand: ReturnType<typeof createWebDriverCommandHandler> | null
 }
 
+// 方法用属性函数类型声明：这些实现是工厂闭包里的独立函数，不依赖 this，
+// 解构后直接调用是安全的（写成方法签名会被 unbound-method 误判）
 interface ConnectionFlow {
-  resolveConnectionTarget(
+  resolveConnectionTarget: (
     status: Record<string, unknown> | ServerSnapshotStatus | null,
-  ): Promise<ConnectionTarget>
-  openConnectFlow(
+  ) => Promise<ConnectionTarget>
+  openConnectFlow: (
     status: Record<string, unknown> | ServerSnapshotStatus | null,
     allowRelayFallback: boolean,
     recoveryHints?: ConnectionRecoveryHints | null,
-  ): Promise<boolean>
-  getCommandStatus(baseUrl: string): Promise<Record<string, unknown>>
-  getCdpUrl(baseUrl: string): Promise<string>
-  resolveCommandToken(): Promise<string | null>
-  requestCommand(baseUrl: string, command: string, args?: object): Promise<CommandResponse>
+  ) => Promise<boolean>
+  getCommandStatus: (baseUrl: string) => Promise<Record<string, unknown>>
+  getCdpUrl: (baseUrl: string) => Promise<string>
+  resolveCommandToken: () => Promise<string | null>
+  requestCommand: (baseUrl: string, command: string, args?: object) => Promise<CommandResponse>
 }
 
 function createInvalidCommandArgsResponse(error: unknown): CommandResponse {

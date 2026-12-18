@@ -39,8 +39,17 @@ export interface MediaScopeRoot {
 
 function mediaToAbsolute(value: unknown, baseURI: string): string {
   if (!value) return ''
+  // 本函数源码会被注入页面执行，必须自包含：对象类取值没有 URL 语义，直接按空值处理，
+  // 避免 new URL('[object Object]') 抛错后丢掉原始 URL
+  const raw =
+    typeof value === 'string'
+      ? value
+      : typeof value === 'number' || typeof value === 'boolean'
+        ? String(value)
+        : ''
+  if (!raw) return ''
   try {
-    return new URL(String(value), baseURI).href
+    return new URL(raw, baseURI).href
   } catch {
     return ''
   }

@@ -1,5 +1,6 @@
 import type { ExtensionState, NetworkRequestRecord } from './types.js'
 import { paginateList } from './pagination.js'
+import { toTextValue } from '../../src/core/text.js'
 
 /** 全局请求列表的绝对上限，与 HAR 配置无关，防止长时间运行时内存无界增长 */
 const GLOBAL_REQUEST_HARD_CAP = 10_000
@@ -18,7 +19,7 @@ export function normalizeHeaders(
   }
 
   return Object.fromEntries(
-    Object.entries(headers).map(([name, value]) => [String(name), String(value ?? '')]),
+    Object.entries(headers).map(([name, value]) => [String(name), toTextValue(value)]),
   )
 }
 
@@ -206,17 +207,17 @@ export function matchesNetworkRequestFilters(
   record: NetworkRequestRecord,
   filters: Record<string, unknown>,
 ): boolean {
-  const filterText = String(filters.filter || '')
+  const filterText = toTextValue(filters.filter || '')
     .trim()
     .toLowerCase()
-  const typeFilter = String(filters.type || '')
+  const typeFilter = toTextValue(filters.type || '')
     .split(',')
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean)
-  const methodFilter = String(filters.method || '')
+  const methodFilter = toTextValue(filters.method || '')
     .trim()
     .toUpperCase()
-  const statusMatches = parseNetworkStatusFilter(String(filters.status || ''))
+  const statusMatches = parseNetworkStatusFilter(toTextValue(filters.status || ''))
   if (typeof filters.tabId === 'number' && record.tabId !== filters.tabId) return false
   if (typeof filters.pageEpoch === 'number' && record.pageEpoch !== filters.pageEpoch) return false
   if (

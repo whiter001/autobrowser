@@ -13,7 +13,7 @@ function concisePagination(result: Record<string, unknown>): Record<string, unkn
   }
 }
 
-function pickFields(value: unknown, fields: readonly string[]): Record<string, unknown> | unknown {
+function pickFields(value: unknown, fields: readonly string[]): unknown {
   if (!isRecord(value)) return value
   const result: Record<string, unknown> = {}
   for (const field of fields) {
@@ -39,7 +39,7 @@ const CONCISE_NETWORK_REQUEST_FIELDS = [
   'errorText',
 ] as const
 
-function conciseNetworkRequest(value: unknown): Record<string, unknown> | unknown {
+function conciseNetworkRequest(value: unknown): unknown {
   const summary = pickFields(value, CONCISE_NETWORK_REQUEST_FIELDS)
   if (!isRecord(summary)) return summary
   if (summary.resourceType !== undefined) {

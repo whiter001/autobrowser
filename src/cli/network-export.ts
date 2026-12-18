@@ -1,5 +1,6 @@
 import { isRecord } from './client.js'
 import { normalizePageEpoch, toRecord, buildJsonlContent } from './export-common.js'
+import { toTextValue } from '../core/text.js'
 
 interface NetworkRequestsJsonlExportResult {
   content: string
@@ -25,7 +26,7 @@ function normalizeHeaders(value: unknown): Record<string, string> {
 
   const headers: Record<string, string> = {}
   for (const [name, headerValue] of Object.entries(value)) {
-    headers[name.toLowerCase()] = String(headerValue ?? '')
+    headers[name.toLowerCase()] = toTextValue(headerValue)
   }
 
   return headers

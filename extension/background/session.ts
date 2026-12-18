@@ -1,4 +1,5 @@
 import { getDevicePreset } from '../../src/core/devices.js'
+import { toTextValue } from '../../src/core/text.js'
 import { withFrameSelectorOptions } from './targeting.js'
 import { createCodedError } from './errors.js'
 import type {
@@ -379,11 +380,11 @@ export function createSessionDomain({
       ? Object.fromEntries(
           headers
             .filter((header) => header?.name)
-            .map((header) => [String(header.name), String(header.value ?? '')]),
+            .map((header) => [String(header.name), toTextValue(header.value)]),
         )
       : Object.fromEntries(
           Object.entries(headers && typeof headers === 'object' ? headers : {}).map(
-            ([name, value]) => [String(name), String(value ?? '')],
+            ([name, value]) => [String(name), toTextValue(value)],
           ),
         )
     await sendDebuggerCommand(tab.id, 'Network.enable', {})

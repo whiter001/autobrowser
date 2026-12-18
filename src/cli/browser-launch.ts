@@ -93,7 +93,8 @@ export async function openUrl(
       const result = await execFileAsync(browserConfig.command, [...browserConfig.args, url])
       stderr = result.stderr ?? ''
     } catch (error) {
-      stderr = String((error as { stderr?: unknown })?.stderr ?? '')
+      const rawStderr = (error as { stderr?: unknown })?.stderr
+      stderr = typeof rawStderr === 'string' ? rawStderr : ''
       if (detectBrowserProfileLock(stderr)) {
         throw new BrowserProfileLockError()
       }

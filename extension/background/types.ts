@@ -160,11 +160,13 @@ interface PageErrorRecord {
 /** WebSocket 连接生命周期与诊断信息 */
 interface ConnectionState {
   socket: WebSocket | null
-  reconnectTimer: number | ReturnType<typeof setTimeout> | null
+  // 用 ReturnType 而不是写死 number：扩展工程走 DOM 定时器（number），
+  // 测试工程走 Node 定时器（Timeout），显式 union 里的 number 在 DOM 上下文属于重复成员
+  reconnectTimer: ReturnType<typeof setTimeout> | null
   /** 当前已重试次数，用于计算指数退避延迟 */
   reconnectAttempts: number
-  heartbeatTimer: number | ReturnType<typeof setInterval> | null
-  heartbeatTimeoutTimer: number | ReturnType<typeof setTimeout> | null
+  heartbeatTimer: ReturnType<typeof setInterval> | null
+  heartbeatTimeoutTimer: ReturnType<typeof setTimeout> | null
   connecting: boolean
   suppressCloseError: boolean
   shouldReconnect: boolean

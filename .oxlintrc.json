@@ -107,6 +107,16 @@
     "unicorn/prefer-set-size": "warn",
     "unicorn/prefer-string-starts-ends-with": "warn"
   },
+  "overrides": [
+    {
+      "files": ["test/**"],
+      "rules": {
+        "typescript/await-thenable": "off",
+        "typescript/no-implied-eval": "off",
+        "typescript/no-base-to-string": "off"
+      }
+    }
+  ],
   "settings": {
     "jsx-a11y": {
       "polymorphicPropName": null,

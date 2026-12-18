@@ -119,7 +119,8 @@ export function applyFillValue(
           ? view?.HTMLSelectElement
           : view?.HTMLInputElement
     const setter = constructor?.prototype
-      ? Object.getOwnPropertyDescriptor(constructor.prototype, 'value')?.set
+      ? // oxlint-disable-next-line typescript/unbound-method -- 取出后立刻用 .call(node, ...) 绑定元素，this 不会丢
+        Object.getOwnPropertyDescriptor(constructor.prototype, 'value')?.set
       : undefined
     if (setter) setter.call(node, nextValue)
     else node.value = nextValue

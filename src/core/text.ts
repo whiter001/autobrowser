@@ -26,3 +26,14 @@ const utf8Encoder = new TextEncoder()
 export function utf8ByteLength(text: string): number {
   return utf8Encoder.encode(text).length
 }
+
+/**
+ * 外部来源（CLI 参数、页面载荷、storage、debugger 回调）的值类型未知，
+ * 只有字符串/数字/布尔能安全转成文本；对象和数组按空值处理，
+ * 避免 String(value) 产出 "[object Object]" 这种没有信息量的文本。
+ */
+export function toTextValue(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return ''
+}

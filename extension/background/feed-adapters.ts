@@ -22,10 +22,17 @@ export function readYouTubeAuthor(node: FeedDomNode): string | null {
   const container = node?.querySelector?.('ytd-channel-name')
   if (!container) return null
 
-  const normalize = (value: unknown) =>
-    String(value ?? '')
-      .replace(/\s+/g, ' ')
-      .trim()
+  const normalize = (value: unknown) => {
+    // 适配方法会被序列化注入页面执行，不能引用模块作用域函数：
+    // 未知值只把字符串/数字/布尔转成文本，对象按空值处理
+    const text =
+      typeof value === 'string'
+        ? value
+        : typeof value === 'number' || typeof value === 'boolean'
+          ? String(value)
+          : ''
+    return text.replace(/\s+/g, ' ').trim()
+  }
   const candidates: string[] = []
 
   // 优先按结构化子节点取名字，避免 innerText 把重复的名字拼在一起。
@@ -94,10 +101,17 @@ export function readYouTubeTime(node: FeedDomNode): string | null {
   const line = node?.querySelector?.('#metadata-line')
   if (!line) return null
 
-  const normalize = (value: unknown) =>
-    String(value ?? '')
-      .replace(/\s+/g, ' ')
-      .trim()
+  const normalize = (value: unknown) => {
+    // 适配方法会被序列化注入页面执行，不能引用模块作用域函数：
+    // 未知值只把字符串/数字/布尔转成文本，对象按空值处理
+    const text =
+      typeof value === 'string'
+        ? value
+        : typeof value === 'number' || typeof value === 'boolean'
+          ? String(value)
+          : ''
+    return text.replace(/\s+/g, ' ').trim()
+  }
   const text = normalize(line.innerText || line.textContent)
   if (!text) return null
 
@@ -135,10 +149,17 @@ export function readBilibiliAuthor(node: FeedDomNode): string | null {
   const owner = node?.querySelector?.('.bili-video-card__info--owner')
   if (!owner) return null
 
-  const normalize = (value: unknown) =>
-    String(value ?? '')
-      .replace(/\s+/g, ' ')
-      .trim()
+  const normalize = (value: unknown) => {
+    // 适配方法会被序列化注入页面执行，不能引用模块作用域函数：
+    // 未知值只把字符串/数字/布尔转成文本，对象按空值处理
+    const text =
+      typeof value === 'string'
+        ? value
+        : typeof value === 'number' || typeof value === 'boolean'
+          ? String(value)
+          : ''
+    return text.replace(/\s+/g, ' ').trim()
+  }
   const stripSeparator = (value: string) => value.replace(/^[\s·•|,，\-–—]+/, '').trim()
 
   const raw =
@@ -161,10 +182,17 @@ export function readBilibiliAuthor(node: FeedDomNode): string | null {
  * 识别不出就返回 null，绝不从标题或描述里猜日期。
  */
 export function readBilibiliTime(node: FeedDomNode): string | null {
-  const normalize = (value: unknown) =>
-    String(value ?? '')
-      .replace(/\s+/g, ' ')
-      .trim()
+  const normalize = (value: unknown) => {
+    // 适配方法会被序列化注入页面执行，不能引用模块作用域函数：
+    // 未知值只把字符串/数字/布尔转成文本，对象按空值处理
+    const text =
+      typeof value === 'string'
+        ? value
+        : typeof value === 'number' || typeof value === 'boolean'
+          ? String(value)
+          : ''
+    return text.replace(/\s+/g, ' ').trim()
+  }
   const stripSeparator = (value: string) => value.replace(/^[\s·•|,，\-–—]+/, '').trim()
 
   const pattern =

@@ -242,7 +242,7 @@ export async function runPlaywrightScript({
     unsubscribeEvent()
     unsubscribeDisconnect()
     try {
-      bridgeServer?.stop(true)
+      await bridgeServer?.stop(true)
     } catch {
       // 本地桥接只存活于本次 run，清理失败也不能覆盖脚本原错误。
     }

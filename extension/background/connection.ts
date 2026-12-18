@@ -1,3 +1,4 @@
+import { toTextValue } from '../../src/core/text.js'
 import {
   CONNECTION_DIAGNOSTICS_STORAGE_KEY,
   RELAY_PORT_STORAGE_KEY,
@@ -256,7 +257,7 @@ export function createConnectionRuntime({
 
   async function getToken(): Promise<string> {
     const result = await storageLocalGet(STORAGE_KEY)
-    return String(result?.[STORAGE_KEY] || '')
+    return toTextValue(result?.[STORAGE_KEY] || '')
   }
 
   async function getRelayPort(): Promise<number> {
@@ -284,7 +285,7 @@ export function createConnectionRuntime({
       }
     }
 
-    reconnect()
+    void reconnect()
   }
 
   async function connect() {
@@ -518,7 +519,7 @@ export function createConnectionRuntime({
           wasClean: event.wasClean,
         })
         if (state.connection.shouldReconnect) {
-          reconnect()
+          void reconnect()
         }
       })
 
@@ -655,7 +656,7 @@ export function createConnectionRuntime({
       let needsReconnect = false
 
       if (changes[STORAGE_KEY]) {
-        state.connection.token = String(changes[STORAGE_KEY].newValue || '')
+        state.connection.token = toTextValue(changes[STORAGE_KEY].newValue || '')
         needsReconnect = true
       }
 
@@ -691,7 +692,7 @@ export function createConnectionRuntime({
    */
   function ensureKeepaliveAlarm(): void {
     try {
-      chrome.alarms?.create?.(KEEPALIVE_ALARM_NAME, {
+      void chrome.alarms?.create?.(KEEPALIVE_ALARM_NAME, {
         periodInMinutes: KEEPALIVE_ALARM_PERIOD_MINUTES,
       })
     } catch (error) {

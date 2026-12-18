@@ -244,9 +244,16 @@ export function readFeedItemMedia(
   const avatarUrls: string[] = []
 
   const push = (list: string[], value: unknown): void => {
-    const url = String(value || '')
-      .replace(/\s+/g, ' ')
-      .trim()
+    // 本函数会被序列化注入页面执行，必须自包含：
+    // 与原来的 `String(value || '')` 保持同样的假值语义，对象按空值处理
+    const text = value
+      ? typeof value === 'string'
+        ? value
+        : typeof value === 'number' || typeof value === 'boolean'
+          ? String(value)
+          : ''
+      : ''
+    const url = text.replace(/\s+/g, ' ').trim()
     if (url && !list.includes(url)) {
       list.push(url)
     }

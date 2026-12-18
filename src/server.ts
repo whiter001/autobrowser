@@ -370,8 +370,8 @@ export async function startServers(options: ServerOptions = {}): Promise<StartSe
     runtime.detachExtension()
     // stop(true) 会关闭仍处于活动状态的连接（relay 的 WebSocket、IPC 的 keep-alive），
     // 否则仅停掉监听后这些连接仍会让事件循环保持存活，--serve 进程无法自然退出
-    relayServer?.stop(true)
-    ipcServer?.stop(true)
+    void relayServer?.stop(true)
+    void ipcServer?.stop(true)
     relayServer = null
     ipcServer = null
     options.onShutdown?.()

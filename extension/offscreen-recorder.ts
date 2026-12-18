@@ -47,7 +47,7 @@ async function stopRecording(tabId: number): Promise<void> {
   const blob = new Blob(session.chunks, { type: session.recorder.mimeType })
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result))
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
     reader.onerror = () => reject(reader.error || new Error('Failed to read recording'))
     reader.readAsDataURL(blob)
   })

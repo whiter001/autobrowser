@@ -200,7 +200,15 @@ export function deepTextIncludes(
   maxDepth: number = 25,
   maxNodes: number = 50_000,
 ): boolean {
-  const needle = String(text ?? '').toLowerCase()
+  // 本函数源码会被注入页面执行，必须自包含：未知值只把字符串/数字/布尔转成文本，
+  // 对象按空值处理，避免产出 "[object Object]"
+  const toText =
+    typeof text === 'string'
+      ? text
+      : typeof text === 'number' || typeof text === 'boolean'
+        ? String(text)
+        : ''
+  const needle = toText.toLowerCase()
   if (!needle) {
     return true
   }

@@ -1,3 +1,5 @@
+import { toTextValue } from './text.js'
+
 export const DEFAULT_REQUEST_TIMEOUT_MS = 100_000
 export const MAX_REQUEST_TIMEOUT_MS = 30 * 60_000
 export const COMMAND_TRANSPORT_ALLOWANCE_MS = 5_000
@@ -87,7 +89,7 @@ export function getCommandRequestBudgetMs(
         const step = steps[stepIndex]
         const record = step && typeof step === 'object' ? (step as Record<string, unknown>) : {}
         const childName =
-          typeof step === 'string' ? step.trim() : String(record.command ?? '').trim()
+          typeof step === 'string' ? step.trim() : toTextValue(record.command).trim()
         const childArgs =
           record.args && typeof record.args === 'object' && !Array.isArray(record.args)
             ? (record.args as Record<string, unknown>)

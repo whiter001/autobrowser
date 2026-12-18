@@ -18,6 +18,14 @@ autobrowser的提示宗旨,为了让AI更好的了解和使用autobrowser的操�
 - 可选属性要么把声明放宽成 `prop?: T | undefined`，要么在调用点用条件展开省略该键，不要直接传 `undefined`。
 - 不写 enum、namespace 和参数属性（`constructor(private readonly x: T)`）；参数属性拆成显式字段声明加构造函数赋值。
 
+## 代码校验与 lint
+
+- `bun run lint` 是语法级 lint，走 Bun 1.5 内置的 oxlint（`bun lint --no-script`），不依赖全局安装的 oxlint，本地和 CI 跑同一版本。
+- `bun run lint:types` 是类型感知 lint（`bun lint --type-aware`）。只有这一档才会真正执行需要类型信息的规则（`typescript/no-floating-promises`、`no-unsafe-*` 等），目前只覆盖 `src/` 和 `extension/`；`test/` 噪音太大，靠 `.oxlintrc.json` 的 `overrides` 关掉。
+- `bun run check` = typecheck + lint + lint:types + fmt --check，CI 与 pre-commit 都跑这一条。
+- 类型感知规则会把“未知值直接 String()”判成 `no-base-to-string`：外部来源（CLI 参数、页面载荷、storage）的值先用 `src/core/text.ts` 的 `toTextValue` 收窄成文本，对象按空值处理，避免产出 `[object Object]`。
+- **注入页面的函数必须自包含**：`extension/background/` 下 `feed-adapters.ts`、`deep-dom.ts`、`media-dom.ts`、`page-context-helpers.ts`、`page-observe-feed.ts` 里有函数会被 `toString()` 序列化后注入页面执行，这些函数不能引用模块作用域的任何导入（包括 `toTextValue`），否则页面里抛 `ReferenceError`。这类地方只能就地内联收窄逻辑。
+
 ## 本仓库安装与升级约定
 
 在本仓库安装或升级本机 autobrowser 时，默认使用当前源码构建并全局链接，不使用 `npm i -g @whiter001/autobrowser`、`npm rebuild -g` 等 npm 发布包安装方式，也不要把 `bun run src/cli.ts` 当成安装后的日常入口。

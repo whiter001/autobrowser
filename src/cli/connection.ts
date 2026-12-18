@@ -62,7 +62,16 @@ export function classifyCommandConnectionError(error: unknown): CommandConnectio
   let cause: unknown = error.cause
   while (cause !== undefined && !seen.has(cause)) {
     seen.add(cause)
-    messages.push(String(isRecord(cause) ? (cause.message ?? '') : cause).toLowerCase())
+    const causeText = isRecord(cause)
+      ? typeof cause.message === 'string'
+        ? cause.message
+        : ''
+      : cause instanceof Error
+        ? cause.message
+        : typeof cause === 'string'
+          ? cause
+          : ''
+    messages.push(causeText.toLowerCase())
     if (!isRecord(cause)) break
     if (typeof cause.code === 'string') codes.push(cause.code.toUpperCase())
     cause = cause.cause

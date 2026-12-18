@@ -1,4 +1,5 @@
-import type { CommandResponse } from './client.js'
+import { isRecord, type CommandResponse } from './client.js'
+import { toTextValue } from '../core/text.js'
 import {
   createWebDriverClient,
   type WebDriverEngine,
@@ -213,7 +214,16 @@ export function createWebDriverCommandHandler({
             .replace('SELECTOR', JSON.stringify(args.selector || null))
             .replace('ROLES', JSON.stringify(args.roles || []))
           const result = await execute<Record<string, unknown>>(script)
-          if (result.error) throw new Error(String(result.error))
+          if (result.error) {
+            const raw = result.error
+            const detail =
+              raw instanceof Error
+                ? raw.message
+                : isRecord(raw) && typeof raw.message === 'string'
+                  ? raw.message
+                  : toTextValue(raw)
+            throw new Error(detail || 'unknown error')
+          }
           return { ok: true, result }
         }
         case 'click': {
@@ -239,7 +249,9 @@ export function createWebDriverCommandHandler({
             String(args.value) + (command === 'type' && args.submit === true ? KEY_MAP.Enter : '')
           await client.call('POST', (id) => `/session/${id}/element/${elementId}/value`, {
             text,
-            value: [...text],
+            // 旧版 JSON Wire 的 value 字段按码点逐个投递：emoji 这类增补平面字符要保持单个码点，
+            // 拆成 UTF-16 码元会被驱动当成两个无效按键
+            value: Array.from(text),
           })
           return {
             ok: true,
@@ -251,12 +263,13 @@ export function createWebDriverCommandHandler({
           const text = KEY_MAP[key] || key
           await client.call('POST', (id) => `/session/${id}/element/active/value`, {
             text,
-            value: [...text],
+            // 同上：value 字段按码点投递，emoji 保持单个码点
+            value: Array.from(text),
           })
           return { ok: true, result: { pressed: key } }
         }
         case 'get': {
-          const attr = String(args.attr || 'text')
+          const attr = (typeof args.attr === 'string' ? args.attr : '') || 'text'
           if (attr === 'title')
             return { ok: true, result: await client.call('GET', (id) => `/session/${id}/title`) }
           if (attr === 'url')
@@ -345,7 +358,7 @@ export function createWebDriverCommandHandler({
           if (typeof domain === 'string') {
             cookies = cookies.filter(
               (cookie) =>
-                String(cookie.domain || '').replace(/^\./, '') === domain.replace(/^\./, ''),
+                toTextValue(cookie.domain).replace(/^\./, '') === domain.replace(/^\./, ''),
             )
           }
           if (typeof cookiePath === 'string') {
@@ -356,7 +369,7 @@ export function createWebDriverCommandHandler({
         case 'screenshot': {
           let data: string
           if (args.element) {
-            const elementId = await findElement(String(args.element))
+            const elementId = await findElement(toTextValue(args.element))
             data = await client.call<string>(
               'GET',
               (id) => `/session/${id}/element/${elementId}/screenshot`,

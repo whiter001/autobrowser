@@ -1,3 +1,4 @@
+import { toTextValue } from '../src/core/text.js'
 import {
   CONNECTION_DIAGNOSTICS_STORAGE_KEY,
   DEFAULT_RELAY_PORT,
@@ -53,7 +54,7 @@ async function loadSettings(): Promise<void> {
   const portInput = document.getElementById('relay-port') as HTMLInputElement | null
 
   if (tokenInput) {
-    tokenInput.value = String(result[STORAGE_KEY] || '')
+    tokenInput.value = toTextValue(result[STORAGE_KEY] || '')
   }
   if (portInput) {
     portInput.value = String(normalizeRelayPort(result[RELAY_PORT_STORAGE_KEY]))

@@ -1,11 +1,20 @@
 /**
  * 把任意空白折叠成单个空格并 trim，用于快照与 find 的文本归一化，
  * 避免源码缩进、换行让同一段文案匹配不上。
+ *
+ * 本函数源码会被注入页面执行，必须自包含：未知值只把字符串/数字/布尔转成文本，
+ * 对象按空值处理，避免产出 "[object Object]"。
  */
 export function collapseWhitespace(value: unknown): string {
-  return String(value || '')
-    .replace(/\s+/g, ' ')
-    .trim()
+  // 与原来的 `String(value || '')` 保持同样的假值语义：0/false/空串仍按空值处理
+  const text = value
+    ? typeof value === 'string'
+      ? value
+      : typeof value === 'number' || typeof value === 'boolean'
+        ? String(value)
+        : ''
+    : ''
+  return text.replace(/\s+/g, ' ').trim()
 }
 
 /**
@@ -147,7 +156,14 @@ export function isPageContextVisible(node: unknown): boolean {
  * 避免把多字节字符切断成乱码。
  */
 export function boundPageText(value: unknown, maxBytes = 1024): string {
-  const text = String(value ?? '').slice(0, maxBytes)
+  // 本函数源码会被注入页面执行，必须自包含：未知值只把字符串/数字/布尔转成文本
+  const raw =
+    typeof value === 'string'
+      ? value
+      : typeof value === 'number' || typeof value === 'boolean'
+        ? String(value)
+        : ''
+  const text = raw.slice(0, maxBytes)
   const encoder = new TextEncoder()
   if (encoder.encode(text).length <= maxBytes) return text
   let low = 0
