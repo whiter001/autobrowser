@@ -1139,7 +1139,9 @@ describe('runtime snapshot', () => {
 
     const runtime = await createTestRuntime({
       homeDir,
-      requestTimeoutMs: 5_000,
+      // 断连后 CLI 会先等扩展重连（上限是剩余命令预算）再判定结果未知，
+      // 所以请求预算必须远小于单测默认超时，否则命令要等满预算才失败。
+      requestTimeoutMs: 500,
       heartbeatTimeoutMs: 60,
     })
 
