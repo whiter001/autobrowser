@@ -1438,6 +1438,13 @@ export interface CommandDescriptor {
    * 页面主线程被 confirm/prompt 冻结时，这些命令会一直挂到预算耗尽。
    */
   blockedByDialog?: boolean
+  /**
+   * 绕过 tab 页面 FIFO 的控制面命令。调用方仍需叠加 action 粒度的 tab 目标判定
+   * （!tabTargetable），避免 script add 这类显式绑定目标的 action 被当成控制面。
+   */
+  skipsTabQueue?: boolean
+  /** 成功后可按 auto-snapshot 设置自动附加页面快照的命令。 */
+  autoSnapshot?: boolean
 }
 
 const TAB_TARGET_COMMANDS = [
@@ -1633,6 +1640,60 @@ const DIALOG_BLOCKED_COMMANDS = [
 
 const DIALOG_BLOCKED_COMMAND_SET = new Set<string>(DIALOG_BLOCKED_COMMANDS)
 
+/**
+ * 不进 tab 页面 FIFO 队列的控制面命令。
+ *
+ * batch/downloads/open/script 虽然同属 CONTROL_COMMANDS（不需要页面上下文），
+ * 但仍要经过原有排队路径，不能因为名字像控制面就跳过 FIFO。
+ */
+const SKIPS_TAB_QUEUE_COMMANDS = [
+  'extension',
+  'status',
+  'workspace',
+  'tab.list',
+  'tab.attach',
+  'tab.detach',
+  'tab.mark',
+  'tab.unmark',
+  'tab.select',
+  'tab.new',
+  'tab.close',
+  'target',
+  'command',
+  // diagnose 是只读控制面：不进页面 FIFO，也不绑定/自动认领任何标签页。
+  'diagnose',
+] as const
+
+const SKIPS_TAB_QUEUE_COMMAND_SET = new Set<string>(SKIPS_TAB_QUEUE_COMMANDS)
+
+/** 成功结果可自动附加快照的命令；由扩展在 auto-snapshot 开启时按此集合追加。 */
+const AUTO_SNAPSHOT_COMMANDS = [
+  'goto',
+  'open',
+  'back',
+  'forward',
+  'reload',
+  'click',
+  'dblclick',
+  'fill',
+  'fillform',
+  'type',
+  'press',
+  'keyboard',
+  'check',
+  'uncheck',
+  'select',
+  'drag',
+  'drop',
+  'mousemove',
+  'mousedown',
+  'mouseup',
+  'mousewheel',
+  'upload',
+] as const
+
+const AUTO_SNAPSHOT_COMMAND_SET = new Set<string>(AUTO_SNAPSHOT_COMMANDS)
+
 /** CLI、relay 与扩展共享的命令目录；各接口仍可保留自己的语法和说明文案。 */
 export const COMMAND_CATALOG: CommandDescriptor[] = [
   ...CONTROL_COMMANDS,
@@ -1645,6 +1706,8 @@ export const COMMAND_CATALOG: CommandDescriptor[] = [
   ...(FRAME_TARGET_COMMAND_SET.has(name) ? { supportsFrameTarget: true } : {}),
   ...(TAB_TARGET_ACTIONS[name] ? { tabTargetActions: TAB_TARGET_ACTIONS[name] } : {}),
   ...(DIALOG_BLOCKED_COMMAND_SET.has(name) ? { blockedByDialog: true } : {}),
+  ...(SKIPS_TAB_QUEUE_COMMAND_SET.has(name) ? { skipsTabQueue: true } : {}),
+  ...(AUTO_SNAPSHOT_COMMAND_SET.has(name) ? { autoSnapshot: true } : {}),
 }))
 
 const COMMAND_CATALOG_BY_NAME = new Map(COMMAND_CATALOG.map((spec) => [spec.name, spec]))
@@ -1676,4 +1739,12 @@ export function commandSupportsFrameTarget(command: string): boolean {
  */
 export function commandBlockedByDialog(command: string): boolean {
   return getCommandDescriptor(command)?.blockedByDialog === true
+}
+
+export function commandSkipsTabQueue(command: string): boolean {
+  return getCommandDescriptor(command)?.skipsTabQueue === true
+}
+
+export function commandAutoSnapshots(command: string): boolean {
+  return getCommandDescriptor(command)?.autoSnapshot === true
 }

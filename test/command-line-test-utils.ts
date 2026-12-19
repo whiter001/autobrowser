@@ -1,4 +1,4 @@
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { main } from '../src/cli.js'
@@ -121,73 +121,75 @@ export async function runCli(
     const browserCalls: (BrowserLaunchConfig | null)[] = []
     const previousAutobrowserHome = process.env.AUTOBROWSER_HOME
     const previousAutobrowserWorkspace = process.env.AUTOBROWSER_WORKSPACE
+    let autoCreatedHomeDir: string | null = null
     const homeDir =
-      options.homeDir || (await mkdtemp(path.join(os.tmpdir(), 'autobrowser-home-run-')))
-
-    process.env.AUTOBROWSER_HOME = homeDir
-    // CLI 默认启用 auto workspace；既有断言大多假设无 workspace，统一用 off 隔离。
-    if (!options.preserveWorkspaceEnv) {
-      process.env.AUTOBROWSER_WORKSPACE = 'off'
-    }
-
-    globalThis.fetch = (async (url: RequestInfo | URL, init: RequestInit = {}) => {
-      const requestInit = init as CliFetchInit
-      const bodyText = requestInit.body ? String(requestInit.body) : ''
-      fetchCalls.push({
-        url: String(url),
-        init: requestInit,
-        body: bodyText ? (JSON.parse(bodyText) as CliCommandBody) : null,
-      })
-
-      if (options.fetchImpl) {
-        return options.fetchImpl(String(url), requestInit)
-      }
-
-      return {
-        ok: true,
-        async json() {
-          return payload
-        },
-        async text() {
-          return `${JSON.stringify(payload)}\n`
-        },
-      }
-    }) as typeof fetch
-
-    process.stdout.write = interceptStream(stdout)
-    process.stderr.write = interceptStream(stderr)
-
-    const dependencies: CliDependencies = {}
-    const openUrlImpl = options.openUrl
-    const spawnImpl = options.spawnDetachedProcess
-
-    // 默认就注入 openUrl 替身：CLI 测试绝不能真的拉起浏览器，否则 connect 页会开在
-    // 开发者机器的真实浏览器里，标签页越跑越多。需要断言时用 options.openUrl 覆盖。
-    dependencies.openUrl = async (url, browserConfig) => {
-      openCalls.push(url)
-      browserCalls.push(browserConfig)
-      if (openUrlImpl) {
-        await openUrlImpl(url, browserConfig)
-      }
-    }
-
-    if (spawnImpl) {
-      const spawnDetached = spawnImpl
-      dependencies.spawnDetachedProcess = (command, args) => {
-        const child = spawnDetached(command, args)
-        spawnCalls.push({ command, args })
-        return child
-      }
-    }
-
-    if (options.findProcessIdByPort) {
-      dependencies.findProcessIdByPort = options.findProcessIdByPort
-    }
-    if (options.killProcess) {
-      dependencies.killProcess = options.killProcess
-    }
+      options.homeDir ||
+      (autoCreatedHomeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-home-run-')))
 
     try {
+      process.env.AUTOBROWSER_HOME = homeDir
+      // CLI 默认启用 auto workspace；既有断言大多假设无 workspace，统一用 off 隔离。
+      if (!options.preserveWorkspaceEnv) {
+        process.env.AUTOBROWSER_WORKSPACE = 'off'
+      }
+
+      globalThis.fetch = (async (url: RequestInfo | URL, init: RequestInit = {}) => {
+        const requestInit = init as CliFetchInit
+        const bodyText = requestInit.body ? String(requestInit.body) : ''
+        fetchCalls.push({
+          url: String(url),
+          init: requestInit,
+          body: bodyText ? (JSON.parse(bodyText) as CliCommandBody) : null,
+        })
+
+        if (options.fetchImpl) {
+          return options.fetchImpl(String(url), requestInit)
+        }
+
+        return {
+          ok: true,
+          async json() {
+            return payload
+          },
+          async text() {
+            return `${JSON.stringify(payload)}\n`
+          },
+        }
+      }) as typeof fetch
+
+      process.stdout.write = interceptStream(stdout)
+      process.stderr.write = interceptStream(stderr)
+
+      const dependencies: CliDependencies = {}
+      const openUrlImpl = options.openUrl
+      const spawnImpl = options.spawnDetachedProcess
+
+      // 默认就注入 openUrl 替身：CLI 测试绝不能真的拉起浏览器，否则 connect 页会开在
+      // 开发者机器的真实浏览器里，标签页越跑越多。需要断言时用 options.openUrl 覆盖。
+      dependencies.openUrl = async (url, browserConfig) => {
+        openCalls.push(url)
+        browserCalls.push(browserConfig)
+        if (openUrlImpl) {
+          await openUrlImpl(url, browserConfig)
+        }
+      }
+
+      if (spawnImpl) {
+        const spawnDetached = spawnImpl
+        dependencies.spawnDetachedProcess = (command, args) => {
+          const child = spawnDetached(command, args)
+          spawnCalls.push({ command, args })
+          return child
+        }
+      }
+
+      if (options.findProcessIdByPort) {
+        dependencies.findProcessIdByPort = options.findProcessIdByPort
+      }
+      if (options.killProcess) {
+        dependencies.killProcess = options.killProcess
+      }
+
       const exitCode = await main(argv, dependencies)
 
       return {
@@ -214,6 +216,15 @@ export async function runCli(
         delete process.env.AUTOBROWSER_WORKSPACE
       } else {
         process.env.AUTOBROWSER_WORKSPACE = previousAutobrowserWorkspace
+      }
+
+      // 只清理本次自动创建的 HOME；调用方显式传入的目录由调用方负责生命周期。
+      if (autoCreatedHomeDir) {
+        try {
+          await rm(autoCreatedHomeDir, { recursive: true, force: true })
+        } catch {
+          // 清理失败不能掩盖本次测试原本的返回结果或异常。
+        }
       }
     }
   })

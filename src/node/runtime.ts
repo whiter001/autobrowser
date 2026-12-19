@@ -28,6 +28,7 @@ import {
   createExtensionDisconnectedError,
 } from './runtime-connection.js'
 import { createRuntimeTransfer } from './runtime-transfer.js'
+import { createPersistScheduler } from './persist-scheduler.js'
 import type {
   ErrorWithCode,
   ExtensionMetadata,
@@ -340,19 +341,19 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
     }
   }
 
-  let persistChain: Promise<void> = Promise.resolve()
+  const persistScheduler = createPersistScheduler(
+    () => persistNow(),
+    (error) => {
+      console.error('[autobrowser] state persist failed:', error)
+    },
+  )
 
   function schedulePersist(): void {
-    persistChain = persistChain
-      .then(() => persistNow())
-      .catch((err) => {
-        console.error('[autobrowser] state persist failed:', err)
-      })
+    persistScheduler.schedule()
   }
 
-  async function persist(): Promise<void> {
-    persistChain = persistChain.then(() => persistNow())
-    await persistChain
+  function persist(): Promise<void> {
+    return persistScheduler.flush()
   }
 
   // 大响应与文件上传的偏移、SHA-256 校验与 HTTP 分段处理都在传输模块内收口
@@ -414,9 +415,13 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
     schedulePersist()
   }
 
-  function setTabs(tabs: TabInfo[] = []): void {
+  function applyTabs(tabs: TabInfo[] = []): void {
     snapshot.tabs = Array.isArray(tabs) ? tabs : []
     snapshot.activeTabId = snapshot.tabs.find((tab: TabInfo) => tab.active)?.id ?? null
+  }
+
+  function setTabs(tabs: TabInfo[] = []): void {
+    applyTabs(tabs)
     schedulePersist()
   }
 
@@ -462,7 +467,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
 
     if (message?.type === 'state') {
       if (Array.isArray(message.tabs)) {
-        setTabs(message.tabs)
+        applyTabs(message.tabs)
       }
 
       if (message.activeTabId !== undefined) {
@@ -477,6 +482,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
         snapshot.pageEpochs = normalizePageEpochs(message.pageEpochs)
       }
 
+      // 一次 state 消息统一落盘一次（含只有 activeTabId/targetTabId/pageEpochs 的消息）。
       schedulePersist()
 
       return

@@ -37,7 +37,11 @@ import {
   commandSupportsTabTargetForAction,
   validateCommandArgs,
 } from '../../src/core/command-spec.js'
-import { commandBlockedByDialog } from '../../src/core/command-definitions.js'
+import {
+  commandAutoSnapshots,
+  commandBlockedByDialog,
+  commandSkipsTabQueue,
+} from '../../src/core/command-definitions.js'
 import type { ExtensionControlDomain } from './extension-control.js'
 import type {
   CommandDomainDependencies,
@@ -293,48 +297,6 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     }
   }
 
-  const CONTROL_COMMANDS = new Set([
-    'extension',
-    'status',
-    'workspace',
-    'tab.list',
-    'tab.attach',
-    'tab.detach',
-    'tab.mark',
-    'tab.unmark',
-    'tab.select',
-    'tab.new',
-    'tab.close',
-    'target',
-    'command',
-    // diagnose 是只读控制面：不进页面 FIFO，也不绑定/自动认领任何标签页。
-    'diagnose',
-  ])
-  const AUTO_SNAPSHOT_COMMANDS = new Set([
-    'goto',
-    'open',
-    'back',
-    'forward',
-    'reload',
-    'click',
-    'dblclick',
-    'fill',
-    'fillform',
-    'type',
-    'press',
-    'keyboard',
-    'check',
-    'uncheck',
-    'select',
-    'drag',
-    'drop',
-    'mousemove',
-    'mousedown',
-    'mouseup',
-    'mousewheel',
-    'upload',
-  ])
-
   function recordAction(
     command: string,
     request: { id?: string } | undefined,
@@ -392,7 +354,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     const cursor = readStringArg(args, 'cursor')
     // tab 目标按 action 粒度判定：script add 要走正常目标解析，script list/remove 仍是控制面命令
     const tabTargetable = commandSupportsTabTargetForAction(command, action)
-    const controlCommand = CONTROL_COMMANDS.has(command) && !tabTargetable
+    const controlCommand = commandSkipsTabQueue(command) && !tabTargetable
 
     // fallback note 与旧模式的全局查询口径都要用固定之前的目标。
     const targetTabIdBeforeCommand = state.targeting.targetTabId
@@ -522,9 +484,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
       result: unknown,
       executionFrame: FrameSelector,
     ): Promise<unknown> {
-      if (
-        !(state.session.autoSnapshot && AUTO_SNAPSHOT_COMMANDS.has(command) && isRecord(result))
-      ) {
+      if (!(state.session.autoSnapshot && commandAutoSnapshots(command) && isRecord(result))) {
         return result
       }
       const actionResult = result

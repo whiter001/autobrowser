@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test'
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
 import { COMMAND_LOADERS } from '../src/cli/commands/index.js'
 import { COMMAND_ACTIONS, SET_RESETTABLE_VALUE_TYPES } from '../src/cli/commands/actions.js'
 import { HELP_ROOT, type HelpNode } from '../src/cli/help.js'
@@ -6,6 +8,7 @@ import { validateCommandArgs } from '../src/core/command-spec.js'
 import { runCli } from './command-line-test-utils.js'
 import { createCommandHandlers } from '../extension/background/command-handlers.js'
 import { COMMAND_CATALOG } from '../src/core/command-catalog.js'
+import { commandAutoSnapshots, commandSkipsTabQueue } from '../src/core/command-definitions.js'
 import { stub } from './test-doubles.js'
 import {
   COMMANDS_REFERENCE_PATH,
@@ -162,6 +165,95 @@ describe('cli argument parsing matches the command spec', () => {
       expect(() => validateCommandArgs(command, body?.args ?? {})).not.toThrow()
     })
   }
+})
+
+describe('command catalog queue and auto-snapshot capabilities', () => {
+  // 精确锁住当前 router 行为：这些控制面命令不进 tab 页面 FIFO。
+  const SKIPS_TAB_QUEUE = [
+    'extension',
+    'status',
+    'workspace',
+    'tab.list',
+    'tab.attach',
+    'tab.detach',
+    'tab.mark',
+    'tab.unmark',
+    'tab.select',
+    'tab.new',
+    'tab.close',
+    'target',
+    'command',
+    'diagnose',
+  ]
+  // 与 router 原清单一致：成功后可按 auto-snapshot 设置自动附加页面快照。
+  const AUTO_SNAPSHOT = [
+    'goto',
+    'open',
+    'back',
+    'forward',
+    'reload',
+    'click',
+    'dblclick',
+    'fill',
+    'fillform',
+    'type',
+    'press',
+    'keyboard',
+    'check',
+    'uncheck',
+    'select',
+    'drag',
+    'drop',
+    'mousemove',
+    'mousedown',
+    'mouseup',
+    'mousewheel',
+    'upload',
+  ]
+
+  function catalogNamesWith(flag: 'skipsTabQueue' | 'autoSnapshot'): string[] {
+    return uniqueSorted(
+      COMMAND_CATALOG.filter((descriptor) => descriptor[flag] === true).map(
+        (descriptor) => descriptor.name,
+      ),
+    )
+  }
+
+  test('skipsTabQueue is derived from COMMAND_CATALOG with the exact expected set', () => {
+    expect(catalogNamesWith('skipsTabQueue')).toEqual(uniqueSorted(SKIPS_TAB_QUEUE))
+    for (const descriptor of COMMAND_CATALOG) {
+      expect(commandSkipsTabQueue(descriptor.name)).toBe(descriptor.skipsTabQueue === true)
+    }
+    // 同属 CONTROL_COMMANDS 但仍需排队的命令不能被误标
+    for (const excluded of ['batch', 'downloads', 'open', 'script']) {
+      expect(commandSkipsTabQueue(excluded)).toBe(false)
+    }
+    expect(commandSkipsTabQueue('not-a-command')).toBe(false)
+  })
+
+  test('autoSnapshot is derived from COMMAND_CATALOG with the exact expected set', () => {
+    expect(catalogNamesWith('autoSnapshot')).toEqual(uniqueSorted(AUTO_SNAPSHOT))
+    for (const descriptor of COMMAND_CATALOG) {
+      expect(commandAutoSnapshots(descriptor.name)).toBe(descriptor.autoSnapshot === true)
+    }
+    // 只读/查询与导航等待类命令不会自动附加快照
+    for (const excluded of ['snapshot', 'get', 'wait', 'search', 'eval', 'status']) {
+      expect(commandAutoSnapshots(excluded)).toBe(false)
+    }
+    expect(commandAutoSnapshots('not-a-command')).toBe(false)
+  })
+
+  test('extension router derives both capabilities from the shared catalog instead of local lists', async () => {
+    const source = await readFile(
+      path.resolve(import.meta.dir, '../extension/background/command-router.ts'),
+      'utf8',
+    )
+    expect(source).not.toContain('CONTROL_COMMANDS')
+    expect(source).not.toContain('AUTO_SNAPSHOT_COMMANDS')
+    expect(source).toContain('commandSkipsTabQueue')
+    expect(source).toContain('commandAutoSnapshots')
+    expect(source).toContain('commandSkipsTabQueue(command) && !tabTargetable')
+  })
 })
 
 describe('agent command reference list only names real commands', () => {

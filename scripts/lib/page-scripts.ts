@@ -114,7 +114,7 @@ async function compilePageScriptEntry(rootDir: string, entry: string): Promise<s
     entrypoints: [path.resolve(rootDir, entry)],
     target: 'browser',
     format: 'iife',
-    minify: false,
+    minify: true,
   })
   if (!result.success) {
     const details = result.logs.map((log) => String(log)).join('\n')

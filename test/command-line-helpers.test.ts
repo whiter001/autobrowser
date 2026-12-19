@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {
@@ -19,6 +19,7 @@ import {
   parseWaitArgs,
 } from '../src/cli/parse.js'
 import { parseScrollArgs } from '../src/cli/commands/elements.js'
+import type { BrowserLaunchConfig } from '../src/node/config.js'
 import { cliErrorPayload, runCli } from './command-line-test-utils.js'
 
 describe('cli helpers', () => {
@@ -1309,5 +1310,51 @@ describe('cli helpers', () => {
         excludePattern: '/audio/',
       },
     })
+  })
+})
+
+describe('cli test utility home directory lifecycle', () => {
+  test('removes the auto-created temporary home after runCli returns', async () => {
+    let autoHome = ''
+    const result = await runCli(['eval', '--expr', '1'], undefined, {
+      fetchImpl: async () => {
+        autoHome = process.env.AUTOBROWSER_HOME ?? ''
+        return {
+          ok: true,
+          async json() {
+            return { ok: true, result: { value: 1 } }
+          },
+        }
+      },
+    })
+
+    expect(result.exitCode).toBe(0)
+    expect(path.basename(autoHome).startsWith('autobrowser-home-run-')).toBe(true)
+    await expect(access(autoHome)).rejects.toThrow()
+  })
+
+  test('removes the auto-created temporary home when runCli throws', async () => {
+    let autoHome = ''
+    const outcome = runCli(['help'], undefined, {
+      get openUrl(): (url: string, browserConfig: BrowserLaunchConfig | null) => Promise<void> {
+        autoHome = process.env.AUTOBROWSER_HOME ?? ''
+        throw new Error('setup failure')
+      },
+    })
+
+    await expect(outcome).rejects.toThrow('setup failure')
+    expect(path.basename(autoHome).startsWith('autobrowser-home-run-')).toBe(true)
+    await expect(access(autoHome)).rejects.toThrow()
+  })
+
+  test('keeps a caller-provided home directory after runCli returns', async () => {
+    const homeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-home-provided-'))
+    try {
+      const result = await runCli(['help'], undefined, { homeDir })
+      expect(result.exitCode).toBe(0)
+      expect((await stat(homeDir)).isDirectory()).toBe(true)
+    } finally {
+      await rm(homeDir, { recursive: true, force: true })
+    }
   })
 })

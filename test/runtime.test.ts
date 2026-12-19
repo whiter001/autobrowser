@@ -280,6 +280,44 @@ describe('runtime snapshot', () => {
     })
   })
 
+  test('persists state messages that only carry target and page epoch fields', async () => {
+    const homeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-runtime-test-'))
+    tempDirs.push(homeDir)
+
+    const runtime = await createTestRuntime({ homeDir })
+    runtime.handleExtensionMessage({
+      type: 'state',
+      activeTabId: 9,
+      targetTabId: 12,
+      pageEpochs: { 12: 3 },
+    })
+
+    const stateFilePath = path.join(homeDir, '.autobrowser', 'state.json')
+    const persisted = await waitForStateFile<{
+      token?: string
+      relayPort?: number
+      ipcPort?: number
+      startedAt?: string
+      snapshot: {
+        tabs: unknown[]
+        activeTabId: number | null
+        targetTabId: number | null
+        pageEpochs: Record<number, number>
+      }
+    }>(stateFilePath, (state) => state.snapshot?.targetTabId === 12)
+
+    expect(persisted.token).toBeString()
+    expect(persisted.relayPort).toBeNumber()
+    expect(persisted.ipcPort).toBeNumber()
+    expect(persisted.startedAt).toBeString()
+    expect(persisted.snapshot).toMatchObject({
+      tabs: [],
+      activeTabId: 9,
+      targetTabId: 12,
+      pageEpochs: { 12: 3 },
+    })
+  })
+
   test('waits for the extension to reconnect before dispatching commands', async () => {
     const homeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-runtime-test-'))
     tempDirs.push(homeDir)
