@@ -584,7 +584,9 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       ...navigationTail(
         settle.settled ? 'completed' : 'partial',
         'settle',
-        undefined,
+        // 走到 settle 说明 commit 已经通过：committed 必须写出来，
+        // 否则调用方分不清"提交了但没稳定"和"根本没提交"。
+        true,
         settle.settled,
         settle.settled ? undefined : settle.settleReason || 'page did not settle',
       ),

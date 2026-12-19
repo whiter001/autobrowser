@@ -18,6 +18,17 @@
 - `goto/open/reload/tab new` 可用 `--wait-until none|commit|domcontentloaded|interactive|load|networkidle|domquiet` 选择等待阶段，并可追加 `--wait-for url <pattern>` 或 `--wait-for selector <sel>` 等最终结果。`tab new` 固定等待新建 handle；等待失败仍在 `result.tab` 保留新 tab。等待成功后 `result.tab`/`result.meta` 会刷新为最后观察到的页面状态，`wait.meta` 仍可用于核对等待时的上下文。旧扩展缺少 wait 执行证明时 CLI 返回失败，不伪造已等待。
 - Vite/HMR 开发页的 `load`/`domcontentloaded` 可能因导航观测迟迟不到完成点而 `COMMAND_TIMEOUT`，日志里往往显示已经导航成功。这类页面改用 `--wait-until commit` 让它尽快返回，紧接着 `wait <该路由独有的 selector>` 或 `wait --text <独有文案>` 等业务渲染；commit 只表示文档已提交，不能当成渲染完成，也不要凭它就去点击或断言空态。等待失败先看 `pageEpoch`、`get url` 和 `command status`，再决定下一步。
 
+## 导航回执语义
+
+`goto`/`open`/`reload` 的回执带一组容易误读的字段：`outcome`（`dispatched`/`partial`/`completed`）、`phase`（`dispatch`/`commit`/`settle`）、`committed`、`settled`、`settleReason`，以及观测组 `observedUrl`/`observedTitle`/`baselineEpoch`/`observedEpoch`。
+
+- `phase` 只表示**流程停在哪一步**，不表示结果状态：`phase:"commit"` 也可能是 `committed:false`（没等到提交），`phase:"settle"` 表示提交已经通过、只是页面没稳定。判断有没有导航成功要看 `committed` 与 `observedUrl`。
+- 这些字段**按需写入**，没给定的可选字段不会出现在回执里。`goto`/`open` 的 `--wait false`（等价 `--wait-until none`）只发导航就返回，只有 `outcome:"dispatched"`/`phase:"dispatch"`；`--wait-until commit` 成功时 `committed` 不写、只有 `settled:true`。`reload` 的 CLI 只认 `--wait-until`/`--timeout`/`--wait-for`（没有 `--wait`），回执带 `reloaded`（分发前预算不足时是 `reloaded:false`），`--wait-until commit` 成功时写 `committed:true`、`settled:true`。两者结构不同，别按同一模板解析。
+- `committed:false` 配 `settleReason:"navigation never committed"` 表示**这次没观察到新的文档提交**（页面 epoch 没有推进），不等于"页面没导航成功"。常见原因：响应被浏览器转成下载（`Content-Disposition: attachment`，导航永不提交，文件要走 `download`）、导航被浏览器或扩展拦下、提交等待超时。同一地址再次导航仍会产生新提交（epoch 推进）；只有 hash 变化才是同文档导航，这时回执带 `navigationType:"same-document"` + `documentReloaded:false`，SPA 路由没渲染时等路由专属 selector 或显式 `reload`。
+- `committed:false` 但 `observedUrl` 已经是目标地址时，按"已经在页面上"处理：用 `get url` / `snapshot` 核对实际落地页，再决定要不要继续等元素，不要凭 `committed` 重放 `goto`。
+- `outcome:"partial"` 且 `committed:true`、`settled:false` 是"提交了但没等到稳定"：`observedUrl` 已是目标地址就继续等业务元素（`wait <selector>` / `wait --text`），别盲目 `reload`。
+- `tab new <url>` 默认**不等导航完成**就返回，回执里 `tab.status` 通常是 `loading`、`tab.url` 可能还是请求地址或空。要等落地页就带 `--wait-until` / `--wait-for url <pattern>` / `--wait-for selector <sel>`；不加等待选项时先 `tab list` 或 `get url` 核对真实落地地址，尤其是带重定向的域名。
+
 ## 搜索、引用与歧义恢复
 
 - `search "error" --context 3 --limit 20` 只读搜索当前已加载文档的可见文本，查询词是位置参数，没有 `--text` 选项。它不是 Bing 等 Web 搜索引擎封装，不能改写搜索引擎实际采用的分词、纠错、`site:`/`OR` 语义，也不负责搜索结果分页或跨站去重。`context` 为 0–50；`limit` 限制匹配窗口数（默认 20、最大 200；0 不返回窗口或续读游标），但每次仍最多返回 200 行、100000 UTF-8 字节，单个合并窗口也可能截断。
