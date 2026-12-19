@@ -60,6 +60,24 @@ export interface PageInputContext {
 }
 
 /**
+ * 把页面表达式与深 DOM helper 合成同一个块作用域后再求值。
+ *
+ * helper 源码形如 `const { collapseWhitespace, ... } = (() => {...})()`：直接拼在表达式前面时，
+ * 这些 const 会留在页面的全局词法环境里。页面里第二次求值就会报
+ * "Identifier 'collapseWhitespace' has already been declared"，
+ * 之后 eval / click / fill 等所有走页面求值的命令全部失败（刷新页面才恢复）。
+ *
+ * 包进块作用域后声明只活在块里：页面全局不再被污染，每次求值都是干净作用域。
+ * 块语句的完成值与原脚本一致，所以返回值语义不变；语句列表也能原样包进去，
+ * 不再要求调用方把表达式写成单个表达式。replMode 用同一套包装：
+ * REPL 里块内的顶层 await 与完成值都照常生效。
+ */
+export function buildScopedPageExpression(expression: string): string {
+  // 表达式末尾可能是行注释，闭合花括号必须另起一行
+  return `{\n${PAGE_CONTEXT_HELPERS_SOURCE}\n${expression}\n}`
+}
+
+/**
  * 组装页面输入类命令的共享上下文（目标标签、元素选择器解析、页面求值入口），
  * 让各子域不必互相 import。
  */
@@ -80,11 +98,7 @@ export function createPageInputContext({
     expression: string,
     options?: EvaluateInTabContextOptions,
   ) => {
-    return evaluateInTabContextBase<TValue>(
-      tabId,
-      `${PAGE_CONTEXT_HELPERS_SOURCE}\n${expression}`,
-      options,
-    )
+    return evaluateInTabContextBase<TValue>(tabId, buildScopedPageExpression(expression), options)
   }
 
   return {

@@ -450,6 +450,8 @@ describe('production evaluate and debugger dispatch cancellation gates', () => {
 })
 
 describe('evaluateScript top-level function body compatibility', () => {
+  // 直接求值路径把 helper 与脚本合进同一个块作用域（见 buildScopedPageExpression），
+  // 脚本不再是整段表达式的结尾，而是被包在块里，所以断言包含关系
   const isolated = (script: string) =>
     `(() => { const args = {};
 if (globalThis.location?.href.startsWith('chrome-error://')) return { __autobrowserNavigationFailed: true, url: globalThis.location.href };
@@ -506,7 +508,7 @@ return eval(${JSON.stringify(script)}) })()`
     )
 
     await expect(pageInput.evaluateScript(1, '6 * 7', null)).resolves.toBe(42)
-    expect(expression.endsWith(isolated('6 * 7'))).toBe(true)
+    expect(expression).toContain(isolated('6 * 7'))
   })
 
   test('reruns a top-level const script without leaking declarations into the page global', async () => {
@@ -527,7 +529,7 @@ return eval(${JSON.stringify(script)}) })()`
 
     await expect(pageInput.evaluateScript(1, script, null)).resolves.toBe(3)
     await expect(pageInput.evaluateScript(1, script, null)).resolves.toBe(3)
-    expect(expression.endsWith(isolated(script))).toBe(true)
+    expect(expression).toContain(isolated(script))
     expect(runInPageScope('typeof collected')).toBe('undefined')
     expect(runInPageScope('typeof total')).toBe('undefined')
     expect(runInPageScope('typeof pick')).toBe('undefined')
@@ -553,9 +555,9 @@ return eval(${JSON.stringify(script)}) })()`
     await expect(pageInput.evaluateScript(1, script, null)).resolves.toEqual({ ok: true })
     // direct eval → replMode（同样不接受顶层 return）→ async IIFE
     expect(calls).toHaveLength(3)
-    expect(calls[0]?.expression.endsWith(isolated(script))).toBe(true)
+    expect(calls[0]?.expression).toContain(isolated(script))
     expect(calls[1]?.options?.replMode).toBe(true)
-    expect(calls[2]?.expression.endsWith(`(async (args) => {\n${script}\n})({})`)).toBe(true)
+    expect(calls[2]?.expression).toContain(`(async (args) => {\n${script}\n})({})`)
   })
 
   test('falls back to async IIFE when a script mixes top-level await and return', async () => {
@@ -578,7 +580,7 @@ return eval(${JSON.stringify(script)}) })()`
 
     await expect(pageInput.evaluateScript(1, script, null)).resolves.toBe(42)
     expect(calls).toHaveLength(3)
-    expect(calls[2]?.expression.endsWith(`(async (args) => {\n${script}\n})({})`)).toBe(true)
+    expect(calls[2]?.expression).toContain(`(async (args) => {\n${script}\n})({})`)
   })
 
   test('retries top-level await as a replMode evaluation that keeps the completion value', async () => {
@@ -600,9 +602,9 @@ return eval(${JSON.stringify(script)}) })()`
 
     await expect(pageInput.evaluateScript(1, script, null)).resolves.toBe(42)
     expect(calls).toHaveLength(2)
-    expect(calls[0]?.expression.endsWith(isolated(script))).toBe(true)
+    expect(calls[0]?.expression).toContain(isolated(script))
     // replMode 直接送原始脚本：顶层 await 由 CDP 解析，完成值不再被 async IIFE 吃掉
-    expect(calls[1]?.expression.endsWith(script)).toBe(true)
+    expect(calls[1]?.expression).toContain(script)
     expect(calls[1]?.expression).not.toContain('eval(')
     expect(calls[1]?.options?.replMode).toBe(true)
   })
@@ -626,7 +628,7 @@ return eval(${JSON.stringify(script)}) })()`
 
     await expect(pageInput.evaluateScript(1, script, null)).resolves.toBe('ok')
     expect(calls).toHaveLength(2)
-    expect(calls[1]?.expression.endsWith(script)).toBe(true)
+    expect(calls[1]?.expression).toContain(script)
     expect(calls[1]?.expression).not.toContain('eval(')
   })
 
@@ -776,7 +778,7 @@ return eval(${JSON.stringify(script)}) })()`
       'missing is not defined',
     )
     expect(expressions).toHaveLength(1)
-    expect(expressions[0]?.endsWith(isolated('missing'))).toBe(true)
+    expect(expressions[0]).toContain(isolated('missing'))
   })
 
   test('enforces an opt-in UTF-8 result size limit without truncating', async () => {
@@ -861,9 +863,9 @@ return eval(${JSON.stringify(script)}) })()`
     expect(calls[0]?.expression).toContain('const args = {"keyword":"shoes"}')
     // replMode 只能在脚本前面补声明，完成值仍是脚本最后一条表达式
     expect(calls[1]?.expression).toContain('const args = {"keyword":"shoes"};')
-    expect(calls[1]?.expression.endsWith(script)).toBe(true)
+    expect(calls[1]?.expression).toContain(script)
     // async IIFE 用形参，脚本自己写 const args 也不会撞名
-    expect(calls[2]?.expression.endsWith('})({"keyword":"shoes"})')).toBe(true)
+    expect(calls[2]?.expression).toContain('})({"keyword":"shoes"})')
   })
 
   test('passes args as the second element-function parameter', async () => {
