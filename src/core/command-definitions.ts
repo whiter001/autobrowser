@@ -1433,6 +1433,11 @@ export interface CommandDescriptor {
    * add 注册在具体 tab 上，list/remove 仍是无目标的控制面命令。
    */
   tabTargetActions?: readonly string[]
+  /**
+   * 目标 tab 有未处理 JS 对话框时必须拒绝（MODAL_OPEN）。
+   * 页面主线程被 confirm/prompt 冻结时，这些命令会一直挂到预算耗尽。
+   */
+  blockedByDialog?: boolean
 }
 
 const TAB_TARGET_COMMANDS = [
@@ -1563,6 +1568,71 @@ const TAB_TARGET_ACTIONS: Record<string, readonly string[]> = {
   script: ['add'],
 }
 
+/**
+ * 目标 tab 存在未处理 JS 对话框时必须拒绝的命令。
+ *
+ * 未处理的 confirm/prompt 会冻结该 tab 的页面主线程：页面里的 DOM 遍历、脚本求值、
+ * CDP attach 都拿不到回执，命令只会一直挂到预算耗尽。所以凡是会在目标页面里执行
+ * 脚本或依赖该页面渲染结果的命令，都要在执行前用 MODAL_OPEN 明确拒绝。
+ *
+ * 只有 alert/beforeunload 会被自动 accept（见 connection-debugger-events.ts），
+ * confirm/prompt 始终留到 agent 显式处理为止。
+ *
+ * 不在此列表的命令分两类：
+ * - 纯内存/纯 CDP 事件的读取类（console、actions、network requests、video status 等），
+ *   不碰页面主线程，对话框打开时照常可用；
+ * - 自带降级路径的读取类（snapshot、search）：页面被冻结时它们返回
+ *   readyState:'blocked' 与 modal 描述，agent 能看到「被对话框挡住」而不是挂死。
+ */
+const DIALOG_BLOCKED_COMMANDS = [
+  'goto',
+  'open',
+  'eval',
+  'feed',
+  'screenshot',
+  'click',
+  'dblclick',
+  'fill',
+  'fillform',
+  'find',
+  'type',
+  'highlight',
+  'hover',
+  'locator',
+  'press',
+  'keyboard',
+  'focus',
+  'select',
+  'check',
+  'uncheck',
+  'scroll',
+  'scrollintoview',
+  'drag',
+  'drop',
+  'mousemove',
+  'mousedown',
+  'mouseup',
+  'mousewheel',
+  'upload',
+  'back',
+  'forward',
+  'reload',
+  'frame',
+  'is',
+  'get',
+  'media',
+  'wait',
+  // 会写页面或读页面存储/剪贴板的命令：页面主线程被冻结时一律挂死，没有降级路径
+  'read_page',
+  'storage',
+  'clipboard',
+  'state',
+  'pdf',
+  'set',
+] as const
+
+const DIALOG_BLOCKED_COMMAND_SET = new Set<string>(DIALOG_BLOCKED_COMMANDS)
+
 /** CLI、relay 与扩展共享的命令目录；各接口仍可保留自己的语法和说明文案。 */
 export const COMMAND_CATALOG: CommandDescriptor[] = [
   ...CONTROL_COMMANDS,
@@ -1574,6 +1644,7 @@ export const COMMAND_CATALOG: CommandDescriptor[] = [
     : {}),
   ...(FRAME_TARGET_COMMAND_SET.has(name) ? { supportsFrameTarget: true } : {}),
   ...(TAB_TARGET_ACTIONS[name] ? { tabTargetActions: TAB_TARGET_ACTIONS[name] } : {}),
+  ...(DIALOG_BLOCKED_COMMAND_SET.has(name) ? { blockedByDialog: true } : {}),
 }))
 
 const COMMAND_CATALOG_BY_NAME = new Map(COMMAND_CATALOG.map((spec) => [spec.name, spec]))
@@ -1596,4 +1667,13 @@ export function commandSupportsTabTargetAction(command: string, action?: string)
 
 export function commandSupportsFrameTarget(command: string): boolean {
   return getCommandDescriptor(command)?.supportsFrameTarget === true
+}
+
+/**
+ * 该命令是否必须被「目标 tab 有未处理对话框」的守卫拦下。
+ *
+ * 扩展侧用它派生 MODAL_OPEN 拒绝逻辑，避免在 extension/ 里另抄一份命令名清单。
+ */
+export function commandBlockedByDialog(command: string): boolean {
+  return getCommandDescriptor(command)?.blockedByDialog === true
 }

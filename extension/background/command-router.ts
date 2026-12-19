@@ -37,6 +37,7 @@ import {
   commandSupportsTabTargetForAction,
   validateCommandArgs,
 } from '../../src/core/command-spec.js'
+import { commandBlockedByDialog } from '../../src/core/command-definitions.js'
 import type { ExtensionControlDomain } from './extension-control.js'
 import type {
   CommandDomainDependencies,
@@ -54,47 +55,6 @@ import type {
   TabInput,
   TabSummary,
 } from './types.js'
-
-/** 目标 tab 存在未处理 JS 对话框时需要拒绝的命令（交互/导航/读取类）。 */
-const DIALOG_BLOCKED_COMMANDS = new Set([
-  'goto',
-  'open',
-  'eval',
-  'feed',
-  'screenshot',
-  'click',
-  'dblclick',
-  'fill',
-  'fillform',
-  'find',
-  'type',
-  'highlight',
-  'hover',
-  'locator',
-  'press',
-  'keyboard',
-  'focus',
-  'select',
-  'check',
-  'uncheck',
-  'scroll',
-  'scrollintoview',
-  'drag',
-  'drop',
-  'mousemove',
-  'mousedown',
-  'mouseup',
-  'mousewheel',
-  'upload',
-  'back',
-  'forward',
-  'reload',
-  'frame',
-  'is',
-  'get',
-  'media',
-  'wait',
-])
 
 interface CommandRouterDependencies extends CommandDomainDependencies {
   extensionControl: ExtensionControlDomain
@@ -321,7 +281,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
   }
 
   async function assertNoOpenDialog(command: string, tabTarget: TabInput): Promise<void> {
-    if (!DIALOG_BLOCKED_COMMANDS.has(command)) return
+    if (!commandBlockedByDialog(command)) return
     let tabId = resolveDialogTabId(tabTarget)
     if (tabId === null && (tabTarget == null || typeof tabTarget === 'string')) {
       const tab = await getTargetTab(tabTarget)
