@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createCommandRouter } from '../extension/background/command-router.js'
+import type { PageObserveDependencies } from '../extension/background/page-observe-context.js'
+import { createWaitFeature } from '../extension/background/page-observe-wait.js'
 import {
   createStaleTabHandleError,
   invalidatePageRefs,
@@ -18,6 +20,7 @@ import type {
   VideoDomain,
   WebMcpDomain,
 } from '../extension/background/command-domains.js'
+import type { CommandExecutionContext } from '../extension/background/operation-types.js'
 import type {
   DialogState,
   ExtensionState,
@@ -104,7 +107,16 @@ export function createMinimalRouter(overrides?: {
   findSemanticTarget?: (tabId: unknown, options: unknown, frame: unknown) => Promise<unknown>
   download?: (args: Record<string, unknown>) => Promise<unknown>
   mediaList?: (tabId: number, frame: unknown, options: unknown) => Promise<unknown>
-  waitSelector?: (tabId: unknown, frame: unknown) => Promise<void>
+  waitSelector?: (
+    tabId: unknown,
+    frame: unknown,
+    context?: CommandExecutionContext,
+  ) => Promise<void>
+  waitWithTimeout?: (
+    tabId: unknown,
+    ms: number,
+    context?: CommandExecutionContext,
+  ) => Promise<unknown>
   getRequestDetail?: () => Promise<unknown>
   stopHar?: (options?: { captureId?: string; includeUrls?: boolean }) => Promise<unknown>
   clickSelector?: (tabId: unknown, selector: unknown, frame?: unknown) => Promise<unknown>
@@ -366,8 +378,12 @@ export function createMinimalRouter(overrides?: {
             windows: [],
           }
         },
-        waitWithTimeout: async (_tabId: unknown, ms: number) => {
+        waitWithTimeout: async (_tabId: unknown, ms: number, context?: CommandExecutionContext) => {
           waitTimeoutCalls.push(ms)
+          if (overrides?.waitWithTimeout) {
+            return await overrides.waitWithTimeout(_tabId, ms, context)
+          }
+          return undefined
         },
         waitForSelectorState: async (
           _tabId: unknown,
@@ -375,9 +391,10 @@ export function createMinimalRouter(overrides?: {
           state: unknown,
           timeout: unknown,
           frame: unknown,
+          context?: CommandExecutionContext,
         ) => {
           waitSelectorCalls.push({ selector, state, timeout })
-          await overrides?.waitSelector?.(_tabId, frame)
+          await overrides?.waitSelector?.(_tabId, frame, context)
           return {
             waited: true,
             condition: 'selector-stable',
@@ -1545,6 +1562,127 @@ describe('command router eval cancellation', () => {
 
     releaseBlocker()
     await blocker.catch(() => {})
+  })
+})
+
+describe('command router wait cancellation', () => {
+  test('cancelling a running wait releases the tab queue and never completes late', async () => {
+    const { waitWithTimeout } = createWaitFeature(stub<PageObserveDependencies>({}))
+    let waitStarted!: () => void
+    const waitStartedPromise = new Promise<void>((resolve) => {
+      waitStarted = resolve
+    })
+    let waitSettled!: (error: unknown) => void
+    const waitSettledPromise = new Promise<unknown>((resolve) => {
+      waitSettled = resolve
+    })
+    const { router, snapshotCalls } = createMinimalRouter({
+      waitWithTimeout: async (tabId, ms, context) => {
+        waitStarted()
+        try {
+          return await waitWithTimeout(tabId as number, ms, context)
+        } catch (error) {
+          waitSettled(error)
+          throw error
+        }
+      },
+    })
+
+    const pending = router.handleCommand({
+      command: 'wait',
+      id: 'wait-running',
+      args: { tabId: 1, type: 'time', ms: 10_000 },
+    })
+    const outcome = pending.catch((error) => error)
+    await waitStartedPromise
+    expect(router.cancelCommand('wait-running')).toBe(true)
+    await expect(outcome).resolves.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    const settled = await Promise.race([
+      waitSettledPromise,
+      new Promise((resolve) => setTimeout(() => resolve('timeout'), 500)),
+    ])
+    expect(settled).toMatchObject({ code: 'COMMAND_CANCELLED' })
+
+    // 队列已和被取消的 wait 脱钩：同 tab 后继命令立即运行。
+    const snapshot = await router.handleCommand({ command: 'snapshot', args: { tabId: 1 } })
+    expect(snapshot).toMatchObject({ snapshotId: 'snapshot-1' })
+    expect(snapshotCalls).toHaveLength(1)
+
+    await Bun.sleep(20)
+    const status = (await router.handleCommand({
+      command: 'command',
+      args: { action: 'status', commandId: 'wait-running' },
+    })) as { commands: Array<Record<string, unknown>> }
+    const entry = status.commands.find((command) => command.id === 'wait-running')
+    expect(entry?.state).not.toBe('completed_late')
+    expect(entry?.result).toBeUndefined()
+  })
+
+  test('media waitFor forwards the command context to the selector wait', async () => {
+    let waitContext: CommandExecutionContext | undefined
+    let waitStarted!: () => void
+    let releaseWait!: () => void
+    const waitStartedPromise = new Promise<void>((resolve) => {
+      waitStarted = resolve
+    })
+    const waitGate = new Promise<void>((resolve) => {
+      releaseWait = resolve
+    })
+    const { router } = createMinimalRouter({
+      mediaList: async () => ({ media: [] }),
+      waitSelector: async (_tabId, _frame, context) => {
+        waitContext = context
+        waitStarted()
+        await waitGate
+      },
+    })
+
+    const pending = router.handleCommand({
+      command: 'media',
+      id: 'media-wait',
+      args: { tabId: 1, action: 'list', waitFor: 'article', selector: 'article' },
+    })
+    const outcome = pending.catch((error) => error)
+    await waitStartedPromise
+    expect(waitContext?.cancelled).toBe(false)
+    expect(router.cancelCommand('media-wait')).toBe(true)
+    await expect(outcome).resolves.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    expect(waitContext?.cancelled).toBe(true)
+    releaseWait()
+    await Bun.sleep(0)
+  })
+
+  test('reload waitFor forwards the command context to the selector wait', async () => {
+    let waitContext: CommandExecutionContext | undefined
+    let waitStarted!: () => void
+    let releaseWait!: () => void
+    const waitStartedPromise = new Promise<void>((resolve) => {
+      waitStarted = resolve
+    })
+    const waitGate = new Promise<void>((resolve) => {
+      releaseWait = resolve
+    })
+    const { router } = createMinimalRouter({
+      waitSelector: async (_tabId, _frame, context) => {
+        waitContext = context
+        waitStarted()
+        await waitGate
+      },
+    })
+
+    const pending = router.handleCommand({
+      command: 'reload',
+      id: 'reload-wait',
+      args: { tabId: 1, waitFor: 'selector', selector: '#done' },
+    })
+    const outcome = pending.catch((error) => error)
+    await waitStartedPromise
+    expect(waitContext?.cancelled).toBe(false)
+    expect(router.cancelCommand('reload-wait')).toBe(true)
+    await expect(outcome).resolves.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    expect(waitContext?.cancelled).toBe(true)
+    releaseWait()
+    await Bun.sleep(0)
   })
 })
 

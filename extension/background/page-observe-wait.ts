@@ -1,20 +1,29 @@
 import { createToolError } from '../../src/core/tool-error.js'
 import { escapeRegExp } from '../../src/core/text.js'
+import type { CommandExecutionContext } from './command-queue.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
+import { waitForDelay } from './page-input-navigation-helpers.js'
 import { PAGE_CONTEXT_HELPERS_SOURCE } from './page-script-sources.js'
 import { withFrameSelectorOptions } from './targeting.js'
 import { sleep } from './timers.js'
 import type { FrameSelector, TabInput } from './types.js'
 
+function withCommandContextOptions(context?: CommandExecutionContext) {
+  return context ? { commandContext: context } : {}
+}
+
 async function pollUntil<TResult>(
   timeout: number,
   step: () => Promise<TResult | null>,
   timeoutMessage: string,
+  context?: CommandExecutionContext,
 ): Promise<TResult> {
   const startTime = Date.now()
 
   while (true) {
+    context?.throwIfCancelled()
     const result = await step()
+    context?.throwIfCancelled()
     if (result !== null) {
       return result
     }
@@ -22,7 +31,8 @@ async function pollUntil<TResult>(
     const elapsed = Date.now() - startTime
     if (elapsed >= timeout) break
     // 最后一次睡眠后仍再确认一次：条件可能在预算边界前刚满足，不能在此时直接退出循环。
-    await sleep(Math.min(100, timeout - elapsed))
+    // 等待间隔同样可被取消即时唤醒，避免取消后仍按 100ms 节奏继续探测。
+    await waitForDelay(Math.min(100, timeout - elapsed), sleep, context)
   }
 
   throw createToolError('WAIT_NOT_CONFIRMED', timeoutMessage, { details: { timeoutMs: timeout } })
@@ -35,33 +45,81 @@ function waitForDebuggerEvent<TResult>(
   matches: (source: { tabId?: number }, method: string, params?: unknown) => boolean,
   buildResult: () => TResult,
   timeoutMessage: string,
+  context?: CommandExecutionContext,
 ): Promise<TResult> {
   return new Promise((resolve, reject) => {
-    // 统一在一处收敛 listener/timeout 清理，避免新增等待类型时遗漏解除订阅。
+    let settled = false
+    let timeoutId: ReturnType<typeof setTimeout> | null = null
+    let listening = false
+
+    // 统一在一处收敛 listener/timeout/abort 清理，避免新增等待类型时遗漏解除订阅。
     const cleanup = () => {
-      chrome.debugger.onEvent.removeListener(listener)
-      clearTimeout(timeoutId)
+      if (listening) {
+        chrome.debugger.onEvent.removeListener(listener)
+        listening = false
+      }
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId)
+        timeoutId = null
+      }
+      context?.signal.removeEventListener('abort', onAbort)
     }
 
-    const listener = (source: { tabId?: number }, method: string, params?: unknown) => {
-      if (source.tabId === tabId && matches(source, method, params)) {
-        cleanup()
-        resolve(buildResult())
+    const fail = (error: unknown) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      reject(error)
+    }
+
+    const succeed = (result: TResult) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resolve(result)
+    }
+
+    const onAbort = () => {
+      if (!context) return
+      try {
+        context.throwIfCancelled()
+      } catch (error) {
+        fail(error)
       }
     }
 
-    const timeoutId = setTimeout(() => {
-      cleanup()
-      reject(
+    const listener = (source: { tabId?: number }, method: string, params?: unknown) => {
+      if (settled) return
+      if (source.tabId !== tabId || !matches(source, method, params)) return
+      // 事件可能迟到在取消之后；已取消的 wait 不能用迟到事件完成。
+      if (context?.cancelled) {
+        onAbort()
+        return
+      }
+      succeed(buildResult())
+    }
+
+    try {
+      context?.throwIfCancelled()
+    } catch (error) {
+      reject(error)
+      return
+    }
+
+    timeoutId = setTimeout(() => {
+      fail(
         createToolError('WAIT_NOT_CONFIRMED', timeoutMessage, { details: { timeoutMs: timeout } }),
       )
     }, timeout)
 
     chrome.debugger.onEvent.addListener(listener)
-    enable().catch((error) => {
-      cleanup()
-      reject(error)
-    })
+    listening = true
+    context?.signal.addEventListener('abort', onAbort, { once: true })
+    // abort 可能落在 throwIfCancelled 与 listener 注册之间；AbortSignal 不会补发旧事件。
+    if (context?.signal.aborted) onAbort()
+    // 已经取消时不再 enable：否则 Page.enable 等命令仍会打到页面，白白留下副作用。
+    if (settled) return
+    enable().catch((error) => fail(error))
   })
 }
 
@@ -104,10 +162,21 @@ export function createWaitFeature({
   evaluateInTabContext,
   sendDebuggerCommand,
 }: PageObserveDependencies) {
-  async function waitForLoadEvent(tabId: TabInput, timeout = 100000) {
+  async function waitForLoadEvent(
+    tabId: TabInput,
+    timeout = 100000,
+    context?: CommandExecutionContext,
+  ) {
+    context?.throwIfCancelled()
     const tab = await getTargetTab(tabId)
+    context?.throwIfCancelled()
     // 页面可能早已加载完成，之后不会再触发 load 事件，先查 readyState 避免空等到超时
-    const { value: readyState } = await evaluateInTabContext<string>(tab.id, 'document.readyState')
+    const { value: readyState } = await evaluateInTabContext<string>(
+      tab.id,
+      'document.readyState',
+      withFrameSelectorOptions(null, withCommandContextOptions(context)),
+    )
+    context?.throwIfCancelled()
     if (readyState === 'complete') {
       return { waited: true, condition: 'load' }
     }
@@ -116,23 +185,30 @@ export function createWaitFeature({
       tab.id,
       timeout,
       async () => {
-        await sendDebuggerCommand(tab.id, 'Page.enable', {})
+        await sendDebuggerCommand(tab.id, 'Page.enable', {}, context)
       },
       (_, method) => method === 'Page.loadEventFired',
       () => ({ waited: true, condition: 'load' }),
       'wait load timeout',
+      context,
     )
   }
 
-  async function waitForNetworkIdle(tabId: TabInput, timeout = 100000) {
+  async function waitForNetworkIdle(
+    tabId: TabInput,
+    timeout = 100000,
+    context?: CommandExecutionContext,
+  ) {
+    context?.throwIfCancelled()
     const tab = await getTargetTab(tabId)
+    context?.throwIfCancelled()
     return await waitForDebuggerEvent(
       tab.id,
       timeout,
       async () => {
         await Promise.all([
-          sendDebuggerCommand(tab.id, 'Page.enable', {}),
-          sendDebuggerCommand(tab.id, 'Page.setLifecycleEventsEnabled', { enabled: true }),
+          sendDebuggerCommand(tab.id, 'Page.enable', {}, context),
+          sendDebuggerCommand(tab.id, 'Page.setLifecycleEventsEnabled', { enabled: true }, context),
         ])
       },
       (_, method, params) => {
@@ -141,6 +217,7 @@ export function createWaitFeature({
       },
       () => ({ waited: true, condition: 'networkidle' }),
       'wait networkidle timeout',
+      context,
     )
   }
 
@@ -150,8 +227,11 @@ export function createWaitFeature({
     state = 'visible',
     timeout = 100000,
     frameSelector: FrameSelector,
+    context?: CommandExecutionContext,
   ) {
+    context?.throwIfCancelled()
     const { tab, resolvedSelector } = await resolveElementSelectorForTab(tabId, selector)
+    context?.throwIfCancelled()
     const hidden = state === 'hidden'
 
     const getVisibleSignature = async () => {
@@ -190,7 +270,7 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
 
           return { signature: String(visibleNodes.length) + ':' + fingerprint };
         })()`,
-        withFrameSelectorOptions(frameSelector),
+        withFrameSelectorOptions(frameSelector, withCommandContextOptions(context)),
       )
 
       return value?.signature || null
@@ -223,6 +303,7 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
             : null
         },
         `wait stable timeout: ${selector}`,
+        context,
       )
     }
 
@@ -248,6 +329,7 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
             : null
         },
         `wait new timeout: ${selector}`,
+        context,
       )
     }
 
@@ -268,12 +350,13 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
             })();
             return ${hidden ? '!visible' : 'visible'};
           })()`,
-          withFrameSelectorOptions(frameSelector),
+          withFrameSelectorOptions(frameSelector, withCommandContextOptions(context)),
         )
 
         return value === true ? { waited: true, condition: 'selector', selector, state } : null
       },
       `wait selector timeout: ${selector}`,
+      context,
     )
   }
 
@@ -282,14 +365,16 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
     urlPattern: string,
     timeout = 100000,
     frameSelector: FrameSelector,
+    context?: CommandExecutionContext,
   ) {
+    context?.throwIfCancelled()
     return await pollUntil(
       timeout,
       async () => {
         const { value } = await evaluateInTabContext<string>(
           tabId,
           'window.location.href',
-          withFrameSelectorOptions(frameSelector),
+          withFrameSelectorOptions(frameSelector, withCommandContextOptions(context)),
         )
         const currentUrl = value || ''
         if (!matchesUrlPattern(currentUrl, urlPattern)) {
@@ -304,6 +389,7 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
         }
       },
       `wait url timeout: ${urlPattern}`,
+      context,
     )
   }
 
@@ -313,7 +399,9 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
     timeout = 100000,
     frameSelector: FrameSelector,
     gone = false,
+    context?: CommandExecutionContext,
   ) {
+    context?.throwIfCancelled()
     return await pollUntil(
       timeout,
       async () => {
@@ -330,13 +418,14 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
               : false;
             return ${gone ? '!found' : 'found'};
           })()`,
-          withFrameSelectorOptions(frameSelector),
+          withFrameSelectorOptions(frameSelector, withCommandContextOptions(context)),
         )
         return value === true
           ? { waited: true, condition: gone ? 'text-gone' : 'text', text }
           : null
       },
       `wait ${gone ? 'text-gone' : 'text'} timeout: ${text}`,
+      context,
     )
   }
 
@@ -345,7 +434,9 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
     expression: string,
     timeout = 100000,
     frameSelector: FrameSelector,
+    context?: CommandExecutionContext,
   ) {
+    context?.throwIfCancelled()
     return await pollUntil(
       timeout,
       async () => {
@@ -360,17 +451,22 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
           })())`,
           // 单次 poll 的 evaluate 上限比 wait 自身超时更长：长 wait 不会被默认 60s 掐断，
           // 整体超时由 pollUntil 自己兜底并给出明确的 wait timeout 错误
-          withFrameSelectorOptions(frameSelector, { timeoutMs: timeout + 5000 }),
+          withFrameSelectorOptions(frameSelector, {
+            timeoutMs: timeout + 5000,
+            ...withCommandContextOptions(context),
+          }),
         )
 
         return value === true ? { waited: true, condition: 'fn', expression } : null
       },
       `wait fn timeout: ${expression}`,
+      context,
     )
   }
 
-  async function waitWithTimeout(_tabId: TabInput, ms: number) {
-    await sleep(ms)
+  async function waitWithTimeout(_tabId: TabInput, ms: number, context?: CommandExecutionContext) {
+    await waitForDelay(ms, sleep, context)
+    context?.throwIfCancelled()
     return { waited: true, condition: 'time', ms }
   }
 

@@ -201,7 +201,12 @@ export function createCommandHandlers({
     throw new Error(`unsupported find action: ${action}`)
   }
 
-  async function handleWait(tabId: TabInput, args: CommandArgs, frameSelector: FrameSelector) {
+  async function handleWait(
+    tabId: TabInput,
+    args: CommandArgs,
+    frameSelector: FrameSelector,
+    context?: CommandExecutionContext,
+  ) {
     const timeout = readNumberArg(args, 'timeout', 100000)
     const waitType = readStringArg(args, 'type')
     const waitMs = readNumberArg(args, 'ms', 0)
@@ -219,7 +224,7 @@ export function createCommandHandlers({
       if (waitMs <= 0) {
         throw new Error('wait type "time" requires a positive ms duration (pass --ms <ms>)')
       }
-      return await pageObserve.waitWithTimeout(tabId, waitMs)
+      return await pageObserve.waitWithTimeout(tabId, waitMs, context)
     }
     if (waitType === 'selector' || waitSelector) {
       return await pageObserve.waitForSelectorState(
@@ -228,18 +233,28 @@ export function createCommandHandlers({
         waitState,
         timeout,
         frameSelector,
+        context,
       )
     }
     if (waitType === 'url' || waitUrl) {
-      return await pageObserve.waitForUrl(tabId, waitUrl, timeout, frameSelector)
+      return await pageObserve.waitForUrl(tabId, waitUrl, timeout, frameSelector, context)
     }
     if (waitType === 'text' || waitText) {
-      return await pageObserve.waitForText(tabId, waitText, timeout, frameSelector, waitGone)
+      return await pageObserve.waitForText(
+        tabId,
+        waitText,
+        timeout,
+        frameSelector,
+        waitGone,
+        context,
+      )
     }
-    if (waitType === 'load') return await pageObserve.waitForLoadEvent(tabId, timeout)
-    if (waitType === 'networkidle') return await pageObserve.waitForNetworkIdle(tabId, timeout)
+    if (waitType === 'load') return await pageObserve.waitForLoadEvent(tabId, timeout, context)
+    if (waitType === 'networkidle') {
+      return await pageObserve.waitForNetworkIdle(tabId, timeout, context)
+    }
     if (waitType === 'fn' || waitFn) {
-      return await pageObserve.waitForExpression(tabId, waitFn, timeout, frameSelector)
+      return await pageObserve.waitForExpression(tabId, waitFn, timeout, frameSelector, context)
     }
     // 兜底路径：等待条件缺失或类型拼错时给出可用类型清单，避免只抛出空串错误
     const waitTypeLabel = waitType.trim() ? waitType : '(empty)'
@@ -342,6 +357,7 @@ export function createCommandHandlers({
           ...(waitFor === 'url' ? { url: value } : { selector: value, state: 'visible' }),
         },
         frameSelector,
+        context,
       )
       return {
         ...(navigationResult as Record<string, unknown>),
@@ -431,7 +447,7 @@ export function createCommandHandlers({
       responseFormat: detailed ? 'detailed' : 'concise',
     })
   })
-  register(['feed'], async ({ scope }) => {
+  register(['feed'], async ({ scope, context }) => {
     const { args } = scope
     return await pageObserve.collectFeed(
       scope.tabId,
@@ -444,6 +460,7 @@ export function createCommandHandlers({
         stallRounds: readNumberArg(args, 'stallRounds', 3),
       },
       scope.frameSelector,
+      context,
     )
   })
   register(['search'], async ({ scope }) => {
@@ -460,7 +477,7 @@ export function createCommandHandlers({
       scope.frameSelector,
     )
   })
-  register(['read_page'], async ({ scope }) => {
+  register(['read_page'], async ({ scope, context }) => {
     const { args } = scope
     const cursor = readOptionalStringArg(args, 'cursor')
     const maxChars = readOptionalNumberArg(args, 'maxChars')
@@ -476,6 +493,7 @@ export function createCommandHandlers({
         ...(readBooleanArg(args, 'includeCapturedText') ? { includeCapturedText: true } : {}),
       },
       scope.frameSelector,
+      context,
     )
   })
   register(['screenshot'], async ({ scope, context }) => {
@@ -685,6 +703,7 @@ export function createCommandHandlers({
           readStringArg(args, 'url'),
           timeout,
           frameSelector,
+          context,
         ),
       }
     }
@@ -697,6 +716,7 @@ export function createCommandHandlers({
           'visible',
           timeout,
           frameSelector,
+          context,
         ),
       }
     }
@@ -771,6 +791,7 @@ export function createCommandHandlers({
               timeout: readNumberArg(args, 'timeoutMs', 100000),
             },
             executionFrame,
+            context,
           ),
         }
       : undefined
@@ -790,8 +811,8 @@ export function createCommandHandlers({
     )
     return { ...result, ...(wait ? { wait } : {}) }
   })
-  register(['wait'], async ({ scope }) => {
-    return await handleWait(scope.tabId, scope.args, scope.frameSelector)
+  register(['wait'], async ({ scope, context }) => {
+    return await handleWait(scope.tabId, scope.args, scope.frameSelector, context)
   })
   register(['console', 'errors'], async ({ scope }) => await handleDiagnosticsCommand(scope))
   register(['batch'], async ({ scope, context }) => await handleBatchCommand(scope.args, context))

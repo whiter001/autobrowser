@@ -46,6 +46,23 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
         const shadowTraversal = deepCollectElementsWithStats(scope);
         const deepElements = shadowTraversal.elements;
         const shadowStats = shadowTraversal.stats;
+        const nodeLimit = normalizeMaxNodes();
+        const matchesDeepSelector = (node, selector) =>
+          typeof node.matches === 'function' && node.matches(selector);
+        // 分阶段刷新：初始收集只服务名称索引与影子诊断，后续每个消费者在自己的时点
+        // 重新收集，保证与旧的 deepQuerySelectorAll 路径读到同一时刻的 DOM。
+        // 收集被节点上限截断时返回 null，该消费者回退旧的完整查询；
+        // 截断一旦出现就是粘滞的：后续阶段直接用旧查询，不再做无效收集。
+        let forceDeepQuery = deepElements.length >= nodeLimit;
+        const collectFresh = (root) => {
+          if (forceDeepQuery) return null;
+          const collected = deepCollectElements(root);
+          if (collected.length >= nodeLimit) {
+            forceDeepQuery = true;
+            return null;
+          }
+          return collected;
+        };
         await yieldToBrowser();
         // 传入遍历根：scope 为 document 时名称索引覆盖整棵树，未命中即确定负结果。
         const nameIndex = createPageNameIndex(deepElements, scope);
@@ -128,9 +145,13 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
           antTreeNodeSelector,
         ];
 
-        // 合并成单个选择器，一次遍历取齐全部候选（deepQuerySelectorAll 内部已去重）
+        // 合并成单个选择器，候选与 frame 共用同一次收集：两者之间原本没有 await，
+        // 只有布局/属性读取，DOM 时点等价。
         const actionableSelector = selectors.join(',');
-        const candidates = deepQuerySelectorAll(scope, actionableSelector);
+        const sharedNodes = collectFresh(scope);
+        const candidates = sharedNodes
+          ? sharedNodes.filter((node) => matchesDeepSelector(node, actionableSelector))
+          : deepQuerySelectorAll(scope, actionableSelector);
         // Element.querySelectorAll 不含根自身，子树根命中选择器时补进候选
         if (scope instanceof HTMLElement && scope.matches(actionableSelector)) {
           candidates.unshift(scope);
@@ -182,7 +203,10 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
           selectedElements.push({ element, rect, role });
         }
         const selectedFrames = [];
-        for (const frame of deepQuerySelectorAll(scope, 'iframe')) {
+        const frameNodes = sharedNodes
+          ? sharedNodes.filter((node) => matchesDeepSelector(node, 'iframe'))
+          : deepQuerySelectorAll(scope, 'iframe');
+        for (const frame of frameNodes) {
           if (!(frame instanceof HTMLIFrameElement)) continue;
           const rect = frame.getBoundingClientRect(), style = getComputedStyle(frame);
           if (rect.width <= 0 || rect.height <= 0 || style.display === 'none' ||
@@ -191,7 +215,12 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
         }
         await yieldToBrowser();
         // 第二趟批量分配 ref，再用已读 rect 构造条目。
-        const elementIndexes = computeStableRefIndexes(deepQuerySelectorAll(document, '[' + refAttribute + ']'),
+        // scope 覆盖整页时在此时点重新收集 ref 载体；子树仍按旧路径扫描整个 document。
+        const elementScopeNodes = scope === document ? collectFresh(scope) : null;
+        const elementRefNodes = elementScopeNodes
+          ? elementScopeNodes.filter((node) => matchesDeepSelector(node, '[' + refAttribute + ']'))
+          : deepQuerySelectorAll(document, '[' + refAttribute + ']');
+        const elementIndexes = computeStableRefIndexes(elementRefNodes,
           selectedElements.map(({ element }) => element), refAttribute, 'e', parsePageContextElementRefIndex, observation.highWater);
         for (const { element, rect, role } of selectedElements) {
           const index = elementIndexes.get(element);
@@ -221,7 +250,12 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
           const match = /^f(\\d+)$/.exec(String(value || '').trim());
           return match ? Number(match[1]) : null;
         };
-        computeStableRefIndexes(deepQuerySelectorAll(document, '[' + frameAttribute + ']'), [],
+        // 元素循环结束后重新收集 frame ref 载体（scope 覆盖整页时）；子树仍扫描全 document。
+        const frameScopeNodes = scope === document ? collectFresh(scope) : null;
+        const frameRefNodes = frameScopeNodes
+          ? frameScopeNodes.filter((node) => matchesDeepSelector(node, '[' + frameAttribute + ']'))
+          : deepQuerySelectorAll(document, '[' + frameAttribute + ']');
+        computeStableRefIndexes(frameRefNodes, [],
           frameAttribute, 'f', parseFrameRefIndex, observation.highWater);
         for (const { frame, rect } of selectedFrames) {
           const index = computeStableRefIndexes([], [frame], frameAttribute, 'f',
@@ -234,10 +268,19 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
             width: Math.round(rect.width), height: Math.round(rect.height),
           }, ${params.maxElements})) break;
         }
-        for (const node of deepQuerySelectorAll(scope, 'h1,h2,h3')) {
+        // frame ref 属性写入会触发 attributeChangedCallback 等同步 DOM 变化，
+        // 摘要必须在写入之后重新收集，才能与旧查询时点一致。
+        const summaryNodes = collectFresh(scope);
+        const headingNodes = summaryNodes
+          ? summaryNodes.filter((node) => matchesDeepSelector(node, 'h1,h2,h3'))
+          : deepQuerySelectorAll(scope, 'h1,h2,h3');
+        for (const node of headingNodes) {
           if (!append(result.headings, toNodeSummary(node), 20)) break;
         }
-        for (const node of deepQuerySelectorAll(scope, "button,[role='button'],input[type='button'],input[type='submit']")) {
+        const buttonNodes = summaryNodes
+          ? summaryNodes.filter((node) => matchesDeepSelector(node, "button,[role='button'],input[type='button'],input[type='submit']"))
+          : deepQuerySelectorAll(scope, "button,[role='button'],input[type='button'],input[type='submit']");
+        for (const node of buttonNodes) {
           if (!append(result.buttons, toNodeSummary(node), 20)) break;
         }
         const removedRefs = sameDocument ? previousSignatures.map((s) => s.split('~')[0]).filter((ref) => !currentRefs.has(ref)) : [];

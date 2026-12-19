@@ -37,6 +37,7 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
         const shadowTraversal = deepCollectElementsWithStats(document);
         const deepElements = shadowTraversal.elements;
         const shadowStats = shadowTraversal.stats;
+        const nodeLimit = normalizeMaxNodes();
         const shadowDiagnostics = () => ({
           ...(shadowStats.shadowRootsVisited > 0 ? { shadowRootsVisited: shadowStats.shadowRootsVisited } : {}),
           ...(shadowStats.unvisitedShadowRoots > 0 ? { unvisitedShadowRoots: shadowStats.unvisitedShadowRoots } : {}),
@@ -226,24 +227,74 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
         }
         scopeRoot = withinResolution.root;
 
-        // 无 within 时保持全文档候选；有 within 时只收容器子树（含容器自身）的节点
+        // 无 within 时保持全文档候选；有 within 时只收容器子树（含容器自身）的节点。
+        // 子树收集只做一次并缓存，uniqueCandidates 与 broadTextCandidates 共用。
+        let scopedElementsCache = null;
         const scopedElements = () => {
           if (!scopeRoot) return deepElements;
-          const collected = deepCollectElements(scopeRoot);
-          return scopeRoot instanceof HTMLElement ? [scopeRoot, ...collected] : collected;
+          if (!scopedElementsCache) {
+            const collected = deepCollectElements(scopeRoot);
+            scopedElementsCache =
+              scopeRoot instanceof HTMLElement ? [scopeRoot, ...collected] : collected;
+          }
+          return scopedElementsCache;
+        };
+        const matchesScopedNode = (node, selector) =>
+          typeof node.matches === 'function' && node.matches(selector);
+
+        // 无 within 的候选集在自己的时点重新收集一次：初始 deepElements 只服务名称索引、
+        // ref 编号与 broad text 兜底（保持旧时点），策略筛选另取一次全文档收集。
+        // 初始收集已经饱和时不再做第二次收集，直接回退旧的完整查询。
+        let candidateElementsCache = null;
+        let candidateElementsCollected = false;
+        const candidateElements = () => {
+          if (!candidateElementsCollected) {
+            candidateElementsCollected = true;
+            if (deepElements.length >= nodeLimit) {
+              candidateElementsCache = null;
+            } else {
+              const collected = deepCollectElements(document);
+              candidateElementsCache = collected.length >= nodeLimit ? null : collected;
+            }
+          }
+          return candidateElementsCache;
         };
 
         const uniqueCandidates = (selectors) => {
           const selector = selectors.join(',');
+          const forceDeepQuery = selector.includes(':scope');
           if (!scopeRoot) {
-            return deepQuerySelectorAll(document, selector).filter(isPageContextVisible);
+            if (forceDeepQuery) {
+              return deepQuerySelectorAll(document, selector).filter(isPageContextVisible);
+            }
+            const collected = candidateElements();
+            if (!collected) {
+              return deepQuerySelectorAll(document, selector).filter(isPageContextVisible);
+            }
+            return collected
+              .filter((node) => matchesScopedNode(node, selector))
+              .filter(isPageContextVisible);
           }
-          const matches = deepQuerySelectorAll(scopeRoot, selector);
-          const scopedMatches =
-            scopeRoot instanceof HTMLElement && scopeRoot.matches(selector)
-              ? [scopeRoot, ...matches]
-              : matches;
-          return scopedMatches.filter(isPageContextVisible);
+          if (forceDeepQuery) {
+            const matches = deepQuerySelectorAll(scopeRoot, selector);
+            const scopedMatches =
+              scopeRoot instanceof HTMLElement && scopeRoot.matches(selector)
+                ? [scopeRoot, ...matches]
+                : matches;
+            return scopedMatches.filter(isPageContextVisible);
+          }
+          const scoped = scopedElements();
+          if (scoped.length >= nodeLimit) {
+            const matches = deepQuerySelectorAll(scopeRoot, selector);
+            const scopedMatches =
+              scopeRoot instanceof HTMLElement && scopeRoot.matches(selector)
+                ? [scopeRoot, ...matches]
+                : matches;
+            return scopedMatches.filter(isPageContextVisible);
+          }
+          return scoped
+            .filter((node) => matchesScopedNode(node, selector))
+            .filter(isPageContextVisible);
         };
 
         const interactiveCandidates = uniqueCandidates([

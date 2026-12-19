@@ -18,6 +18,7 @@ import {
   type ReadPageStopReason,
   type ReadPageStrategy,
 } from '../../src/core/read-page.js'
+import type { CommandExecutionContext } from './command-queue.js'
 import { createDefaultPdfBrowserApi, createPdfFeature } from './page-observe-pdf.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
 import { createCodedError } from './errors.js'
@@ -165,6 +166,7 @@ export function createReadPageFeature(dependencies: ReadPageFeatureDependencies)
   async function probePage(
     tabId: number,
     frameSelector: FrameSelector,
+    context?: CommandExecutionContext,
   ): Promise<{
     isPdf: boolean
     url: string
@@ -192,7 +194,10 @@ export function createReadPageFeature(dependencies: ReadPageFeatureDependencies)
           hidden: document.hidden === true
         };
       })()`,
-      withFrameSelectorOptions(frameSelector, { timeoutMs: 3_000 }),
+      withFrameSelectorOptions(frameSelector, {
+        timeoutMs: 3_000,
+        ...(context ? { commandContext: context } : {}),
+      }),
     )
     const contentType = String(value?.contentType || '')
     return {
@@ -207,6 +212,7 @@ export function createReadPageFeature(dependencies: ReadPageFeatureDependencies)
     tabId: number,
     frameSelector: FrameSelector,
     options: { maxScreens: number; timeoutMs: number },
+    context?: CommandExecutionContext,
   ): Promise<ReadPageScanResult> {
     const scanOptions = {
       maxScreens: options.maxScreens,
@@ -232,6 +238,7 @@ ${READ_PAGE_SCAN_HELPERS_SOURCE}
       // 页内 deadline 先到期，evaluate 留出余量把部分结果带回来。
       withFrameSelectorOptions(frameSelector, {
         timeoutMs: options.timeoutMs + READ_PAGE_EVALUATE_ALLOWANCE_MS,
+        ...(context ? { commandContext: context } : {}),
       }),
     )
     return (
@@ -253,6 +260,7 @@ ${READ_PAGE_SCAN_HELPERS_SOURCE}
     tabUrl: string,
     frameSelector: FrameSelector,
     options: { timeoutMs: number },
+    context?: CommandExecutionContext,
   ): Promise<{
     status: ReadPagePdfStatus
     text: string
@@ -263,9 +271,11 @@ ${READ_PAGE_SCAN_HELPERS_SOURCE}
     reason?: string
     documentChanged: boolean
   }> {
+    context?.throwIfCancelled()
     let frameSrc: string | null = null
     if (typeof frameSelector === 'string' && frameSelector.trim()) {
       const frame = await resolveFrameTarget(tabId, frameSelector)
+      context?.throwIfCancelled()
       frameSrc = frame.src ?? null
     }
     return await pdf.readPdf({
@@ -283,8 +293,11 @@ ${READ_PAGE_SCAN_HELPERS_SOURCE}
     tabId: TabInput,
     options: ReadPageOptions = {},
     frameSelector: FrameSelector = null,
+    context?: CommandExecutionContext,
   ): Promise<ReadPageResult> {
+    context?.throwIfCancelled()
     const tab = await getTargetTab(tabId)
+    context?.throwIfCancelled()
     const pageEpoch = getPageEpoch(state, tab.id)
     const frameKey = frameKeyOf(frameSelector)
     const maxChars = normalizeReadPageMaxChars(options.maxChars)
@@ -297,16 +310,26 @@ ${READ_PAGE_SCAN_HELPERS_SOURCE}
         options.cursor,
         maxChars,
         options.includeCapturedText === true,
+        context,
       )
     }
 
     const timeoutMs = normalizeReadPageTimeoutMs(options.timeoutMs)
     const maxScreens = normalizeReadPageMaxScreens(options.maxScreens)
-    const probe = await probePage(tab.id, frameSelector)
+    const probe = await probePage(tab.id, frameSelector, context)
+    context?.throwIfCancelled()
 
     let capture: ReadPageCapture
     if (probe.isPdf) {
-      const outcome = await readPdfPage(tab.id, String(tab.url || ''), frameSelector, { timeoutMs })
+      context?.throwIfCancelled()
+      const outcome = await readPdfPage(
+        tab.id,
+        String(tab.url || ''),
+        frameSelector,
+        { timeoutMs },
+        context,
+      )
+      context?.throwIfCancelled()
       const stopReason: ReadPageStopReason = outcome.documentChanged
         ? 'documentChanged'
         : outcome.timedOut
@@ -348,7 +371,8 @@ ${READ_PAGE_SCAN_HELPERS_SOURCE}
         createdAt: Date.now(),
       }
     } else {
-      const scan = await scanDom(tab.id, frameSelector, { maxScreens, timeoutMs })
+      const scan = await scanDom(tab.id, frameSelector, { maxScreens, timeoutMs }, context)
+      context?.throwIfCancelled()
       capture = {
         id: crypto.randomUUID(),
         tabId: tab.id,
@@ -378,6 +402,7 @@ ${READ_PAGE_SCAN_HELPERS_SOURCE}
     token: string,
     maxChars: number,
     includeCapturedText: boolean,
+    context?: CommandExecutionContext,
   ): Promise<ReadPageResult> {
     const record = cursors.get(token)
     const capture = record ? captures.get(record.captureId) : undefined
@@ -395,6 +420,7 @@ ${READ_PAGE_SCAN_HELPERS_SOURCE}
       throw createStaleCursorError('the page changed since the capture')
     }
     const currentTabUrl = String((await getTargetTab(tabId)).url || '')
+    context?.throwIfCancelled()
     if (capture.tabUrl && currentTabUrl && capture.tabUrl !== currentTabUrl) {
       throw createStaleCursorError('the page URL changed since the capture')
     }

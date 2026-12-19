@@ -1,12 +1,17 @@
 import { describe, expect, test } from 'bun:test'
+import { AGENT_FRAME_REF_ATTRIBUTE } from '../src/core/agent-handles.js'
+import { AGENT_ELEMENT_REF_ATTRIBUTE } from '../src/core/agent-selectors.js'
 import { createPageObserveDomain } from '../extension/background/page-observe.js'
 import { computeStableRefIndexes } from '../extension/background/page-observe-helpers.js'
+import { createOperationContext } from '../extension/background/operation-context.js'
 import type {
   DialogState,
   EvaluateInTabContext,
+  EvaluateInTabContextOptions,
   ExtensionState,
   ResolvedFrameTarget,
   ResolvedSelectorTarget,
+  SendDebuggerCommand,
 } from '../extension/background/types.js'
 import type { FindSemanticTargetOptions } from '../extension/background/page-observe-find.js'
 import type { PageObserveDependencies } from '../extension/background/page-observe-context.js'
@@ -965,6 +970,337 @@ describe('page observe waitForText gone', () => {
   })
 })
 
+function createWaitCancellationContext() {
+  const operation = createOperationContext('wait-cancel-test', null)
+  return {
+    context: operation.context,
+    cancel: (reason = 'relay budget elapsed') => operation.cancel(reason),
+    dispose: operation.dispose,
+  }
+}
+
+function createWaitDependencies(overrides: {
+  evaluateInTabContext: EvaluateInTabContext
+  sendDebuggerCommand?: SendDebuggerCommand
+}) {
+  return stub<PageObserveDependencies>({
+    state: createObserveState(),
+    getTargetTab: async () => stubTab(1),
+    resolveElementSelectorForTab: async (_tabId: unknown, selector: string) => ({
+      tab: stubTab(1),
+      pageEpoch: 1,
+      resolvedSelector: selector,
+    }),
+    resolveFrameTarget: async () => {
+      throw new Error('not used')
+    },
+    evaluateInTabContext: overrides.evaluateInTabContext,
+    sendDebuggerCommand: overrides.sendDebuggerCommand ?? stubDebuggerCommand(undefined),
+  })
+}
+
+function defineGlobalTestValue(name: string, value: unknown): void {
+  Object.defineProperty(globalThis, name, {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value,
+  })
+}
+
+function installDebuggerEventStub(options: { onAddListener?: () => void } = {}) {
+  const originalChrome = globalThis.chrome
+  const added: Array<(source: { tabId?: number }, method: string, params?: unknown) => void> = []
+  const removed: Array<(source: { tabId?: number }, method: string, params?: unknown) => void> = []
+  defineGlobalTestValue('chrome', {
+    debugger: {
+      onEvent: {
+        addListener: (
+          listener: (source: { tabId?: number }, method: string, params?: unknown) => void,
+        ) => {
+          added.push(listener)
+          options.onAddListener?.()
+        },
+        removeListener: (
+          listener: (source: { tabId?: number }, method: string, params?: unknown) => void,
+        ) => {
+          removed.push(listener)
+        },
+      },
+    },
+  })
+  return {
+    added,
+    removed,
+    restore: () => defineGlobalTestValue('chrome', originalChrome),
+  }
+}
+
+function installTimerSpy() {
+  const originalSetTimeout = globalThis.setTimeout
+  const originalClearTimeout = globalThis.clearTimeout
+  const created: Array<{ id: ReturnType<typeof setTimeout>; delay: number | undefined }> = []
+  const cleared: Array<ReturnType<typeof setTimeout>> = []
+  const spySetTimeout = (
+    callback: TimerHandler,
+    delay?: number,
+    ...args: unknown[]
+  ): ReturnType<typeof setTimeout> => {
+    const id = Reflect.apply(originalSetTimeout, globalThis, [
+      callback,
+      delay,
+      ...args,
+    ]) as ReturnType<typeof setTimeout>
+    created.push({ id, delay })
+    return id
+  }
+  const spyClearTimeout = (id?: ReturnType<typeof setTimeout>): void => {
+    if (id !== undefined) cleared.push(id)
+    Reflect.apply(originalClearTimeout, globalThis, [id])
+  }
+  Reflect.set(globalThis, 'setTimeout', spySetTimeout)
+  Reflect.set(globalThis, 'clearTimeout', spyClearTimeout)
+  return {
+    created,
+    cleared,
+    restore: () => {
+      Reflect.set(globalThis, 'setTimeout', originalSetTimeout)
+      Reflect.set(globalThis, 'clearTimeout', originalClearTimeout)
+    },
+  }
+}
+
+describe('page observe wait cancellation', () => {
+  test('running time wait rejects promptly with COMMAND_CANCELLED', async () => {
+    const { context, cancel, dispose } = createWaitCancellationContext()
+    const pageObserve = createPageObserveDomain(
+      createWaitDependencies({
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => {
+          throw new Error('time wait must not evaluate')
+        }),
+      }),
+    )
+
+    const startedAt = Date.now()
+    const pending = pageObserve.waitWithTimeout(1, 5000, context)
+    await Bun.sleep(20)
+    cancel()
+    await expect(pending).rejects.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    expect(Date.now() - startedAt).toBeLessThan(500)
+    dispose()
+  })
+
+  for (const kind of ['selector', 'text', 'fn'] as const) {
+    test(`${kind} polling stops after cancellation and does not evaluate again`, async () => {
+      const { context, cancel, dispose } = createWaitCancellationContext()
+      const evaluateOptions: Array<EvaluateInTabContextOptions | undefined> = []
+      let firstEvaluated!: () => void
+      const firstEvaluatedPromise = new Promise<void>((resolve) => {
+        firstEvaluated = resolve
+      })
+      const pageObserve = createPageObserveDomain(
+        createWaitDependencies({
+          evaluateInTabContext: stub<EvaluateInTabContext>(
+            async (_tabId: unknown, _expression: string, options?: EvaluateInTabContextOptions) => {
+              evaluateOptions.push(options)
+              firstEvaluated()
+              return { tab: stubTab(1), response: { result: {} }, value: false }
+            },
+          ),
+        }),
+      )
+
+      const pending =
+        kind === 'selector'
+          ? pageObserve.waitForSelectorState(1, '#done', 'visible', 1000, null, context)
+          : kind === 'text'
+            ? pageObserve.waitForText(1, 'Done', 1000, null, false, context)
+            : pageObserve.waitForExpression(1, 'window.done', 1000, null, context)
+      const outcome = pending.catch((error) => error)
+      await firstEvaluatedPromise
+      const cancelledAt = Date.now()
+      cancel()
+      expect(await outcome).toMatchObject({ code: 'COMMAND_CANCELLED' })
+      expect(Date.now() - cancelledAt).toBeLessThan(300)
+      expect(evaluateOptions).toHaveLength(1)
+      expect(evaluateOptions[0]?.commandContext).toBe(context)
+
+      // 超过一个轮询间隔后仍没有第二轮 evaluate，证明取消没有继续污染页面。
+      await Bun.sleep(120)
+      expect(evaluateOptions).toHaveLength(1)
+      dispose()
+    })
+  }
+
+  test('cancelling load wait cleans up the debugger listener and timer and drops a late event', async () => {
+    const debuggerStub = installDebuggerEventStub()
+    const timerSpy = installTimerSpy()
+    const { context, cancel, dispose } = createWaitCancellationContext()
+    const evaluateOptions: Array<EvaluateInTabContextOptions | undefined> = []
+    const debuggerCalls: Array<{ method: string; context: unknown }> = []
+    let enableStarted!: () => void
+    const enableStartedPromise = new Promise<void>((resolve) => {
+      enableStarted = resolve
+    })
+    try {
+      const pageObserve = createPageObserveDomain(
+        createWaitDependencies({
+          evaluateInTabContext: stub<EvaluateInTabContext>(
+            async (_tabId: unknown, expression: string, options?: EvaluateInTabContextOptions) => {
+              expect(expression).toBe('document.readyState')
+              evaluateOptions.push(options)
+              return { tab: stubTab(1), response: { result: {} }, value: 'interactive' }
+            },
+          ),
+          sendDebuggerCommand: stub<SendDebuggerCommand>(
+            async (
+              _tabId: number,
+              method: string,
+              _params?: Record<string, unknown>,
+              commandContext?: unknown,
+            ) => {
+              debuggerCalls.push({ method, context: commandContext })
+              enableStarted()
+              return undefined
+            },
+          ),
+        }),
+      )
+
+      const pending = pageObserve.waitForLoadEvent(1, 4321, context)
+      const outcome = pending.catch((error) => error)
+      await enableStartedPromise
+      expect(evaluateOptions[0]?.commandContext).toBe(context)
+      expect(debuggerCalls).toEqual([{ method: 'Page.enable', context }])
+      expect(debuggerStub.added).toHaveLength(1)
+
+      cancel()
+      expect(await outcome).toMatchObject({ code: 'COMMAND_CANCELLED' })
+      expect(debuggerStub.removed).toEqual([debuggerStub.added[0]!])
+      const debuggerTimer = timerSpy.created.find((entry) => entry.delay === 4321)
+      expect(debuggerTimer).toBeDefined()
+      expect(timerSpy.cleared).toContain(debuggerTimer!.id)
+
+      // 迟到的 load 事件不能把已取消的 wait 变成成功。
+      debuggerStub.added[0]!({ tabId: 1 }, 'Page.loadEventFired', {})
+      expect(await outcome).toMatchObject({ code: 'COMMAND_CANCELLED' })
+    } finally {
+      timerSpy.restore()
+      debuggerStub.restore()
+      dispose()
+    }
+  })
+
+  test('cancelling networkidle wait cleans up and forwards context to lifecycle commands', async () => {
+    const debuggerStub = installDebuggerEventStub()
+    const timerSpy = installTimerSpy()
+    const { context, cancel, dispose } = createWaitCancellationContext()
+    const debuggerCalls: Array<{ method: string; context: unknown }> = []
+    let lifecycleStarted!: () => void
+    const lifecycleStartedPromise = new Promise<void>((resolve) => {
+      lifecycleStarted = resolve
+    })
+    try {
+      const pageObserve = createPageObserveDomain(
+        createWaitDependencies({
+          evaluateInTabContext: stub<EvaluateInTabContext>(async () => {
+            throw new Error('networkidle must not evaluate before subscribing')
+          }),
+          sendDebuggerCommand: stub<SendDebuggerCommand>(
+            async (
+              _tabId: number,
+              method: string,
+              _params?: Record<string, unknown>,
+              commandContext?: unknown,
+            ) => {
+              debuggerCalls.push({ method, context: commandContext })
+              if (method === 'Page.setLifecycleEventsEnabled') lifecycleStarted()
+              return undefined
+            },
+          ),
+        }),
+      )
+
+      const pending = pageObserve.waitForNetworkIdle(1, 4321, context)
+      const outcome = pending.catch((error) => error)
+      await lifecycleStartedPromise
+      expect(debuggerCalls).toContainEqual({ method: 'Page.enable', context })
+      expect(debuggerCalls).toContainEqual({
+        method: 'Page.setLifecycleEventsEnabled',
+        context,
+      })
+      expect(debuggerStub.added).toHaveLength(1)
+
+      cancel()
+      expect(await outcome).toMatchObject({ code: 'COMMAND_CANCELLED' })
+      expect(debuggerStub.removed).toEqual([debuggerStub.added[0]!])
+      const debuggerTimer = timerSpy.created.find((entry) => entry.delay === 4321)
+      expect(debuggerTimer).toBeDefined()
+      expect(timerSpy.cleared).toContain(debuggerTimer!.id)
+
+      debuggerStub.added[0]!({ tabId: 1 }, 'Page.lifecycleEvent', { name: 'networkidle' })
+      expect(await outcome).toMatchObject({ code: 'COMMAND_CANCELLED' })
+    } finally {
+      timerSpy.restore()
+      debuggerStub.restore()
+      dispose()
+    }
+  })
+
+  test('pre-cancelled context does not start a wait evaluation', async () => {
+    const { context, cancel, dispose } = createWaitCancellationContext()
+    let evaluated = 0
+    const pageObserve = createPageObserveDomain(
+      createWaitDependencies({
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => {
+          evaluated += 1
+          return { tab: stubTab(1), response: { result: {} }, value: true }
+        }),
+      }),
+    )
+
+    cancel('pre-cancelled')
+    await expect(
+      pageObserve.waitForSelectorState(1, '#done', 'visible', 1000, null, context),
+    ).rejects.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    expect(evaluated).toBe(0)
+    dispose()
+  })
+
+  test('an abort between listener registration and enable never calls enable', async () => {
+    const { context, cancel, dispose } = createWaitCancellationContext()
+    const debuggerCalls: Array<{ method: string }> = []
+    // abort 恰好落在 listener 注册之后、enable 之前
+    const debuggerStub = installDebuggerEventStub({
+      onAddListener: () => cancel('aborted before enable'),
+    })
+    try {
+      const pageObserve = createPageObserveDomain(
+        createWaitDependencies({
+          evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({
+            tab: stubTab(1),
+            response: { result: {} },
+            value: 'interactive',
+          })),
+          sendDebuggerCommand: stub<SendDebuggerCommand>(async (_tabId: number, method: string) => {
+            debuggerCalls.push({ method })
+            return undefined
+          }),
+        }),
+      )
+
+      const pending = pageObserve.waitForLoadEvent(1, 4321, context)
+      await expect(pending).rejects.toMatchObject({ code: 'COMMAND_CANCELLED' })
+      // 等待已被取消：不能再向页面发送 Page.enable
+      expect(debuggerCalls).toEqual([])
+      expect(debuggerStub.removed).toEqual([debuggerStub.added[0]!])
+    } finally {
+      debuggerStub.restore()
+      dispose()
+    }
+  })
+})
+
 describe('page observe semantic find', () => {
   function createObserveForFind(evaluateValue: unknown, expressions: string[]) {
     return createPageObserveDomain(
@@ -1401,6 +1737,7 @@ class ObserveNode {
     return this.matches(selector) ? this : null
   }
   querySelectorAll(selector: string) {
+    this.ownerDocument.queries++
     return this.children.filter((node) => node.matches(selector))
   }
 }
@@ -1427,6 +1764,8 @@ class ObserveDocument {
   body = { innerText: '' }
   childNodes: Array<{ nodeType?: number; textContent?: string | null }> = []
   queries = 0
+  /** 测试用：注入脚本在每个 yield 之后调用，用于模拟遍历期间的 DOM 变化 */
+  __autobrowserTestHook__?: (yieldIndex: number) => void
   defaultView = {
     getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
   }
@@ -1462,7 +1801,10 @@ class ObserveDocument {
     return this.nodes.find((node) => node.id === id) ?? null
   }
 }
-function expressionHarness(document: ObserveDocument) {
+function expressionHarness(
+  document: ObserveDocument,
+  options: { transformExpression?: (expression: string) => string } = {},
+) {
   const state = createObserveState()
   const documents = new Map<string, ObserveDocument>([['top', document]])
   const payloads: unknown[] = []
@@ -1476,9 +1818,12 @@ function expressionHarness(document: ObserveDocument) {
         throw new Error('unused')
       },
       evaluateInTabContext: stub<EvaluateInTabContext>(
-        async (_: unknown, expression: string, options?: { frameSelector?: string }) => {
-          const frame = options?.frameSelector || state.targeting.selectedFrames.get(1) || 'top'
+        async (_: unknown, expression: string, callOptions?: { frameSelector?: string }) => {
+          const frame = callOptions?.frameSelector || state.targeting.selectedFrames.get(1) || 'top'
           const doc = documents.get(frame)!
+          const source = options.transformExpression
+            ? options.transformExpression(expression)
+            : expression
           const value = await new Function(
             'document',
             'location',
@@ -1488,7 +1833,7 @@ function expressionHarness(document: ObserveDocument) {
             'HTMLAnchorElement',
             'HTMLIFrameElement',
             'getComputedStyle',
-            `return ${expression}`,
+            `return ${source}`,
           )(
             doc,
             { href: doc.title },
@@ -1508,12 +1853,65 @@ function expressionHarness(document: ObserveDocument) {
   )
   return { domain, state, documents, payloads }
 }
+
+/**
+ * 仅测试用：把注入脚本里的节点上限改成 0，强制走"首次收集已饱和"的回退分支。
+ * 生产代码的 50k 上限不变，这里也不改动任何真实 DOM 规模。
+ */
+function forceNodeLimitSaturation(expression: string): string {
+  const saturated = expression.replace(
+    'const nodeLimit = normalizeMaxNodes();',
+    'const nodeLimit = 0;',
+  )
+  expect(saturated).not.toBe(expression)
+  return saturated
+}
+
+/**
+ * 仅测试用：在每个 await yieldToBrowser() 之后调用 fixture 上的 hook，
+ * 模拟页面在遍历期间新增/删除/重排节点。hook 挂在 document 实例上，不污染全局。
+ */
+function injectYieldHook(expression: string): string {
+  let index = 0
+  return expression.replace(/await yieldToBrowser\(\);/g, () => {
+    index += 1
+    return (
+      'await yieldToBrowser(); ' +
+      `if (document.__autobrowserTestHook__) document.__autobrowserTestHook__(${index});`
+    )
+  })
+}
+
+/** 组合多个表达式变换：饱和回退与 yield hook 可同时启用。 */
+function combineTransforms(...transforms: Array<(expression: string) => string>) {
+  return (expression: string) =>
+    transforms.reduce((source, transform) => transform(source), expression)
+}
+
 type ObservedSnapshot = {
   elements: Array<Record<string, unknown>>
   frames: Array<{ ref: string }>
   full: boolean
   removedRefs: string[]
   truncated?: boolean
+}
+
+type ObservedSnapshotDetail = ObservedSnapshot & {
+  headings: Array<{ text: string; tag: string }>
+  buttons: Array<{ text: string; tag: string }>
+}
+
+/** 一次快照遍历的固定样本：可点击元素、链接、标题与内嵌 frame 各一。 */
+function createSnapshotFixture(): ObserveDocument {
+  const button = new ObserveNode('BUTTON')
+  button.innerText = 'Save'
+  const link = new ObserveAnchor()
+  link.innerText = 'Docs'
+  const heading = new ObserveNode('H2')
+  heading.innerText = 'Section'
+  const frame = new ObserveFrame()
+  frame.name = 'preview'
+  return new ObserveDocument([button, link, heading, frame])
 }
 
 describe('executed observation expressions', () => {
@@ -1538,6 +1936,7 @@ describe('executed observation expressions', () => {
     )
     expect(result.match?.name).toBe('Control 99')
     expect(result.match?.ref).toBe('@e1#p1')
+    // 整页 find 在候选时点重新收集一次：初始收集 + 候选收集
     expect(doc.queries).toBe(2)
   })
 
@@ -1567,6 +1966,365 @@ describe('executed observation expressions', () => {
       expect(result.match?.name).toBe('Control Control')
       expect(doc.queries).toBe(2)
     }
+  })
+
+  test('snapshot refreshes the DOM at every stage and needs five traversals for a full document', async () => {
+    const doc = createSnapshotFixture()
+    const h = expressionHarness(doc)
+
+    const snapshot = (await h.domain.snapshotTab(1, null, {
+      responseFormat: 'detailed',
+    })) as ObservedSnapshotDetail
+
+    // 整页 snapshot 分阶段刷新：初始收集 + 候选/frame + elementRef + frameRef + 摘要
+    expect(doc.queries).toBe(5)
+    expect(snapshot.elements.map((element) => element.ref)).toEqual(['@e1#p1', '@e2#p1'])
+    expect(snapshot.elements.map((element) => element.text)).toEqual(['Save', 'Docs'])
+    expect(snapshot.elements.map((element) => element.role)).toEqual(['button', 'link'])
+    expect(snapshot.headings.map((heading) => heading.text)).toEqual(['Section'])
+    expect(snapshot.buttons.map((button) => button.text)).toEqual(['Save'])
+    expect(snapshot.frames.map((frame) => frame.ref)).toEqual(['@f1#p1'])
+  })
+
+  test('subtree snapshot keeps scanning the whole document for ref high water', async () => {
+    const link = new ObserveAnchor()
+    link.innerText = 'Book title'
+    const host = new ObserveNode('Z-BOOKCARD')
+    host.id = 'card'
+    host.children = [link]
+    const doc = new ObserveDocument([host])
+
+    const h = expressionHarness(doc)
+    const scoped = (await h.domain.snapshotTab(1, null, {
+      selector: '#card',
+      responseFormat: 'detailed',
+    })) as ObservedSnapshotDetail
+
+    // 子树 scope 只覆盖自身，ref 高水位仍需扫描整个 document
+    expect(doc.queries).toBe(6)
+    expect(scoped.elements.map((element) => element.text)).toEqual(['Book title'])
+  })
+
+  test('snapshot falls back to full queries when the deep collection is saturated', async () => {
+    const doc = createSnapshotFixture()
+    const saturated = expressionHarness(doc, {
+      transformExpression: forceNodeLimitSaturation,
+    })
+
+    const snapshot = (await saturated.domain.snapshotTab(1, null, {
+      responseFormat: 'detailed',
+    })) as ObservedSnapshotDetail
+
+    // 初始收集已饱和：整轮都走旧的完整查询，不再做无效收集（与旧路径同为 7 次）
+    expect(doc.queries).toBe(7)
+    expect(snapshot.elements.map((element) => element.ref)).toEqual(['@e1#p1', '@e2#p1'])
+    expect(snapshot.elements.map((element) => element.text)).toEqual(['Save', 'Docs'])
+    expect(snapshot.headings.map((heading) => heading.text)).toEqual(['Section'])
+    expect(snapshot.buttons.map((button) => button.text)).toEqual(['Save'])
+    expect(snapshot.frames.map((frame) => frame.ref)).toEqual(['@f1#p1'])
+  })
+
+  test('snapshot spends one extra collection to notice a mid-run saturation', async () => {
+    const buildFixture = () => {
+      const doc = createSnapshotFixture()
+      doc.__autobrowserTestHook__ = (index) => {
+        if (index !== 1) return
+        // 首个 yield 之后把节点数推过上限：候选阶段的收集才会发现截断
+        for (let count = 0; count < 2; count += 1) {
+          const button = new ObserveNode('BUTTON')
+          button.innerText = `Late ${count}`
+          doc.nodes.push(button)
+        }
+      }
+      return doc
+    }
+    const limitExpression = (expression: string) => {
+      const limited = expression.replace(
+        'const nodeLimit = normalizeMaxNodes();',
+        'const nodeLimit = 5;',
+      )
+      expect(limited).not.toBe(expression)
+      return limited
+    }
+
+    const midDoc = buildFixture()
+    const midSaturation = expressionHarness(midDoc, {
+      transformExpression: combineTransforms(limitExpression, injectYieldHook),
+    })
+    const midSnapshot = (await midSaturation.domain.snapshotTab(1, null, {
+      responseFormat: 'detailed',
+    })) as ObservedSnapshotDetail
+
+    const legacyDoc = buildFixture()
+    const legacy = expressionHarness(legacyDoc, {
+      transformExpression: combineTransforms(forceNodeLimitSaturation, injectYieldHook),
+    })
+    const legacySnapshot = (await legacy.domain.snapshotTab(1, null, {
+      responseFormat: 'detailed',
+    })) as ObservedSnapshotDetail
+
+    // 只有发现截断的那一次收集是额外的：旧路径 7 次 + 1 次探测
+    expect(midDoc.queries).toBe(8)
+    expect(legacyDoc.queries).toBe(7)
+    expect(midSnapshot.elements.map((element) => element.text)).toEqual(
+      legacySnapshot.elements.map((element) => element.text),
+    )
+    expect(midSnapshot.elements.map((element) => element.ref)).toEqual(
+      legacySnapshot.elements.map((element) => element.ref),
+    )
+  })
+
+  test('find falls back to full queries when the deep collection is saturated', async () => {
+    const button = new ObserveNode('BUTTON')
+    button.innerText = 'Save'
+    const plainDoc = new ObserveDocument([button])
+    const plain = expressionHarness(plainDoc)
+    const plainResult = await plain.domain.findSemanticTarget(
+      1,
+      stub<FindSemanticTargetOptions>({ strategy: 'role', role: 'button' }),
+      null,
+    )
+    expect(plainDoc.queries).toBe(2)
+
+    const saturatedButton = new ObserveNode('BUTTON')
+    saturatedButton.innerText = 'Save'
+    const doc = new ObserveDocument([saturatedButton])
+    const saturated = expressionHarness(doc, {
+      transformExpression: forceNodeLimitSaturation,
+    })
+    const saturatedResult = await saturated.domain.findSemanticTarget(
+      1,
+      stub<FindSemanticTargetOptions>({ strategy: 'role', role: 'button' }),
+      null,
+    )
+
+    // 初始收集已饱和：直接回退旧的完整查询（与旧路径同为 2 次）
+    expect(doc.queries).toBe(2)
+    expect(saturatedResult.match).toEqual(plainResult.match)
+  })
+
+  test('find reuses one candidate collection for interactive and specialised selectors', async () => {
+    const input = new ObserveInput()
+    input.id = 'field'
+    input.value = 'Street'
+    const label = new ObserveNode('LABEL')
+    label.setAttribute('for', 'field')
+    label.innerText = 'Street name'
+    const doc = new ObserveDocument([input, label])
+
+    const h = expressionHarness(doc)
+    const result = await h.domain.findSemanticTarget(
+      1,
+      stub<FindSemanticTargetOptions>({ strategy: 'label', query: 'Street name', exact: true }),
+      null,
+    )
+
+    expect(result.match?.name).toBe('Street name')
+    // 初始收集 + 候选收集；label 策略不再单独扫一次全树（旧路径为 3 次）
+    expect(doc.queries).toBe(2)
+  })
+
+  test('snapshot refreshes the DOM after the first yield exactly like the legacy query path', async () => {
+    const buildFixture = () => {
+      const original = new ObserveNode('BUTTON')
+      original.innerText = 'Original'
+      const removed = new ObserveNode('BUTTON')
+      removed.innerText = 'Removed'
+      const inserted = new ObserveNode('BUTTON')
+      inserted.innerText = 'Inserted'
+      const doc = new ObserveDocument([original, removed])
+      doc.__autobrowserTestHook__ = (index) => {
+        if (index !== 1) return
+        // 首个 yield 之后：删除旧目标、新增目标并重排
+        doc.nodes = [original, inserted]
+      }
+      return doc
+    }
+
+    const optimized = (await expressionHarness(buildFixture(), {
+      transformExpression: injectYieldHook,
+    }).domain.snapshotTab(1, null, { responseFormat: 'detailed' })) as ObservedSnapshotDetail
+    const legacy = (await expressionHarness(buildFixture(), {
+      transformExpression: combineTransforms(forceNodeLimitSaturation, injectYieldHook),
+    }).domain.snapshotTab(1, null, { responseFormat: 'detailed' })) as ObservedSnapshotDetail
+
+    // 首个 yield 之后的 DOM 变化必须被看到，且与旧查询路径逐字段一致
+    expect(optimized.elements.map((element) => element.text)).toEqual(['Original', 'Inserted'])
+    expect(optimized.elements.map((element) => element.ref)).toEqual(
+      legacy.elements.map((element) => element.ref),
+    )
+    expect(optimized.elements.map((element) => element.text)).toEqual(
+      legacy.elements.map((element) => element.text),
+    )
+  })
+
+  test('snapshot refreshes ref carriers and summaries after the element loop yield', async () => {
+    const buildFixture = () => {
+      const buttons = Array.from({ length: 25 }, (_, index) => {
+        const button = new ObserveNode('BUTTON')
+        button.innerText = `Button ${index}`
+        return button
+      })
+      const doc = new ObserveDocument(buttons)
+      const frame = new ObserveFrame()
+      doc.nodes.push(frame)
+      const late = new ObserveNode('H2')
+      late.innerText = 'Late Heading'
+      const frameHolder = new ObserveNode('DIV')
+      frameHolder.setAttribute(AGENT_FRAME_REF_ATTRIBUTE, 'f3')
+      doc.__autobrowserTestHook__ = (index) => {
+        if (index !== 4) return
+        // 元素循环里的 yield 之后新增节点：frame ref 载体与摘要都必须重新收集
+        doc.nodes.push(late, frameHolder)
+      }
+      return doc
+    }
+
+    const optimized = (await expressionHarness(buildFixture(), {
+      transformExpression: injectYieldHook,
+    }).domain.snapshotTab(1, null, { responseFormat: 'detailed' })) as ObservedSnapshotDetail
+    const legacy = (await expressionHarness(buildFixture(), {
+      transformExpression: combineTransforms(forceNodeLimitSaturation, injectYieldHook),
+    }).domain.snapshotTab(1, null, { responseFormat: 'detailed' })) as ObservedSnapshotDetail
+
+    expect(optimized.elements).toHaveLength(25)
+    // 摘要在元素循环之后重新收集，必须看到 yield 期间新增的标题
+    expect(optimized.headings.map((heading) => heading.text)).toEqual(['Late Heading'])
+    expect(optimized.headings.map((heading) => heading.text)).toEqual(
+      legacy.headings.map((heading) => heading.text),
+    )
+    // frame ref 高水位在元素循环之后重新收集，必须被新节点抬到 f3 之后
+    expect(optimized.frames.map((frame) => frame.ref)).toEqual(['@f4#p1'])
+    expect(optimized.frames.map((frame) => frame.ref)).toEqual(
+      legacy.frames.map((frame) => frame.ref),
+    )
+  })
+
+  test('snapshot refreshes element ref carriers after the frames yield', async () => {
+    const buildFixture = () => {
+      const button = new ObserveNode('BUTTON')
+      button.innerText = 'Original'
+      const doc = new ObserveDocument([button])
+      const refHolder = new ObserveNode('DIV')
+      refHolder.setAttribute(AGENT_ELEMENT_REF_ATTRIBUTE, 'e5')
+      doc.__autobrowserTestHook__ = (index) => {
+        if (index !== 3) return
+        // frame 阶段之后的 yield 期间新增带 ref 的节点，元素 ref 高水位必须重新收集
+        doc.nodes.push(refHolder)
+      }
+      return doc
+    }
+
+    const optimized = (await expressionHarness(buildFixture(), {
+      transformExpression: injectYieldHook,
+    }).domain.snapshotTab(1, null, { responseFormat: 'detailed' })) as ObservedSnapshotDetail
+    const legacy = (await expressionHarness(buildFixture(), {
+      transformExpression: combineTransforms(forceNodeLimitSaturation, injectYieldHook),
+    }).domain.snapshotTab(1, null, { responseFormat: 'detailed' })) as ObservedSnapshotDetail
+
+    // 高水位被新节点抬到 5：新分配的元素 ref 从 e6 开始
+    expect(optimized.elements.map((element) => element.ref)).toEqual(['@e6#p1'])
+    expect(optimized.elements.map((element) => element.ref)).toEqual(
+      legacy.elements.map((element) => element.ref),
+    )
+  })
+
+  test('snapshot collects summaries after the frame ref attribute write', async () => {
+    const buildFixture = () => {
+      const frame = new ObserveFrame()
+      const doc = new ObserveDocument([frame])
+      const afterRef = new ObserveNode('H2')
+      afterRef.innerText = 'After Frame Ref'
+      const setAttribute = frame.setAttribute.bind(frame)
+      frame.setAttribute = (key: string, value: string) => {
+        setAttribute(key, value)
+        // 模拟 attributeChangedCallback 触发的同步 DOM 变化
+        if (key === AGENT_FRAME_REF_ATTRIBUTE) doc.nodes.push(afterRef)
+      }
+      return doc
+    }
+
+    const optimized = (await expressionHarness(buildFixture()).domain.snapshotTab(1, null, {
+      responseFormat: 'detailed',
+    })) as ObservedSnapshotDetail
+    const legacy = (await expressionHarness(buildFixture(), {
+      transformExpression: forceNodeLimitSaturation,
+    }).domain.snapshotTab(1, null, { responseFormat: 'detailed' })) as ObservedSnapshotDetail
+
+    // 摘要必须晚于 frame ref 写入，才能看到写入触发的 DOM 变化
+    expect(optimized.frames.map((frame) => frame.ref)).toEqual(['@f1#p1'])
+    expect(optimized.headings.map((heading) => heading.text)).toEqual(['After Frame Ref'])
+    expect(optimized.headings.map((heading) => heading.text)).toEqual(
+      legacy.headings.map((heading) => heading.text),
+    )
+  })
+
+  test('find refreshes candidates after the first yield and keeps the broad text timing', async () => {
+    const buildFixture = () => {
+      const original = new ObserveNode('BUTTON')
+      original.innerText = 'Original'
+      const broad = new ObserveNode('DIV')
+      broad.innerText = 'Broad Target'
+      const doc = new ObserveDocument([original, broad])
+      const insertedButton = new ObserveNode('BUTTON')
+      insertedButton.innerText = 'Inserted Target'
+      const insertedBroad = new ObserveNode('DIV')
+      insertedBroad.innerText = 'Broad Target'
+      doc.__autobrowserTestHook__ = (index) => {
+        if (index !== 1) return
+        // 首个 yield 之后插入可交互目标与同名纯文本节点
+        doc.nodes = [original, broad, insertedButton, insertedBroad]
+      }
+      return doc
+    }
+
+    // 首个 yield 之后插入的可交互目标必须能被找到
+    const optimizedHarness = expressionHarness(buildFixture(), {
+      transformExpression: injectYieldHook,
+    })
+    const legacyHarness = expressionHarness(buildFixture(), {
+      transformExpression: combineTransforms(forceNodeLimitSaturation, injectYieldHook),
+    })
+    const optimizedFound = await optimizedHarness.domain.findSemanticTarget(
+      1,
+      stub<FindSemanticTargetOptions>({ strategy: 'text', query: 'Inserted Target' }),
+      null,
+    )
+    const legacyFound = await legacyHarness.domain.findSemanticTarget(
+      1,
+      stub<FindSemanticTargetOptions>({ strategy: 'text', query: 'Inserted Target' }),
+      null,
+    )
+    expect(optimizedFound.match?.text).toBe('Inserted Target')
+    expect(optimizedFound.match).toEqual(legacyFound.match)
+
+    // broad text 兜底仍使用初始收集：yield 之后插入的同名节点不会被它看到
+    const optimizedBroadHarness = expressionHarness(buildFixture(), {
+      transformExpression: injectYieldHook,
+    })
+    const legacyBroadHarness = expressionHarness(buildFixture(), {
+      transformExpression: combineTransforms(forceNodeLimitSaturation, injectYieldHook),
+    })
+    const optimizedBroad = await optimizedBroadHarness.domain.findSemanticTarget(
+      1,
+      stub<FindSemanticTargetOptions>({
+        strategy: 'text',
+        query: 'Broad Target',
+        requireUnique: true,
+      }),
+      null,
+    )
+    const legacyBroad = await legacyBroadHarness.domain.findSemanticTarget(
+      1,
+      stub<FindSemanticTargetOptions>({
+        strategy: 'text',
+        query: 'Broad Target',
+        requireUnique: true,
+      }),
+      null,
+    )
+    expect(optimizedBroad.match?.text).toBe('Broad Target')
+    expect(optimizedBroad.match).toEqual(legacyBroad.match)
   })
 
   test('ambiguity candidates survive the real command error serializer', async () => {

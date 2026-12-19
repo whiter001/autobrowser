@@ -14,9 +14,11 @@ import {
   createPageObserveDomain,
   type FeedCollectionResult,
 } from '../extension/background/page-observe.js'
+import { createOperationContext } from '../extension/background/operation-context.js'
 import type {
   ExtensionState,
   EvaluateInTabContext,
+  EvaluateInTabContextOptions,
   TabWithId,
 } from '../extension/background/types.js'
 import type { FeedDomNode } from '../extension/background/feed-types.js'
@@ -344,5 +346,118 @@ describe('feed page epoch validation', () => {
         null,
       ),
     ).rejects.toMatchObject({ code: 'STALE_FEED_STATE' })
+  })
+})
+
+describe('feed collection cancellation', () => {
+  const options = {
+    selector: 'article',
+    limit: 30,
+    dedupe: 'url' as const,
+    maxScrolls: 20,
+    pauseMs: 900,
+    stallRounds: 3,
+  }
+
+  function createCancellableFeedHarness(evaluateInTabContext: EvaluateInTabContext) {
+    const state = stub<ExtensionState>({
+      targeting: stub<ExtensionState['targeting']>({ pageEpochs: new Map([[7, 1]]) }),
+    })
+    const domain = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state,
+        getTargetTab: async () => ({ id: 7 }) as TabWithId,
+        evaluateInTabContext,
+      }),
+    )
+    return { domain, state }
+  }
+
+  function createFeedResult(): FeedCollectionResult {
+    return {
+      pageEpoch: 1,
+      selector: 'article',
+      limit: 30,
+      dedupe: 'url',
+      maxScrolls: 20,
+      pauseMs: 900,
+      stallRounds: 3,
+      scrolls: 1,
+      stopReason: 'stalled',
+      count: 1,
+      items: [],
+    }
+  }
+
+  test('passes the same commandContext and timeout budget to the long evaluate', async () => {
+    const operation = createOperationContext('feed-cancel-test', null)
+    const evaluateOptions: Array<EvaluateInTabContextOptions | undefined> = []
+    const result = createFeedResult()
+    const { domain } = createCancellableFeedHarness(
+      stub<EvaluateInTabContext>(
+        async (
+          _tabId: unknown,
+          _expression: string,
+          evaluateOptionsArg?: EvaluateInTabContextOptions,
+        ) => {
+          evaluateOptions.push(evaluateOptionsArg)
+          return { value: result }
+        },
+      ),
+    )
+
+    const collected = await domain.collectFeed(7, options, null, operation.context)
+
+    expect(collected).toBe(result)
+    expect(evaluateOptions).toHaveLength(1)
+    expect(evaluateOptions[0]?.commandContext).toBe(operation.context)
+    expect(evaluateOptions[0]?.timeoutMs).toBe(options.maxScrolls * options.pauseMs + 60_000)
+    operation.dispose()
+  })
+
+  test('pre-cancelled context rejects before evaluating the page', async () => {
+    const operation = createOperationContext('feed-cancel-test', null)
+    let evaluations = 0
+    const { domain } = createCancellableFeedHarness(
+      stub<EvaluateInTabContext>(async () => {
+        evaluations += 1
+        return { value: createFeedResult() }
+      }),
+    )
+
+    operation.cancel('relay budget elapsed')
+    await expect(domain.collectFeed(7, options, null, operation.context)).rejects.toMatchObject({
+      code: 'COMMAND_CANCELLED',
+    })
+    expect(evaluations).toBe(0)
+    operation.dispose()
+  })
+
+  test('a collection result arriving after cancellation is not delivered', async () => {
+    const operation = createOperationContext('feed-cancel-test', null)
+    const result = createFeedResult()
+    let releaseEvaluate!: (evaluation: { value: FeedCollectionResult }) => void
+    let evaluateStarted!: () => void
+    const evaluateStartedPromise = new Promise<void>((resolve) => {
+      evaluateStarted = resolve
+    })
+    const evaluateGate = new Promise<{ value: FeedCollectionResult }>((resolve) => {
+      releaseEvaluate = resolve
+    })
+    const { domain } = createCancellableFeedHarness(
+      stub<EvaluateInTabContext>(async () => {
+        evaluateStarted()
+        return await evaluateGate
+      }),
+    )
+
+    const pending = domain.collectFeed(7, options, null, operation.context)
+    const outcome = pending.catch((error) => error)
+    await evaluateStartedPromise
+    operation.cancel('relay budget elapsed')
+    releaseEvaluate({ value: result })
+
+    await expect(outcome).resolves.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    operation.dispose()
   })
 })

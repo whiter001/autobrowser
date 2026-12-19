@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtemp, readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { createOperationContext } from '../extension/background/operation-context.js'
 import { createPageObserveDomain } from '../extension/background/page-observe.js'
 import type { PageObserveDependencies } from '../extension/background/page-observe-context.js'
 import type {
@@ -448,6 +449,11 @@ interface PdfHarnessOptions {
   framesAfter?: PdfFrameInfo[]
   pdfjsLib?: unknown
   fetchImpl?: unknown
+  /** 在探测 evaluate 返回前触发，用来模拟探测结束后、PDF 读取前取消。 */
+  onProbeEvaluate?: () => void
+  /** 在脚本注入登记后触发，可 await 延迟真实读取以模拟取消发生在 PDF 读取期间。 */
+  executeGate?: Promise<void>
+  onExecute?: () => void
 }
 
 async function executeFakeScript<TArgs extends unknown[], TResult>(
@@ -492,6 +498,8 @@ function createPdfHarness(options: PdfHarnessOptions = {}) {
         world: injection.world,
         args: injection.args,
       })
+      options.onExecute?.()
+      if (options.executeGate) await options.executeGate
       executed += 1
       return await executeFakeScript(injection, options, () => {})
     },
@@ -534,16 +542,20 @@ function createPdfHarness(options: PdfHarnessOptions = {}) {
         width: 100,
         height: 100,
       })),
-      evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({
-        tab: stubTab(1),
-        response: { result: {} },
-        value: {
+      evaluateInTabContext: stub<EvaluateInTabContext>(async () => {
+        const value = {
           contentType: 'application/pdf',
           url: 'https://example.com/doc.pdf',
           hasPdfEmbed: true,
           hidden: false,
-        },
-      })),
+        }
+        options.onProbeEvaluate?.()
+        return {
+          tab: stubTab(1),
+          response: { result: {} },
+          value,
+        }
+      }),
       sendDebuggerCommand: stubDebuggerCommand(undefined),
       pdfBrowser: browser,
     }),
@@ -895,5 +907,49 @@ describe('read_page 的 PDF 落盘', () => {
       path: outputPath,
       bytes: Buffer.byteLength(capturedText, 'utf8'),
     })
+  })
+})
+
+describe('read_page 的 PDF 取消检查', () => {
+  test('cancellation right after the probe prevents starting the PDF read', async () => {
+    const operation = createOperationContext('pdf-cancel-test', null)
+    const { domain, injections, executions } = createPdfHarness({
+      viewer: createFakeViewer({ pages: [['Hello']] }),
+      onProbeEvaluate: () => operation.cancel('relay budget elapsed'),
+    })
+
+    await expect(domain.readPage(1, {}, null, operation.context)).rejects.toMatchObject({
+      code: 'COMMAND_CANCELLED',
+    })
+    expect(injections).toHaveLength(0)
+    expect(executions()).toBe(0)
+    operation.dispose()
+  })
+
+  test('a PDF outcome arriving after cancellation is not delivered', async () => {
+    const operation = createOperationContext('pdf-cancel-test', null)
+    let releaseExecute!: () => void
+    let executeStarted!: () => void
+    const executeStartedPromise = new Promise<void>((resolve) => {
+      executeStarted = resolve
+    })
+    const executeGate = new Promise<void>((resolve) => {
+      releaseExecute = resolve
+    })
+    const { domain, injections } = createPdfHarness({
+      viewer: createFakeViewer({ pages: [['Hello']] }),
+      executeGate,
+      onExecute: () => executeStarted(),
+    })
+
+    const pending = domain.readPage(1, {}, null, operation.context)
+    const outcome = pending.catch((error) => error)
+    await executeStartedPromise
+    expect(injections).toHaveLength(1)
+    operation.cancel('relay budget elapsed')
+    releaseExecute()
+
+    await expect(outcome).resolves.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    operation.dispose()
   })
 })

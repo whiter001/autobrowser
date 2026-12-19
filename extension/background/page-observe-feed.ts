@@ -1,3 +1,4 @@
+import type { CommandExecutionContext } from './command-queue.js'
 import { getFeedAdapterCandidates, serializeFeedAdapters } from './feed-adapters.js'
 import type { FeedDedupeStrategy } from './feed-item-helpers.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
@@ -298,8 +299,11 @@ export function createFeedFeature({
     tabId: TabInput,
     options: CollectFeedOptions,
     frameSelector: FrameSelector,
+    context?: CommandExecutionContext,
   ): Promise<FeedCollectionResult> {
+    context?.throwIfCancelled()
     const tab = await getTargetTab(tabId)
+    context?.throwIfCancelled()
     const pageEpoch = getPageEpoch(state, tab.id)
     const selector = String(options.selector || '').trim() || 'article'
     const limit = Math.min(FEED_MAX_ITEMS, normalizeFeedCount(options.limit, 30))
@@ -325,8 +329,12 @@ export function createFeedFeature({
         serializedFeedAdapters,
       }),
       // 滚动采集可能远超默认 60s（maxScrolls * pauseMs），显式放宽 evaluate 上限避免被掐断
-      withFrameSelectorOptions(frameSelector, { timeoutMs: maxScrolls * pauseMs + 60_000 }),
+      withFrameSelectorOptions(frameSelector, {
+        timeoutMs: maxScrolls * pauseMs + 60_000,
+        ...(context ? { commandContext: context } : {}),
+      }),
     )
+    context?.throwIfCancelled()
 
     // 长滚动可能跨越导航；旧 document 的卡片不能作为新 epoch 的采集结果交付。
     if (getPageEpoch(state, tab.id) !== pageEpoch) {

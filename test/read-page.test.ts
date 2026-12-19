@@ -8,7 +8,12 @@ import {
   scanPageText,
   type ReadPageScanEnvironment,
 } from '../extension/background/page-observe-read-page.js'
-import type { EvaluateInTabContext, ExtensionState } from '../extension/background/types.js'
+import { createOperationContext } from '../extension/background/operation-context.js'
+import type {
+  EvaluateInTabContext,
+  EvaluateInTabContextOptions,
+  ExtensionState,
+} from '../extension/background/types.js'
 import { parseReadPageArgs } from '../src/cli/commands/read-page.js'
 import { sliceReadPageText } from '../src/core/read-page.js'
 import { stub, stubDebuggerCommand, stubTab } from './test-doubles.js'
@@ -883,5 +888,173 @@ describe('read_page 命令接入', () => {
       ok: false,
       error: { code: 'BROWSER_CAPABILITY_UNSUPPORTED', details: { engine: 'firefox' } },
     })
+  })
+})
+
+describe('read_page 取消与上下文传递', () => {
+  const probeValue = {
+    contentType: 'text/html',
+    url: 'https://example.com/article',
+    hasPdfEmbed: false,
+    hidden: false,
+  }
+  const scanValue = {
+    text: 'hello world',
+    screens: 1,
+    scrollHeight: 20,
+    complete: true,
+    stopReason: 'complete',
+    backgroundTab: false,
+    documentStatus: 'complete',
+    url: 'https://example.com/article',
+  }
+
+  function createReadPageEvaluateStub(
+    options: {
+      replaceScanValue?: (defaultValue: typeof scanValue) => unknown
+    } = {},
+  ) {
+    const calls: Array<{ expression: string; options: EvaluateInTabContextOptions | undefined }> =
+      []
+    const evaluateInTabContext = stub<EvaluateInTabContext>(
+      async (
+        _tabId: unknown,
+        expression: string,
+        evaluateOptions?: EvaluateInTabContextOptions,
+      ) => {
+        calls.push({ expression, options: evaluateOptions })
+        const value = expression.includes('hasPdfEmbed')
+          ? { ...probeValue }
+          : options.replaceScanValue
+            ? options.replaceScanValue({ ...scanValue })
+            : { ...scanValue }
+        return { tab: stubTab(1), response: { result: {} }, value }
+      },
+    )
+    return { calls, evaluateInTabContext }
+  }
+
+  function createReadPageEvaluateHarness(
+    evaluateInTabContext: EvaluateInTabContext,
+    getTargetTab?: PageObserveDependencies['getTargetTab'],
+  ) {
+    const state = stub<ExtensionState>({
+      targeting: stub<ExtensionState['targeting']>({
+        selectedFrames: new Map<number, string>(),
+        pageEpochs: new Map<number, number>(),
+      }),
+      session: stub<ExtensionState['session']>({ dialogs: new Map() }),
+    })
+    const domain = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state,
+        getTargetTab:
+          getTargetTab ??
+          (async () =>
+            stubTab(1, {
+              url: 'https://example.com/article',
+              title: 'article',
+              active: true,
+            })),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('unused')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('unused')
+        },
+        evaluateInTabContext,
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
+    return { domain, state }
+  }
+
+  test('probe and DOM scan receive the same commandContext and keep their timeouts', async () => {
+    const operation = createOperationContext('read-page-cancel-test', null)
+    const { calls, evaluateInTabContext } = createReadPageEvaluateStub()
+    const { domain } = createReadPageEvaluateHarness(evaluateInTabContext)
+
+    const result = await domain.readPage(1, { timeoutMs: 5000 }, null, operation.context)
+
+    expect(result.strategy).toBe('dom')
+    expect(result.text).toBe('hello world')
+    expect(calls).toHaveLength(2)
+    expect(calls[0]?.expression).toContain('hasPdfEmbed')
+    expect(calls[1]?.expression).toContain('scanPageText(env')
+    expect(calls[0]?.options?.commandContext).toBe(operation.context)
+    expect(calls[1]?.options?.commandContext).toBe(operation.context)
+    expect(calls[0]?.options?.timeoutMs).toBe(3_000)
+    expect(calls[1]?.options?.timeoutMs).toBe(8_000)
+    operation.dispose()
+  })
+
+  test('pre-cancelled context rejects before probing or scanning', async () => {
+    const operation = createOperationContext('read-page-cancel-test', null)
+    const { calls, evaluateInTabContext } = createReadPageEvaluateStub()
+    const { domain } = createReadPageEvaluateHarness(evaluateInTabContext)
+
+    operation.cancel('relay budget elapsed')
+    await expect(domain.readPage(1, {}, null, operation.context)).rejects.toMatchObject({
+      code: 'COMMAND_CANCELLED',
+    })
+    expect(calls).toHaveLength(0)
+    operation.dispose()
+  })
+
+  test('cursor resume checks cancellation after the target tab lookup', async () => {
+    const operation = createOperationContext('read-page-cancel-test', null)
+    const { calls, evaluateInTabContext } = createReadPageEvaluateStub()
+    let targetLookups = 0
+    const { domain } = createReadPageEvaluateHarness(evaluateInTabContext, async () => {
+      targetLookups += 1
+      if (targetLookups === 3) operation.cancel('cancel during cursor resume')
+      return stubTab(1, {
+        url: 'https://example.com/article',
+        title: 'article',
+        active: true,
+      })
+    })
+
+    const first = await domain.readPage(1, { maxChars: 5 }, null)
+    expect(first.nextCursor).toBeTruthy()
+    expect(calls).toHaveLength(2)
+
+    await expect(
+      domain.readPage(1, { cursor: first.nextCursor!, maxChars: 5 }, null, operation.context),
+    ).rejects.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    expect(calls).toHaveLength(2)
+    operation.dispose()
+  })
+
+  test('a scan result arriving after cancellation is not delivered', async () => {
+    const operation = createOperationContext('read-page-cancel-test', null)
+    let releaseScan!: (evaluation: { value: typeof scanValue }) => void
+    let scanStarted!: () => void
+    const scanStartedPromise = new Promise<void>((resolve) => {
+      scanStarted = resolve
+    })
+    const scanGate = new Promise<{ value: typeof scanValue }>((resolve) => {
+      releaseScan = resolve
+    })
+    const { evaluateInTabContext } = createReadPageEvaluateStub()
+    const gatedEvaluate = stub<EvaluateInTabContext>(
+      async (tabId: unknown, expression: string, evaluateOptions?: EvaluateInTabContextOptions) => {
+        if (expression.includes('scanPageText(env')) {
+          scanStarted()
+          return await scanGate
+        }
+        return await evaluateInTabContext(tabId as number, expression, evaluateOptions)
+      },
+    )
+    const { domain } = createReadPageEvaluateHarness(gatedEvaluate)
+
+    const pending = domain.readPage(1, {}, null, operation.context)
+    const outcome = pending.catch((error) => error)
+    await scanStartedPromise
+    operation.cancel('relay budget elapsed')
+    releaseScan({ value: { ...scanValue } })
+
+    await expect(outcome).resolves.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    operation.dispose()
   })
 })
