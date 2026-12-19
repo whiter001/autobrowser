@@ -28,7 +28,7 @@ export function assertBunSupportsAot(version: string = currentBunVersion()): voi
   throw new Error(
     `Bun ${version || '(unknown)'} does not support "bun build --aot"; it requires Bun >= 1.5. ` +
       'Older Bun silently ignores --aot and would produce a launcher without AOT. ' +
-      'Upgrade Bun to 1.5+ (see scripts/upgrade-bun-canary.ps1), ' +
+      'Upgrade Bun to 1.5+ (see scripts/upgrade-bun.ps1), ' +
       'or use the Go fallback: bun run link:bun -- --go',
   )
 }

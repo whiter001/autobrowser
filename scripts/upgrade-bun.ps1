@@ -1,10 +1,11 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    把本机 bun 升级到 GitHub canary 滚动标签的最新构建（当前为 1.5.0-canary.x）。
+    把本机 bun 升级到 GitHub release 的最新构建：默认取最新稳定版（当前 1.5.0），
+    -Channel canary 则取 canary 滚动标签的最新构建。
 
 .DESCRIPTION
-    为什么不用 `bun upgrade --canary`：
+    为什么不用 `bun upgrade`：
     国内直连 GitHub release 资源会被限速到接近 0 字节（实测 25 秒下载 0 字节），
     官方升级命令会长时间挂起无输出。本脚本改成三段式：
         1. 用 GitHub release API 取元信息（资产 URL + 官方 sha256）
@@ -20,15 +21,15 @@
     想判断新旧只能看二进制 --revision 里的 commit，不要按包名判断。
 
 .EXAMPLE
-    pwsh -File scripts/upgrade-bun-canary.ps1
-    pwsh -File scripts/upgrade-bun-canary.ps1 -Channel latest
-    pwsh -File scripts/upgrade-bun-canary.ps1 -Force
+    pwsh -File scripts/upgrade-bun.ps1
+    pwsh -File scripts/upgrade-bun.ps1 -Channel canary
+    pwsh -File scripts/upgrade-bun.ps1 -Force
 #>
 [CmdletBinding()]
 param(
-    # canary = GitHub 滚动标签的最新构建；latest = 最新稳定版
+    # latest = 最新稳定版（默认）；canary = GitHub 滚动标签的最新构建
     [ValidateSet('canary', 'latest')]
-    [string]$Channel = 'canary',
+    [string]$Channel = 'latest',
 
     # 已是目标 commit 时也强制重装（用于修复损坏的安装）
     [switch]$Force,
@@ -81,7 +82,7 @@ function Get-PlatformAssetName {
     return "bun-$os-$arch$suffix.zip"
 }
 
-# 从 release body / name 里解析该构建对应的 commit，用于「是否已是最新」的判断
+# 从 release body / name / target_commitish 里解析该构建对应的 commit，用于「是否已是最新」的判断
 function Get-ReleaseCommit {
     param($Release)
 
@@ -91,6 +92,10 @@ function Get-ReleaseCommit {
     }
     if ($Release.name -match '\(([0-9a-f]{7,40})\)') {
         return $Matches[1].ToLower()
+    }
+    # 正式版 release 的 commit 只写在 target_commitish（canary 的该字段是 "main"，不是 sha）
+    if ($Release.target_commitish -match '^[0-9a-f]{40}$') {
+        return $Release.target_commitish.ToLower()
     }
     return $null
 }
@@ -354,7 +359,7 @@ else {
     Write-Info "本机未检测到可用的 bun 安装"
 }
 
-# 已是同一个 commit 就直接退出：canary 滚动标签每天可能多次重建，不必反复下载 80MB
+# 已是同一个 commit 就直接退出：canary 滚动标签每天可能多次重建，正式版也会重打 tag，不必反复下载 80MB
 if (-not $Force -and $installedCommit -and $releaseCommit) {
     if ($installedCommit -eq $releaseCommit -or $installedCommit.StartsWith($releaseCommit) -or $releaseCommit.StartsWith($installedCommit)) {
         Write-Ok "已经是最新构建（commit $installedCommit），无需升级。加 -Force 可强制重装。"
