@@ -37,8 +37,8 @@ param(
     [switch]$Baseline,
 
     # 镜像按顺序尝试，直连 GitHub 作为最后兜底
+    # ghfast.top 已下线（DNS NXDOMAIN），每次升级都要等它重试超时才切下一个源，已移除
     [string[]]$Mirror = @(
-        'https://ghfast.top',
         'https://gh-proxy.com',
         'https://ghproxy.net'
     ),
