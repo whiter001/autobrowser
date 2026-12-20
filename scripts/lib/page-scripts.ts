@@ -2,6 +2,8 @@ import path from 'node:path'
 
 /** 页面注入 helper 的构建产物；由 scripts/build-page-scripts.ts 写入。 */
 export const PAGE_SCRIPT_SOURCES_FILE = 'extension/background/page-script-sources.generated.ts'
+/** CLI/Node 侧也要注入页面的脚本产物；src/node 不能反向导入 extension/，因此单独写到 src/core。 */
+export const CORE_PAGE_SCRIPT_SOURCES_FILE = 'src/core/page-script-sources.generated.ts'
 
 const DEFAULT_ROOT_DIR = path.resolve(import.meta.dir, '../..')
 
@@ -115,6 +117,23 @@ const WRAPPED_SCRIPTS: readonly WrappedScriptSpec[] = [
   },
 ]
 
+/**
+ * 由 CLI/Node 侧（extract、collect）注入页面的 helper。
+ * 与扩展侧共用同一套编译与包装流程，但产物写到 src/core 以遵守模块边界。
+ */
+const CORE_WRAPPED_SCRIPTS: readonly WrappedScriptSpec[] = [
+  {
+    constant: 'EXTRACT_PAGE_HELPER_SOURCE',
+    entry: 'scripts/page-script-entries/extract-page-helper.ts',
+    bindings: ['extractPageItems'],
+  },
+  {
+    constant: 'FEED_SIGNATURE_HELPER_SOURCE',
+    entry: 'scripts/page-script-entries/feed-signature-helper.ts',
+    bindings: ['collectFeedListSignature'],
+  },
+]
+
 const FEED_ADAPTERS_ENTRY = 'scripts/page-script-entries/feed-adapters.ts'
 const FEED_ADAPTERS_CONSTANT = 'FEED_ADAPTERS_BUNDLE_SOURCE'
 
@@ -185,17 +204,19 @@ function renderConstant(name: string, value: string): string {
   return `export const ${name} =\n  ${toSingleQuotedString(value)}`
 }
 
-/**
- * 重新编译全部页面注入 helper，并渲染 `page-script-sources.generated.ts` 的完整内容。
- */
-export async function buildPageScriptsSource(rootDir: string = DEFAULT_ROOT_DIR): Promise<string> {
+async function compileWrappedSections(
+  rootDir: string,
+  specs: readonly WrappedScriptSpec[],
+): Promise<string[]> {
   const sections: string[] = []
-  for (const spec of WRAPPED_SCRIPTS) {
+  for (const spec of specs) {
     const bundle = await compilePageScriptEntry(rootDir, spec.entry)
     sections.push(renderConstant(spec.constant, wrapScriptSource(bundle, spec.bindings)))
   }
-  const adaptersBundle = await compilePageScriptEntry(rootDir, FEED_ADAPTERS_ENTRY)
-  sections.push(renderConstant(FEED_ADAPTERS_CONSTANT, adaptersBundle))
+  return sections
+}
+
+function renderGeneratedSource(sections: readonly string[]): string {
   return [
     '/**',
     ' * 由 scripts/build-page-scripts.ts 生成，不要手改。',
@@ -205,4 +226,24 @@ export async function buildPageScriptsSource(rootDir: string = DEFAULT_ROOT_DIR)
     sections.join('\n\n'),
     '',
   ].join('\n')
+}
+
+/**
+ * 重新编译全部页面注入 helper，并渲染 `page-script-sources.generated.ts` 的完整内容。
+ */
+export async function buildPageScriptsSource(rootDir: string = DEFAULT_ROOT_DIR): Promise<string> {
+  const sections = await compileWrappedSections(rootDir, WRAPPED_SCRIPTS)
+  const adaptersBundle = await compilePageScriptEntry(rootDir, FEED_ADAPTERS_ENTRY)
+  sections.push(renderConstant(FEED_ADAPTERS_CONSTANT, adaptersBundle))
+  return renderGeneratedSource(sections)
+}
+
+/**
+ * 重新编译 CLI/Node 侧使用的页面注入 helper，并渲染 `src/core/page-script-sources.generated.ts`。
+ */
+export async function buildCorePageScriptsSource(
+  rootDir: string = DEFAULT_ROOT_DIR,
+): Promise<string> {
+  const sections = await compileWrappedSections(rootDir, CORE_WRAPPED_SCRIPTS)
+  return renderGeneratedSource(sections)
 }

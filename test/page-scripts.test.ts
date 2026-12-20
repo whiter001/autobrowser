@@ -1,7 +1,16 @@
 import { describe, expect, test } from 'bun:test'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { buildPageScriptsSource, PAGE_SCRIPT_SOURCES_FILE } from '../scripts/lib/page-scripts.js'
+import {
+  buildCorePageScriptsSource,
+  buildPageScriptsSource,
+  CORE_PAGE_SCRIPT_SOURCES_FILE,
+  PAGE_SCRIPT_SOURCES_FILE,
+} from '../scripts/lib/page-scripts.js'
+import {
+  EXTRACT_PAGE_HELPER_SOURCE,
+  FEED_SIGNATURE_HELPER_SOURCE,
+} from '../src/core/page-script-sources.generated.js'
 import {
   FEED_ADAPTERS_BUNDLE_SOURCE,
   FEED_ITEM_HELPERS_SOURCE,
@@ -24,6 +33,8 @@ const GENERATED_SOURCES: Record<string, string> = {
   READ_PAGE_SCAN_HELPERS_SOURCE,
   PAGE_WAIT_CONDITION_HELPER_SOURCE,
   FEED_ADAPTERS_BUNDLE_SOURCE,
+  EXTRACT_PAGE_HELPER_SOURCE,
+  FEED_SIGNATURE_HELPER_SOURCE,
 }
 
 /** 以页面注入同样的方式执行生成的 helper 源码，返回解构后的名字对象。 */
@@ -136,11 +147,14 @@ interface FeedAdapterBundle {
 describe('page script sources generation', () => {
   test('checked-in generated source matches codegen output', async () => {
     const root = path.resolve(import.meta.dir, '..')
-    const [actual, expected] = await Promise.all([
+    const [actual, expected, coreActual, coreExpected] = await Promise.all([
       readFile(path.join(root, PAGE_SCRIPT_SOURCES_FILE), 'utf8'),
       buildPageScriptsSource(root),
+      readFile(path.join(root, CORE_PAGE_SCRIPT_SOURCES_FILE), 'utf8'),
+      buildCorePageScriptsSource(root),
     ])
     expect(actual).toBe(expected)
+    expect(coreActual).toBe(coreExpected)
   }, 30_000)
 
   test('generated sources are valid self-contained scripts', () => {
@@ -339,5 +353,17 @@ return out;`,
     expect(Object.prototype.hasOwnProperty.call(globalThis, '__autobrowserPageScriptExports')).toBe(
       false,
     )
+  })
+
+  test('core page script helpers execute after bundle injection', () => {
+    const extract = loadScriptExports<{
+      extractPageItems(spec: Record<string, unknown>): unknown
+    }>(EXTRACT_PAGE_HELPER_SOURCE, ['extractPageItems'])
+    expect(typeof extract.extractPageItems).toBe('function')
+
+    const feedSignature = loadScriptExports<{
+      collectFeedListSignature(selector: string): string | null
+    }>(FEED_SIGNATURE_HELPER_SOURCE, ['collectFeedListSignature'])
+    expect(typeof feedSignature.collectFeedListSignature).toBe('function')
   })
 })

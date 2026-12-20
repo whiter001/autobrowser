@@ -3758,3 +3758,209 @@ describe('dialog protocol action execution in session handler', () => {
     }
   })
 })
+
+describe('command router batch queue keys', () => {
+  async function listCommandHistory(
+    router: ReturnType<typeof createMinimalRouter>['router'],
+  ): Promise<Array<Record<string, unknown>>> {
+    const result = (await router.handleCommand({
+      command: 'command',
+      args: { action: 'list' },
+    })) as { commands: Array<Record<string, unknown>> }
+    return result.commands
+  }
+
+  test('serializes a batch on the same tab behind an external command on that tab', async () => {
+    let releaseSlow!: () => void
+    const slowGate = new Promise<void>((resolve) => {
+      releaseSlow = resolve
+    })
+    const { router, clickCalls } = createMinimalRouter({
+      clickSelector: async (_tabId, selector) => {
+        if (selector === '#slow') await slowGate
+        return { found: true, selector }
+      },
+    })
+
+    const slow = router.handleCommand({
+      command: 'click',
+      args: { selector: '#slow', tabId: 5 },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(clickCalls.map((call) => call.selector)).toEqual(['#slow'])
+
+    const batch = router.handleCommand({
+      command: 'batch',
+      args: { steps: [{ command: 'click', args: { selector: '#in-batch', tabId: 5 } }] },
+    })
+    // batch 排在 tab:5 FIFO 上，不能在慢命令执行窗口内交错启动
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(clickCalls.map((call) => call.selector)).toEqual(['#slow'])
+    const stillWaiting = await Promise.race([
+      batch.then(() => 'settled'),
+      new Promise<string>((resolve) => setTimeout(() => resolve('waiting'), 20)),
+    ])
+    expect(stillWaiting).toBe('waiting')
+
+    releaseSlow()
+    await Promise.all([slow, batch])
+    expect(clickCalls.map((call) => call.selector)).toEqual(['#slow', '#in-batch'])
+  })
+
+  test('does not serialize batches targeting different tabs', async () => {
+    const releaseBySelector = new Map<string, () => void>()
+    let notifyBothStarted!: () => void
+    const bothStarted = new Promise<void>((resolve) => {
+      notifyBothStarted = resolve
+    })
+    let started = 0
+    const { router, clickCalls } = createMinimalRouter({
+      clickSelector: async (_tabId, selector) => {
+        started += 1
+        if (started === 2) notifyBothStarted()
+        await new Promise<void>((resolve) => {
+          releaseBySelector.set(String(selector), resolve)
+        })
+        return { found: true, selector }
+      },
+    })
+
+    const batchA = router.handleCommand({
+      command: 'batch',
+      args: { steps: [{ command: 'click', args: { selector: '#a', tabId: 5 } }] },
+    })
+    const batchB = router.handleCommand({
+      command: 'batch',
+      args: { steps: [{ command: 'click', args: { selector: '#b', tabId: 6 } }] },
+    })
+    const startedOutcome = await Promise.race([
+      bothStarted.then(() => 'both'),
+      new Promise<string>((resolve) => setTimeout(() => resolve('timeout'), 250)),
+    ])
+    expect(startedOutcome).toBe('both')
+    expect(clickCalls.map((call) => String(call.selector)).sort()).toEqual(['#a', '#b'])
+
+    for (const release of releaseBySelector.values()) release()
+    await Promise.all([batchA, batchB])
+  })
+
+  test('derives the queue key from batch step targets instead of the global target tab', async () => {
+    const { router, state } = createMinimalRouter()
+    state.targeting.targetTabId = 9
+
+    await router.handleCommand({
+      command: 'batch',
+      id: 'batch-tab-5',
+      args: { steps: [{ command: 'click', args: { selector: '#x', tabId: 5 } }] },
+    })
+    await router.handleCommand({
+      command: 'batch',
+      id: 'batch-cross-tab',
+      args: {
+        steps: [
+          { command: 'click', args: { selector: '#x', tabId: 5 } },
+          { command: 'click', args: { selector: '#y', tabId: 6 } },
+        ],
+      },
+    })
+    await router.handleCommand({
+      command: 'batch',
+      id: 'batch-control-only',
+      args: { steps: [{ command: 'status' }] },
+    })
+    await router.handleCommand({
+      command: 'batch',
+      id: 'batch-explicit-outer',
+      args: {
+        tabId: 5,
+        steps: [{ command: 'click', args: { selector: '#x', tabId: 6 } }],
+      },
+    })
+    state.targeting.tabIdsByHandle.set('t1', 7)
+    await router.handleCommand({
+      command: 'batch',
+      id: 'batch-handle',
+      args: { steps: [{ command: 'click', args: { selector: '#x', handle: 't1' } }] },
+    })
+
+    const history = await listCommandHistory(router)
+    const keyOf = (id: string) => history.find((entry) => entry.id === id)?.key
+    expect(keyOf('batch-tab-5')).toBe('tab:5')
+    expect(keyOf('batch-cross-tab')).toBe('default')
+    expect(keyOf('batch-control-only')).toBe('default')
+    expect(keyOf('batch-explicit-outer')).toBe('tab:5')
+    expect(keyOf('batch-handle')).toBe('tab:7')
+  })
+
+  test('runs nested batch steps without deadlocking on the outer batch queue', async () => {
+    const { router, clickCalls } = createMinimalRouter()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let outcome: unknown
+    try {
+      outcome = await Promise.race([
+        router.handleCommand({
+          command: 'batch',
+          args: {
+            steps: [
+              {
+                command: 'batch',
+                args: { steps: [{ command: 'click', args: { selector: '#nested', tabId: 5 } }] },
+              },
+            ],
+          },
+        }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('nested batch timed out')), 2_000)
+        }),
+      ])
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+    expect(outcome).toMatchObject({ summary: { succeeded: 1, failed: 0 } })
+    expect(clickCalls.map((call) => call.selector)).toEqual(['#nested'])
+  })
+
+  test('does not inherit a nested batch tabId into its steps when deriving the queue key', async () => {
+    const { router, state, clickCalls } = createMinimalRouter({
+      getTargetTab: async (input) => ({ id: typeof input === 'number' ? input : 9 }),
+    })
+    state.targeting.targetTabId = 9
+
+    await router.handleCommand({
+      command: 'batch',
+      id: 'batch-nested-tab',
+      args: {
+        steps: [
+          {
+            command: 'batch',
+            args: { tabId: 5, steps: [{ command: 'click', args: { selector: '#n' } }] },
+          },
+        ],
+      },
+    })
+    await router.handleCommand({
+      command: 'batch',
+      id: 'batch-nested-explicit',
+      args: {
+        steps: [
+          {
+            command: 'batch',
+            args: {
+              tabId: 5,
+              steps: [{ command: 'click', args: { selector: '#m', tabId: 5 } }],
+            },
+          },
+        ],
+      },
+    })
+
+    const history = await listCommandHistory(router)
+    const keyOf = (id: string) => history.find((entry) => entry.id === id)?.key
+    // 嵌套 batch 的 tabId 不会传给子步骤：内层 click 无显式目标时与执行一致地落到全局目标 tab 9
+    expect(keyOf('batch-nested-tab')).toBe('tab:9')
+    expect(clickCalls.find((call) => call.selector === '#n')?.tabId).toBe(9)
+    // 内层 click 自身带 tabId 时仍按该 tab 归组
+    expect(keyOf('batch-nested-explicit')).toBe('tab:5')
+    expect(clickCalls.find((call) => call.selector === '#m')?.tabId).toBe(5)
+  })
+})

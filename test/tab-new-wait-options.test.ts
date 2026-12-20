@@ -393,9 +393,95 @@ describe('tab new navigation wait options', () => {
     }
   })
 
+  test('accepts --no-wait on tab new as fire-and-forget creation', async () => {
+    const result = await runCli(['tab', 'new', 'https://example.com', '--no-wait'], createdPayload)
+
+    expect(result.exitCode).toBe(0)
+    expect(result.fetchCalls).toHaveLength(1)
+    expect(result.fetchCalls[0]!.body).toEqual({
+      command: 'tab.new',
+      args: { url: 'https://example.com' },
+    })
+  })
+
+  test('--no-wait skips navigation waiting even with --wait-until', async () => {
+    const result = await runCli(
+      ['tab', 'new', 'https://example.com', '--no-wait', '--wait-until', 'load'],
+      createdPayload,
+    )
+
+    expect(result.exitCode).toBe(0)
+    expect(result.fetchCalls).toHaveLength(1)
+    expect(result.fetchCalls[0]!.body).toEqual({
+      command: 'tab.new',
+      args: { url: 'https://example.com' },
+    })
+  })
+
+  test('--no-wait still honors an explicit --wait-for condition after fire-and-forget creation', async () => {
+    const result = await runCli(
+      ['tab', 'new', 'https://example.com', '--no-wait', '--wait-for', 'selector', '#ready'],
+      null,
+      { fetchImpl: navigationFetchMock() },
+    )
+
+    expect(result.exitCode).toBe(0)
+    expect(result.fetchCalls.map((call) => call.body)).toEqual([
+      { command: 'tab.new', args: { url: 'https://example.com' } },
+      {
+        command: 'wait',
+        args: { tabId: 't42', type: 'selector', selector: '#ready', state: 'visible' },
+      },
+      { command: 'tab.list', args: { limit: 200 } },
+    ])
+  })
+
+  test('accepts --wait alone and waits for navigation with goto wait:true', async () => {
+    const result = await runCli(['tab', 'new', 'https://example.com', '--wait'], null, {
+      fetchImpl: navigationFetchMock(),
+    })
+
+    expect(result.exitCode).toBe(0)
+    expect(result.fetchCalls.map((call) => call.body)).toEqual([
+      { command: 'tab.new', args: { url: 'about:blank' } },
+      { command: 'goto', args: { tabId: 't42', url: 'https://example.com', wait: true } },
+      { command: 'tab.list', args: { limit: 200 } },
+    ])
+  })
+
+  test('--wait combines with --timeout-ms and forwards both to goto', async () => {
+    const result = await runCli(
+      ['tab', 'new', 'https://example.com', '--wait', '--timeout-ms', '8000'],
+      null,
+      { fetchImpl: navigationFetchMock() },
+    )
+
+    expect(result.exitCode).toBe(0)
+    expect(result.fetchCalls[1]!.body).toEqual({
+      command: 'goto',
+      args: { tabId: 't42', url: 'https://example.com', wait: true, timeoutMs: 8000 },
+    })
+  })
+
+  test('rejects --timeout-ms with --no-wait before creating a tab', async () => {
+    const result = await runCli([
+      'tab',
+      'new',
+      'https://example.com',
+      '--no-wait',
+      '--timeout-ms',
+      '1000',
+    ])
+
+    expect(result.exitCode).toBe(1)
+    expect(result.fetchCalls).toHaveLength(0)
+    const error = cliErrorPayload(result.stdout).error
+    expect(error.code).toBe('CLI_INVALID_ARGUMENT')
+    expect(error.message).toContain('requires a wait option')
+  })
+
   test('rejects unsupported or incomplete options before creating a tab', async () => {
     for (const args of [
-      ['tab', 'new', 'https://example.com', '--wait'],
       ['tab', 'new', 'https://example.com', '--wait-until', 'bogus'],
       ['tab', 'new', 'https://example.com', '--timeout-ms', '1000'],
     ]) {

@@ -12,10 +12,10 @@
 
 - `wait time 3`、`wait ms 3` 和 `wait 3` 都表示 **3 毫秒**。
 - 如果要等 3 秒，请写成 `wait time 3000`。
-- 超时参数单位均为毫秒，正式名统一为 `--timeout-ms <ms>`；`--timeout <ms>` 是 `wait`/`goto`/`open`/`tab new`/`eval`/`run`/`reload` 都接受的兼容别名。`goto`/`open`/`tab new`/`eval`/`run`/`reload` 发往 relay 的字段是 `timeoutMs`；`wait` 仍映射到既有的 `args.timeout`。同一条命令里混用两个名字或重复同名会按参数错误拒绝（`CLI_INVALID_ARGUMENT`，不发送请求），不要靠重复传入来覆盖前值。`tab new` 的 `--timeout-ms`/`--timeout` 必须搭配等待选项（`--wait-until`/`--settle-timeout`/`--dom-quiet-ms`/`--wait-for`）使用。
+- 超时参数单位均为毫秒，正式名统一为 `--timeout-ms <ms>`；`--timeout <ms>` 是 `wait`/`goto`/`open`/`tab new`/`eval`/`run`/`reload` 都接受的兼容别名。`goto`/`open`/`tab new`/`eval`/`run`/`reload` 发往 relay 的字段是 `timeoutMs`；`wait` 仍映射到既有的 `args.timeout`。同一条命令里混用两个名字或重复同名会按参数错误拒绝（`CLI_INVALID_ARGUMENT`，不发送请求），不要靠重复传入来覆盖前值。`tab new` 的 `--timeout-ms`/`--timeout` 必须搭配等待选项（`--wait`/`--wait-until`/`--settle-timeout`/`--dom-quiet-ms`/`--wait-for`）使用；只配 `--no-wait` 仍会报错。
 - 页面有持续后台请求（日志检索、监控看板、轮询/长轮询类页面）时，不要指望 `networkidle`：优先等待具体 DOM 状态或关键文本（`wait <selector> --state new|stable`、`wait --text <text>`），或确认目标请求已出现在 `network requests` 中。
 - `wait --load networkidle` 超时只表示该窗口内网络没有空闲，**不等于**导航失败或业务查询失败。先查 `pageEpoch` 是否推进、`snapshot`/`get url` 是否已到目标页面、`command status` 的最终状态；页面已经就绪就沿原任务继续，不要重放 `reload`/`goto` 去"修"这个超时。
-- `goto/open/reload/tab new` 可用 `--wait-until none|commit|domcontentloaded|interactive|load|networkidle|domquiet` 选择等待阶段，并可追加 `--wait-for url <pattern>` 或 `--wait-for selector <sel>` 等最终结果。`tab new` 固定等待新建 handle；等待失败仍在 `result.tab` 保留新 tab。等待成功后 `result.tab`/`result.meta` 会刷新为最后观察到的页面状态，`wait.meta` 仍可用于核对等待时的上下文。旧扩展缺少 wait 执行证明时 CLI 返回失败，不伪造已等待。
+- `goto/open/reload/tab new` 可用 `--wait-until none|commit|domcontentloaded|interactive|load|networkidle|domquiet` 选择等待阶段，并可追加 `--wait-for url <pattern>` 或 `--wait-for selector <sel>` 等最终结果。`tab new` 固定等待新建 handle；`--wait` 按默认 `domquiet` 等待新页导航（可配 `--timeout-ms`），`--no-wait` 跳过导航等待（即使同时给了 `--wait-until`），同时带 `--wait-for` 仍等待目标条件；协议 `tab.new` 只接受 `url` 等通用字段（等待字段由 CLI 本地编排，batch 中拆成 `tab.new` 与 `goto`/`wait` 步骤）。等待失败仍在 `result.tab` 保留新 tab。等待成功后 `result.tab`/`result.meta` 会刷新为最后观察到的页面状态，`wait.meta` 仍可用于核对等待时的上下文。旧扩展缺少 wait 执行证明时 CLI 返回失败，不伪造已等待。
 - Vite/HMR 开发页的 `load`/`domcontentloaded` 可能因导航观测迟迟不到完成点而 `COMMAND_TIMEOUT`，日志里往往显示已经导航成功。这类页面改用 `--wait-until commit` 让它尽快返回，紧接着 `wait <该路由独有的 selector>` 或 `wait --text <独有文案>` 等业务渲染；commit 只表示文档已提交，不能当成渲染完成，也不要凭它就去点击或断言空态。等待失败先看 `pageEpoch`、`get url` 和 `command status`，再决定下一步。
 
 ## 导航回执语义
@@ -27,7 +27,7 @@
 - `committed:false` 配 `settleReason:"navigation never committed"` 表示**这次没观察到新的文档提交**（页面 epoch 没有推进），不等于"页面没导航成功"。常见原因：响应被浏览器转成下载（`Content-Disposition: attachment`，导航永不提交，文件要走 `download`）、导航被浏览器或扩展拦下、提交等待超时。同一地址再次导航仍会产生新提交（epoch 推进）；只有 hash 变化才是同文档导航，这时回执带 `navigationType:"same-document"` + `documentReloaded:false`，SPA 路由没渲染时等路由专属 selector 或显式 `reload`。
 - `committed:false` 但 `observedUrl` 已经是目标地址时，按"已经在页面上"处理：用 `get url` / `snapshot` 核对实际落地页，再决定要不要继续等元素，不要凭 `committed` 重放 `goto`。
 - `outcome:"partial"` 且 `committed:true`、`settled:false` 是"提交了但没等到稳定"：`observedUrl` 已是目标地址就继续等业务元素（`wait <selector>` / `wait --text`），别盲目 `reload`。
-- `tab new <url>` 默认**不等导航完成**就返回，回执里 `tab.status` 通常是 `loading`、`tab.url` 可能还是请求地址或空。要等落地页就带 `--wait-until` / `--wait-for url <pattern>` / `--wait-for selector <sel>`；不加等待选项时先 `tab list` 或 `get url` 核对真实落地地址，尤其是带重定向的域名。
+- `tab new <url>` 默认**不等导航完成**就返回，回执里 `tab.status` 通常是 `loading`、`tab.url` 可能还是请求地址或空。要等落地页就带 `--wait` / `--wait-until` / `--wait-for url <pattern>` / `--wait-for selector <sel>`（`--no-wait` 显式跳过导航等待，即使同时给了 `--wait-until` 也不等待）；不加等待选项时先 `tab list` 或 `get url` 核对真实落地地址，尤其是带重定向的域名。
 
 ## 搜索、引用与歧义恢复
 

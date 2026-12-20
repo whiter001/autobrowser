@@ -349,7 +349,9 @@ describe('collect orchestration', () => {
     const originalDocument = scope.document
     let cards: unknown[] = [fakeCard('alpha', 'a'), fakeCard('beta', 'b')]
     scope.document = {
-      querySelectorAll: (selector: string) => (selector === '.card' ? cards : []),
+      // 签名 helper 对每个 root 原生 querySelectorAll(selector) 取匹配集，遍历 '*' 时按集合核对
+      querySelectorAll: (selector: string) =>
+        selector === '*' || selector === '.card' ? cards : [],
     }
     try {
       const baseline = runSignatureEval('.card')

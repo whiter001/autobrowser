@@ -8,18 +8,30 @@
 
 import { normalizeExtractExpect, type QualityItemExpect } from './quality.js'
 import { isRecord } from '../core/record.js'
+import {
+  EXTRACT_MAX_ERRORS,
+  type ExtractFieldError,
+  type ExtractFieldType,
+  type ExtractPageResult,
+} from '../core/extract.js'
+import { EXTRACT_PAGE_HELPER_SOURCE } from '../core/page-script-sources.generated.js'
+
+export { EXTRACT_MAX_ERRORS }
+export type { ExtractPageResult }
 
 export const EXTRACT_MAX_LIMIT = 10_000
 
 /** --dry-run 未显式给 --limit 时只扫描前 5 个 item。 */
 const EXTRACT_DEFAULT_DRY_RUN_LIMIT = 5
 
-/** 质量报告里 errors 的上限；超出部分只累加 totalErrorCount。 */
-export const EXTRACT_MAX_ERRORS = 20
-
-const EXTRACT_FIELD_TYPES = ['text', 'string', 'number', 'boolean', 'url', 'html'] as const
-
-type ExtractFieldType = (typeof EXTRACT_FIELD_TYPES)[number]
+const EXTRACT_FIELD_TYPES: readonly ExtractFieldType[] = [
+  'text',
+  'string',
+  'number',
+  'boolean',
+  'url',
+  'html',
+]
 
 interface ExtractFieldSpec {
   /** 省略时直接在 item 根元素上取值。 */
@@ -36,24 +48,6 @@ export interface ExtractSpec {
   limit?: number
   /** 数据质量闸门断言；省略时 extract 的行为与之前完全一致。 */
   expect?: QualityItemExpect
-}
-
-interface ExtractFieldError {
-  /** 0 起始的行号，对应 item 在匹配结果中的位置。 */
-  rowIndex: number
-  field: string
-  code: 'FIELD_REQUIRED_MISSING' | 'FIELD_TYPE_INVALID'
-  message: string
-}
-
-export interface ExtractPageResult {
-  matchedCount: number
-  scannedCount: number
-  invalidCount: number
-  items: Record<string, unknown>[]
-  missingFields: Record<string, number>
-  errors: ExtractFieldError[]
-  totalErrorCount: number
 }
 
 interface ExtractQuality {
@@ -188,111 +182,13 @@ export function resolveExtractLimit(options: {
  * 约定：脚本通过局部变量 args 读取 { spec }，返回与 ExtractPageResult 同形的对象。
  * 缺失的字段一律写 null（可选字段也计 missingFields），但只有 required 字段缺失或
  * 类型非法才会让整行作废；errors 有界，totalErrorCount 保留真实总数。
+ *
+ * 主体由 extension/background/extract-page-helper.ts 经 build:page-scripts 编译，
+ * 产物在 src/core/page-script-sources.generated.ts；这里只包一层固定 IIFE。
  */
 export const EXTRACT_PAGE_SCRIPT = `(() => {
-  const spec = args.spec;
-  const fieldNames = Object.keys(spec.fields);
-  const maxErrors = ${EXTRACT_MAX_ERRORS};
-  const missingFields = {};
-  const errors = [];
-  let totalErrorCount = 0;
-  const recordError = (rowIndex, field, code, message) => {
-    totalErrorCount += 1;
-    if (errors.length < maxErrors) errors.push({ rowIndex, field, code, message });
-  };
-  const assertSelector = (selector, label) => {
-    try {
-      document.querySelector(selector);
-    } catch (error) {
-      throw new Error(label + ' is not a valid CSS selector: ' + selector);
-    }
-  };
-  assertSelector(spec.itemSelector, 'itemSelector');
-  for (const name of fieldNames) {
-    missingFields[name] = 0;
-    const fieldSelector = spec.fields[name].selector;
-    if (fieldSelector) assertSelector(fieldSelector, 'fields.' + name + '.selector');
-  }
-  const nodes = document.querySelectorAll(spec.itemSelector);
-  const matchedCount = nodes.length;
-  const scannedCount = Math.min(matchedCount, spec.limit);
-  const items = [];
-  let invalidCount = 0;
-  const convert = (value, type) => {
-    if (type === 'number') {
-      const parsed = Number(value);
-      if (!Number.isFinite(parsed)) return { ok: false, message: 'expected a number' };
-      return { ok: true, value: parsed };
-    }
-    if (type === 'boolean') {
-      const lower = value.toLowerCase();
-      if (lower === 'true' || lower === '1') return { ok: true, value: true };
-      if (lower === 'false' || lower === '0') return { ok: true, value: false };
-      return { ok: false, message: 'expected true, false, 1 or 0' };
-    }
-    if (type === 'url') {
-      try {
-        return { ok: true, value: new URL(value, document.baseURI).href };
-      } catch (error) {
-        return { ok: false, message: 'expected an absolute or relative URL' };
-      }
-    }
-    return { ok: true, value };
-  };
-  for (let rowIndex = 0; rowIndex < scannedCount; rowIndex += 1) {
-    const root = nodes[rowIndex];
-    const row = {};
-    let invalid = false;
-    for (const name of fieldNames) {
-      const field = spec.fields[name];
-      const node = field.selector ? root.querySelector(field.selector) : root;
-      let raw = null;
-      if (node) {
-        if (field.attr) {
-          const attributeValue = node.getAttribute(field.attr);
-          raw = typeof attributeValue === 'string' ? attributeValue.trim() : null;
-        } else if (field.type === 'html') {
-          raw = typeof node.outerHTML === 'string' ? node.outerHTML : null;
-        } else {
-          const inner = typeof node.innerText === 'string' ? node.innerText : '';
-          const fallback = typeof node.textContent === 'string' ? node.textContent : '';
-          raw = (inner.trim() || fallback).trim();
-        }
-      }
-      if (raw === null || raw === '') {
-        missingFields[name] += 1;
-        row[name] = null;
-        if (field.required) {
-          invalid = true;
-          recordError(rowIndex, name, 'FIELD_REQUIRED_MISSING', 'required field is missing or empty');
-        }
-        continue;
-      }
-      if (field.type === 'html' && !field.attr) {
-        row[name] = raw;
-        continue;
-      }
-      const converted = convert(raw, field.type);
-      if (!converted.ok) {
-        row[name] = null;
-        recordError(rowIndex, name, 'FIELD_TYPE_INVALID', converted.message);
-        if (field.required) invalid = true;
-        continue;
-      }
-      row[name] = converted.value;
-    }
-    if (invalid) invalidCount += 1;
-    else items.push(row);
-  }
-  return {
-    matchedCount,
-    scannedCount,
-    invalidCount,
-    items,
-    missingFields,
-    errors,
-    totalErrorCount,
-  };
+${EXTRACT_PAGE_HELPER_SOURCE}
+return extractPageItems(args.spec);
 })()`
 
 function readCount(value: unknown, label: string): number {

@@ -13,7 +13,7 @@
 - `extension enable <extension-id>` / `extension disable <extension-id>` — 用 `extension list` 获取 id；浏览器可能显示原生确认 UI；不能禁用 autobrowser 自身
 - `open <url>` / `goto <url>` / `navigate <url>`（`navigate` 是 `goto` 的等价别名；均可加 `--wait-for url <pattern>|selector <css>`）
 - `back` / `forward` / `reload [--wait-for url <pattern>|selector <sel>]`
-- `tab list` / `tab new <url> [--wait-until <mode>] [--wait-for url <pattern>|selector <css>]` / `tab select <tN>` / `tab close [tN]`
+- `tab list` / `tab new <url> [--wait|--no-wait] [--wait-until <mode>] [--wait-for url <pattern>|selector <css>]` / `tab select <tN>` / `tab close [tN]` — `tab new` 默认不等导航完成；`--wait` 按默认 domquiet 等待新页导航（可配 `--timeout-ms`），`--no-wait` 跳过导航等待（即使同时给了 `--wait-until`），带 `--wait-for` 仍等待目标条件
 - `tab attach <tN> [--readonly]` / `tab detach [tN]` — 在 workspace 里复用 / 解除已有页面归属
 - `tab mark <tN> deliverable|handoff` / `tab unmark <tN>` — 标记交付或交接页面（收尾时保留），只对本 workspace 的 owned 标签生效
 - `workspace current` / `workspace list` / `workspace release [workspace-id]` / `workspace groups [on|off|status]` / `workspace finish`
@@ -62,7 +62,7 @@
 
 ## CLI 参数与回放
 
-- batch 的 `args` 键是**协议字段名**，与 CLI 选项名不总是同名：eval 用 `script`（CLI 是 `--expr`）、type 与 fill 用 `value`、get 用 `attr`、cdp 用 `method`、wait 用 `ms`/`type`/`selector`/`url`/`text`/`fn`；`run`（`source`）与 `download` **不能**作为 batch 步骤，必须单独调用。步骤超时多数命令用 `timeoutMs`，但 `wait` 的超时上限字段是 `timeout`（`ms` 是固定等待时长）。协议预校验会拒绝未知命令、拼错的 `action`/`type`/`subaction` 和未声明的多余字段（`INVALID_COMMAND_ARGS`），不要指望多余字段被静默忽略；`details.allowed` 列出该分支合法字段，`details.allowedValues` 列出合法 action 值，按这两个清单改写后重发即可，不要原样重试。
+- batch 的 `args` 键是**协议字段名**，与 CLI 选项名不总是同名：eval 用 `script`（CLI 是 `--expr`）、type 与 fill 用 `value`、get 用 `attr`、cdp 用 `method`、wait 用 `ms`/`type`/`selector`/`url`/`text`/`fn`；`run`（`source`）与 `download` **不能**作为 batch 步骤，必须单独调用。步骤超时多数命令用 `timeoutMs`，但 `wait` 的超时上限字段是 `timeout`（`ms` 是固定等待时长）。协议预校验会拒绝未知命令、拼错的 `action`/`type`/`subaction` 和未声明的多余字段（`INVALID_COMMAND_ARGS`），不要指望多余字段被静默忽略；`details.allowed` 列出该分支合法字段，`details.allowedValues` 列出合法 action 值，按这两个清单改写后重发即可，不要原样重试。协议 `tab.new` 只接受 `url` 等通用字段（预校验拒绝 `waitFor`/`timeoutMs` 等参数）；batch 中要开新页并等待导航或条件时，拆成 `tab.new`（可传 `url` 或 `about:blank`）与一个带 `waitUntil`/`waitFor`/`selector`（或 `waitUrl`）的 `goto` 步骤（`goto` 本身支持 `waitFor`）。队列上，batch 外层按其步骤实际目标归档：所有 tab 步骤落在同一目标 tab 时排在 `tab:<id>` 队列，与外部同 tab 命令串行；不同目标 tab 的 batch 互不串行；跨多个 tab、只含控制步骤或无法唯一确定目标（含 workspace 隐式目标）的 batch 走 `default` 队列。
 - `--file`、`--stdin`、`--base64` 互斥；未知选项、冲突模式和缺参会返回非零退出码，不要把帮助文本或退出码 0 当成命令已执行。
 - 命令名写错时返回 `CLI_UNKNOWN_COMMAND` 并给出最接近的命令名（不再打印整页帮助），按 `details.candidates` 改写命令即可。
 - 最终标准命令响应为 `ok:false` 时进程退出码为 1，JSON `error` 仍保留；脚本可同时检查 return code 和 JSON。goto fallback 的最终成功结果、batch 的最终聚合响应决定退出状态，内部已恢复步骤不会误报。

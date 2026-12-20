@@ -25,6 +25,7 @@ import {
   type FinalQualityEvaluation,
 } from '../../node/quality.js'
 import { isRecord, type CommandResponse } from '../client.js'
+import { FEED_SIGNATURE_HELPER_SOURCE } from '../../core/page-script-sources.generated.js'
 import { helpRequested } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'
 
@@ -333,62 +334,17 @@ function commitPageKeys(session: CollectSession, keys: string[]): void {
 }
 
 /**
- * 可见列表签名的页面脚本片段（静态源码）。
+ * 可见列表签名的页面脚本片段（静态源码，主体由 extension/background/feed-signature-helper.ts
+ * 经 build:page-scripts 编译）。
  *
  * 与扩展 wait new 的签名思路一致：可见节点数 + 前 5 个节点的文本/href/几何信息。
  * 片段是纯函数，不挂全局变量、不装 MutationObserver，每次求值都是独立作用域。
  */
-const FEED_SIGNATURE_HELPER_SOURCE = `
-const __collectQueryAll = (root, selector, results, depth) => {
-  if (!root || typeof root.querySelectorAll !== 'function' || depth > 20) {
-    return;
-  }
-  let matched;
-  try {
-    matched = root.querySelectorAll(selector);
-  } catch (error) {
-    return;
-  }
-  for (const node of Array.from(matched)) {
-    results.push(node);
-  }
-  for (const node of Array.from(root.querySelectorAll('*'))) {
-    if (node.shadowRoot) {
-      __collectQueryAll(node.shadowRoot, selector, results, depth + 1);
-    }
-  }
-};
-const __collectListSignature = (selector) => {
-  const nodes = [];
-  __collectQueryAll(document, selector, nodes, 0);
-  const visibleNodes = nodes.filter((node) => {
-    if (!node || typeof node.getBoundingClientRect !== 'function') {
-      return false;
-    }
-    const rect = node.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) {
-      return false;
-    }
-    const style = node.ownerDocument.defaultView.getComputedStyle(node);
-    return style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity || '1') !== 0;
-  });
-  if (visibleNodes.length === 0) {
-    return null;
-  }
-  const fingerprint = visibleNodes.slice(0, 5).map((node) => {
-    const text = String(node.innerText || node.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
-    const rect = node.getBoundingClientRect();
-    const href = typeof node.href === 'string' ? node.href : node.getAttribute('href') || '';
-    return [text, href, Math.round(rect.top), Math.round(rect.left), Math.round(rect.width), Math.round(rect.height)].join('~');
-  }).join('|');
-  return String(visibleNodes.length) + ':' + fingerprint;
-};
-`
 
 /** 点击前读取基线签名：selector 作为数据注入，页面里不执行任何用户代码。 */
 export const FEED_SIGNATURE_EVAL_SCRIPT = `(() => {
 ${FEED_SIGNATURE_HELPER_SOURCE}
-return { signature: __collectListSignature(args.selector) };
+return { signature: collectFeedListSignature(args.selector) };
 })()`
 
 /**
@@ -401,7 +357,7 @@ return { signature: __collectListSignature(args.selector) };
 export function feedSignatureWaitExpression(selector: string, baseline: string): string {
   return `(() => {
 ${FEED_SIGNATURE_HELPER_SOURCE}
-const current = __collectListSignature(${JSON.stringify(selector)});
+const current = collectFeedListSignature(${JSON.stringify(selector)});
 return current !== null && current !== ${JSON.stringify(baseline)};
 })()`
 }

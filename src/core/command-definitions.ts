@@ -293,12 +293,14 @@ export const HELP_ROOT: HelpNode = helpNode(
         helpNode(
           'new',
           '打开新标签页；工作区模式启用时将其绑定到当前工作区。',
-          'autobrowser tab new [url|--url <url>] [--wait-until <mode>] [--settle-timeout <ms>] [--dom-quiet-ms <ms>] [--wait-for url <pattern>|selector <sel>] [--timeout-ms <ms>]',
+          'autobrowser tab new [url|--url <url>] [--wait|--no-wait] [--wait-until <mode>] [--settle-timeout <ms>] [--dom-quiet-ms <ms>] [--wait-for url <pattern>|selector <sel>] [--timeout-ms <ms>]',
           [
             '等待新建的句柄（而不是活动标签页）；失败时仍会保留 result.tab。',
             '--url <url> 与位置 URL 等价；二者同时出现或重复 --url 会在创建标签前报错。',
+            '--wait 按默认 domquiet 等待新页导航（可配 --timeout-ms）；--no-wait 跳过导航等待（即使同时给了 --wait-until）；若另带 --wait-for 仍会等待目标条件。',
             '--wait-until 支持 none|commit|domcontentloaded|interactive|load|networkidle|domquiet；无需 sleep 命令。',
-            '--timeout-ms 设置创建后的等待预算（默认 100000 毫秒）；需要搭配等待类选项。--timeout 可作为 --timeout-ms 的别名；两者同时使用或重复使用都会报错。',
+            '--timeout-ms 设置创建后的等待预算（默认 100000 毫秒）；需要搭配等待类选项（--wait/--wait-until/--settle-timeout/--dom-quiet-ms/--wait-for）。--timeout 可作为 --timeout-ms 的别名；两者同时使用或重复使用都会报错。',
+            '协议 tab.new 只接受 url 等通用字段（预校验拒绝 waitFor/timeoutMs 等参数）；batch 中要开新页并等待，请拆成 tab.new 与带 waitUntil/waitFor 的 goto 步骤。',
             '受管标签页会在首次 URL 导航之前附着调试器，以便捕获早期请求。',
           ],
         ),

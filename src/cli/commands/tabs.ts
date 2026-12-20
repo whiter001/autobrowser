@@ -98,6 +98,8 @@ async function handleTab(rest: string[], context: CommandContext): Promise<numbe
           const value = tabArgs[index]!
           if (value === '--wait-for') index += 2
           else if (value === '--url') index += 1
+          // --wait/--no-wait 是布尔开关，不消耗下一个 token
+          else if (value === '--wait' || value === '--no-wait') continue
           else if (
             value === '--timeout-ms' ||
             value === '--timeout' ||
@@ -113,6 +115,7 @@ async function handleTab(rest: string[], context: CommandContext): Promise<numbe
         const options = parseTabNewArgs(tabArgs)
         if (
           options.timeoutMs !== undefined &&
+          options.wait !== true &&
           !options.waitFor &&
           options.waitUntil === undefined &&
           options.settleTimeoutMs === undefined &&
@@ -385,10 +388,13 @@ async function createTabAndWait(
   url: string,
   options: GotoArgs,
 ): Promise<CommandResponse> {
+  // --no-wait 显式跳过导航等待（即使同时给了 --wait-until）；--wait 没写 wait-until 时按默认 domquiet 等导航。
   const waitForNavigation =
-    (options.waitUntil !== undefined && options.waitUntil !== 'none') ||
-    options.settleTimeoutMs !== undefined ||
-    options.domQuietMs !== undefined
+    options.wait !== false &&
+    (options.wait === true ||
+      (options.waitUntil !== undefined && options.waitUntil !== 'none') ||
+      options.settleTimeoutMs !== undefined ||
+      options.domQuietMs !== undefined)
   // 需要导航等待时只创建空白页，随后对同一新 handle goto 一次，避免重复导航。
   const created = await context.requestCommand(context.flags.server, 'tab.new', {
     url: waitForNavigation ? 'about:blank' : url,
@@ -412,6 +418,7 @@ async function createTabAndWait(
       navigation = await context.requestCommand(context.flags.server, 'goto', {
         tabId: target,
         url,
+        ...(options.wait !== undefined ? { wait: options.wait } : {}),
         ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
         ...(options.waitUntil !== undefined ? { waitUntil: options.waitUntil } : {}),
         ...(options.settleTimeoutMs !== undefined
