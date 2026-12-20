@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createPageObserveDomain } from '../extension/background/page-observe.js'
 import type { PageObserveDependencies } from '../extension/background/page-observe-context.js'
+import { createReadPageTextCapture } from '../extension/background/page-read-scan-helper.js'
 import {
   scanPageText,
   type ReadPageScanEnvironment,
@@ -297,6 +298,90 @@ const SCAN_OPTIONS = {
   stepRatio: 0.85,
   settleMs: 1,
 }
+
+describe('read_page 文本捕获快速路径', () => {
+  test('严格相同文本跳过解析，变化与空文本按原算法处理', () => {
+    const capture = createReadPageTextCapture()
+    expect(capture.lines).toEqual([])
+    expect(capture.chars).toBe(0)
+
+    expect(capture.append('')).toBe(false)
+    expect(capture.append('alpha\nbeta')).toBe(true)
+    expect(capture.lines).toEqual(['alpha', 'beta'])
+    // 每行计入长度加换行符，与原 capturedChars 口径一致
+    expect(capture.chars).toBe('alpha\nbeta'.length + 1)
+
+    // 同一屏文本严格相等：不重新解析，也不改变捕获状态
+    expect(capture.append('alpha\nbeta')).toBe(false)
+    expect(capture.lines).toEqual(['alpha', 'beta'])
+    expect(capture.chars).toBe('alpha\nbeta'.length + 1)
+
+    // 空文本不解析，但文本已经变化；之后原文本重新出现仍要按原算法求重叠
+    expect(capture.append('')).toBe(false)
+    expect(capture.append('alpha\nbeta')).toBe(true)
+    expect(capture.lines).toEqual(['alpha', 'beta'])
+    expect(capture.chars).toBe('alpha\nbeta'.length + 1)
+
+    // 文本变化后重新 split/trim/overlap：只追加新行
+    expect(capture.append('beta\ngamma')).toBe(true)
+    expect(capture.lines).toEqual(['alpha', 'beta', 'gamma'])
+    expect(capture.chars).toBe('alpha\nbeta\ngamma'.length + 1)
+    expect(capture.append('beta\ngamma')).toBe(false)
+  })
+
+  test('连续多屏严格相同文本只实际解析一次', () => {
+    const capture = createReadPageTextCapture()
+    const parsed = ['same\nscreen', 'same\nscreen', 'same\nscreen', 'same\nscreen'].map(
+      (screenText) => capture.append(screenText),
+    )
+
+    expect(parsed).toEqual([true, false, false, false])
+    expect(capture.lines).toEqual(['same', 'screen'])
+    expect(capture.chars).toBe('same\nscreen'.length + 1)
+  })
+
+  test('同文复用解析缓存仍保持尾空行的非幂等追加结果', () => {
+    const capture = createReadPageTextCapture()
+    expect(capture.append('a\n')).toBe(true)
+    expect(capture.lines).toEqual(['a', ''])
+    expect(capture.chars).toBe(3)
+
+    // 旧算法对尾空行并非幂等：同文复用缓存后仍要按当前捕获状态补追加空行
+    expect(capture.append('a\n')).toBe(false)
+    expect(capture.lines).toEqual(['a', '', ''])
+    expect(capture.chars).toBe(4)
+
+    // 后续同文继续复用同一解析缓存，追加行为与旧算法逐字一致
+    expect(capture.append('a\n')).toBe(false)
+    expect(capture.lines).toEqual(['a', '', '', ''])
+    expect(capture.chars).toBe(5)
+  })
+
+  test('重叠去重与合法重复行语义保持不变', () => {
+    const overlapped = createReadPageTextCapture()
+    expect(overlapped.append('row0\nrow1\nrow2')).toBe(true)
+    expect(overlapped.append('row1\nrow2\nrow3')).toBe(true)
+    expect(overlapped.append('row2\nrow3\nrow4')).toBe(true)
+    expect(overlapped.lines).toEqual(['row0', 'row1', 'row2', 'row3', 'row4'])
+    expect(overlapped.chars).toBe('row0\nrow1\nrow2\nrow3\nrow4'.length + 1)
+
+    // 原文本严格相等时走快速路径，不重复追加也不改变结果
+    expect(overlapped.append('row2\nrow3\nrow4')).toBe(false)
+    expect(overlapped.lines).toEqual(['row0', 'row1', 'row2', 'row3', 'row4'])
+    expect(overlapped.chars).toBe('row0\nrow1\nrow2\nrow3\nrow4'.length + 1)
+
+    // 空白变化使原始文本不再相等，必须重新解析；trim 后重叠仍只去掉滚动重叠部分
+    expect(overlapped.append(' row2 \n row3 \n row4 ')).toBe(true)
+    expect(overlapped.lines).toEqual(['row0', 'row1', 'row2', 'row3', 'row4'])
+    expect(overlapped.chars).toBe('row0\nrow1\nrow2\nrow3\nrow4'.length + 1)
+
+    // 合法重复行不按全局行内容去重
+    const repeated = createReadPageTextCapture()
+    expect(repeated.append('dup\ndup\ndup')).toBe(true)
+    expect(repeated.lines).toEqual(['dup', 'dup', 'dup'])
+    expect(repeated.chars).toBe('dup\ndup\ndup'.length + 1)
+  })
+})
 
 describe('read_page DOM 扫描', () => {
   test('长文按 max-chars 分片返回，cursor 续读拼回全文', async () => {

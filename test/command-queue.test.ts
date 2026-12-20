@@ -5,6 +5,14 @@ function flush(ms = 20): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function createDeferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
 describe('command queue', () => {
   test('serializes tasks with the same key in FIFO order', async () => {
     const queue = createCommandQueue()
@@ -380,6 +388,51 @@ describe('command queue', () => {
     ])
   })
 
+  test('recovers after a storage write failure on the next scheduled write', async () => {
+    const stored: Record<string, unknown> = {}
+    let writes = 0
+    const storage = {
+      get: async () => stored,
+      set: async (items: Record<string, unknown>) => {
+        writes += 1
+        if (writes === 1) throw new Error('quota exceeded')
+        Object.assign(stored, items)
+      },
+    }
+    const queue = createCommandQueue({ storage })
+    await queue.ready()
+
+    queue.recordFailure({ id: 'before-recovery', key: 'tab:1', command: 'click', error: 'first' })
+    await flush(0)
+    expect(queue.diagnostics()).toMatchObject({
+      lastPersistError: 'quota exceeded',
+      lastPersistedAt: null,
+    })
+
+    queue.recordFailure({ id: 'after-recovery', key: 'tab:1', command: 'click', error: 'second' })
+    await flush(0)
+    expect(queue.diagnostics().lastPersistError).toBeNull()
+    expect(queue.diagnostics().lastPersistedAt).toBeString()
+    expect(stored['autobrowser.command-history.v1']).toMatchObject({
+      failures: [
+        expect.objectContaining({ id: 'before-recovery' }),
+        expect.objectContaining({ id: 'after-recovery' }),
+      ],
+    })
+
+    // 写失败后队列仍然可用，后续命令结果与持久化都不受影响
+    await expect(
+      queue.enqueue('tab:1', async () => 'done', { id: 'after-recovery-command' }),
+    ).resolves.toBe('done')
+    await flush(0)
+    expect(queue.list()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'after-recovery-command', state: 'completed' }),
+      ]),
+    )
+    expect(queue.diagnostics().lastPersistError).toBeNull()
+  })
+
   test('records restore failures without breaking the queue', async () => {
     const storage = {
       get: async () => {
@@ -534,6 +587,103 @@ describe('command queue', () => {
     expect(queue.failures()[0]?.id).toBe('fail-5')
     expect(queue.wasEvicted('fail-0')).toBe(true)
     expect(queue.wasEvicted('fail-5')).toBe(false)
+  })
+
+  test('coalesces synchronous failure records into one full storage write', async () => {
+    const stored: Record<string, unknown> = {}
+    let writes = 0
+    const storage = {
+      get: async () => stored,
+      set: async (items: Record<string, unknown>) => {
+        writes += 1
+        Object.assign(stored, items)
+      },
+    }
+    const queue = createCommandQueue({ storage })
+    await queue.ready()
+
+    queue.recordFailure({ id: 'fail-1', key: 'tab:1', command: 'click', error: 'first' })
+    queue.recordFailure({ id: 'fail-2', key: 'tab:1', command: 'click', error: 'second' })
+    queue.recordFailure({ id: 'fail-3', key: 'tab:1', command: 'click', error: 'third' })
+    expect(writes).toBe(0)
+    await flush(0)
+
+    expect(writes).toBe(1)
+    const persisted = stored['autobrowser.command-history.v1'] as {
+      commands: unknown[]
+      failures: unknown[]
+      evictedIds: string[]
+      evictedCount: number
+    }
+    expect(persisted.commands).toEqual([])
+    expect(persisted.failures).toEqual(queue.failures())
+    expect((persisted.failures as Array<{ id: string }>).map((entry) => entry.id)).toEqual([
+      'fail-1',
+      'fail-2',
+      'fail-3',
+    ])
+    expect(persisted.evictedIds).toEqual([])
+    expect(persisted.evictedCount).toBe(0)
+    expect(queue.diagnostics().lastPersistError).toBeNull()
+    expect(queue.diagnostics().lastPersistedAt).toBeString()
+  })
+
+  test('coalesces changes during an in-flight write into one trailing latest snapshot', async () => {
+    const stored: Record<string, unknown> = {}
+    const gate = createDeferred()
+    const firstWriteStarted = createDeferred()
+    let writes = 0
+    const storage = {
+      get: async () => stored,
+      set: async (items: Record<string, unknown>) => {
+        writes += 1
+        if (writes === 1) {
+          firstWriteStarted.resolve()
+          await gate.promise
+        }
+        Object.assign(stored, items)
+      },
+    }
+    const queue = createCommandQueue({ storage })
+    await queue.ready()
+
+    queue.recordFailure({ id: 'first', key: 'tab:1', command: 'click', error: 'first' })
+    await firstWriteStarted.promise
+    expect(writes).toBe(1)
+
+    // 首次写入被阻塞期间继续变更：只能标 dirty，不能并发触发写入
+    queue.recordFailure({ id: 'second', key: 'tab:1', command: 'click', error: 'second' })
+    await queue.enqueue('tab:1', async () => 'done', { id: 'queued', command: 'click' })
+    queue.recordFailure({ id: 'third', key: 'tab:1', command: 'click', error: 'third' })
+    queue.recordFailure({ id: 'fourth', key: 'tab:1', command: 'click', error: 'fourth' })
+    await flush(0)
+    expect(writes).toBe(1)
+
+    gate.resolve()
+    await flush(0)
+
+    expect(writes).toBe(2)
+    const persisted = stored['autobrowser.command-history.v1'] as {
+      commands: unknown[]
+      failures: unknown[]
+      evictedIds: string[]
+      evictedCount: number
+    }
+    // trailing 写入的是执行点最新完整快照，与内存中的 list()/failures() 一致
+    expect(persisted.commands).toEqual(queue.list())
+    expect(persisted.failures).toEqual(queue.failures())
+    expect((persisted.failures as Array<{ id: string }>).map((entry) => entry.id)).toEqual([
+      'first',
+      'second',
+      'third',
+      'fourth',
+    ])
+    expect(persisted.commands).toEqual([
+      expect.objectContaining({ id: 'queued', state: 'completed' }),
+    ])
+    expect(persisted.evictedIds).toEqual([])
+    expect(persisted.evictedCount).toBe(0)
+    expect(queue.diagnostics().lastPersistError).toBeNull()
   })
 
   test('persists and restores the failure history', async () => {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { readDotPath } from '../src/node/path.js'
 import {
   canonicalizeUniqueKey,
   evaluateFinalQuality,
@@ -238,6 +239,106 @@ describe('evaluateItemQuality', () => {
   test('没有断言时恒定通过', () => {
     expect(evaluateItemQuality(items, {}).ok).toBe(true)
   })
+
+  test('单趟求值保持失败顺序、统计键与样本行号', () => {
+    const rows = [
+      { title: 'ok', meta: { author: 'Ada', slug: 'abc' }, code: 'AB', price: 10, score: 3 },
+      { title: '', meta: { author: 'Bob', slug: 'valid-slug' }, code: 'A1', price: 50, score: 5 },
+      { title: '', meta: { author: null, slug: 'BAD' }, code: 'ABC', price: 100, score: 1 },
+      { title: 'T3', meta: { author: 'Dan', slug: 'ok-slug' }, code: '', price: 101, score: 0 },
+      {
+        title: 'T4',
+        meta: { author: 'Eve', slug: '' },
+        code: 'X',
+        price: Number.NaN,
+        score: '3',
+      },
+      { title: null, meta: {}, code: 'YZ', price: Number.POSITIVE_INFINITY, score: 2 },
+      // meta 整个缺失：嵌套路径同时计入 nonEmpty 与 pattern 失败
+      { title: '', code: '12', price: -1, score: 6 },
+      {
+        title: '   ',
+        meta: { author: '   ', slug: 'x' },
+        code: 'LAST',
+        price: 0,
+        score: 2,
+      },
+      { title: '', meta: { author: 'Gus', slug: 'good' }, code: 'bad!', price: 20, score: 4 },
+      { title: '', meta: { author: '', slug: 'ok' }, code: 'OK', price: 30, score: 3 },
+    ].map((row, index) => ({ id: index, status: 'active', rank: 3, ...row }))
+
+    const evaluation = evaluateItemQuality(rows, {
+      nonEmpty: ['title', 'meta.author', 'id'],
+      pattern: {
+        code: '^[A-Z]+$',
+        'meta.slug': '^[a-z-]+$',
+        status: '^active$',
+      },
+      range: {
+        price: { min: 0, max: 100 },
+        score: { min: 1, max: 5 },
+        rank: { min: 1, max: 5 },
+      },
+    })
+
+    expect(evaluation).toEqual({
+      ok: false,
+      failures: [
+        {
+          rule: 'NON_EMPTY',
+          field: 'title',
+          message: '6 item(s) have an empty or missing "title"',
+          count: 6,
+          samples: [1, 2, 5, 6, 8],
+        },
+        {
+          rule: 'NON_EMPTY',
+          field: 'meta.author',
+          message: '4 item(s) have an empty or missing "meta.author"',
+          count: 4,
+          samples: [2, 5, 6, 9],
+        },
+        {
+          rule: 'PATTERN',
+          field: 'code',
+          message: '4 item(s) do not match "^[A-Z]+$" for "code"',
+          count: 4,
+          samples: [1, 3, 6, 8],
+        },
+        {
+          rule: 'PATTERN',
+          field: 'meta.slug',
+          message: '4 item(s) do not match "^[a-z-]+$" for "meta.slug"',
+          count: 4,
+          samples: [2, 4, 5, 6],
+        },
+        {
+          rule: 'RANGE',
+          field: 'price',
+          message: '4 item(s) are outside the allowed range for "price"',
+          count: 4,
+          samples: [3, 4, 5, 6],
+        },
+        {
+          rule: 'RANGE',
+          field: 'score',
+          message: '3 item(s) are outside the allowed range for "score"',
+          count: 3,
+          samples: [3, 4, 6],
+        },
+      ],
+      failureCount: 6,
+      failuresTruncated: false,
+      stats: {
+        itemCount: 10,
+        invalidCount: 0,
+        invalidRatio: 0,
+        missingCounts: { title: 6, 'meta.author': 4, id: 0 },
+        patternFailures: { code: 4, 'meta.slug': 4, status: 0 },
+        rangeFailures: { price: 4, score: 3, rank: 0 },
+      },
+    })
+  })
 })
 
 describe('canonicalizeUniqueKey', () => {
@@ -293,6 +394,99 @@ describe('readQualityPath', () => {
   test('只读自有属性，不穿透原型', () => {
     expect(readQualityPath({}, 'toString')).toBeUndefined()
     expect(readQualityPath({ toString: 'own' }, 'toString')).toBe('own')
+  })
+
+  test('接受预编译 segments 数组，与字符串形式一致', () => {
+    const value = {
+      data: {
+        items: [
+          { profile: { name: 'Ada' } },
+          { profile: { name: 'Bob' } },
+          { profile: { name: 'Cara' } },
+        ],
+      },
+    }
+    const segments = ['data', 'items', '1', 'profile', 'name'] as const
+    expect(readQualityPath(value, segments)).toBe('Bob')
+    expect(readQualityPath(value, 'data.items.1.profile.name')).toBe('Bob')
+
+    // 数组下标越界与非数字段的行为和原字符串路径一致
+    expect(readQualityPath(value, ['data', 'items', 'x', 'profile'])).toBeUndefined()
+    expect(readQualityPath(value, 'data.items.x.profile')).toBeUndefined()
+    expect(readQualityPath(value, ['data', 'items', '9'])).toBeUndefined()
+    expect(readQualityPath(value, 'data.items.9')).toBeUndefined()
+
+    // 数组是已编译 segments：单段中的点不会被再次拆分
+    expect(readQualityPath({ 'a.b': 7 }, ['a.b'])).toBe(7)
+    expect(readQualityPath({ 'a.b': 7 }, 'a.b')).toBeUndefined()
+
+    const inherited = Object.create({ inherited: { value: 'proto' } })
+    expect(readQualityPath(inherited, ['inherited', 'value'])).toBeUndefined()
+    expect(readQualityPath(inherited, 'inherited.value')).toBeUndefined()
+    expect(readQualityPath({ inherited: { value: 'own' } }, ['inherited', 'value'])).toBe('own')
+
+    // preserve 模式不清理未处理数组：空段与空白段仍按原样作为段名，与字符串形式一致
+    const preserveValue = { ' data ': { '': { ' items ': 5 } } }
+    expect(readQualityPath(preserveValue, [' data ', '', ' items '])).toBe(5)
+    expect(readQualityPath(preserveValue, ' data .. items ')).toBe(5)
+    expect(readQualityPath({ data: { items: 5 } }, [' data ', 'items'])).toBeUndefined()
+    expect(readQualityPath({ data: { items: 5 } }, ' data .items')).toBeUndefined()
+  })
+})
+
+describe('readDotPath', () => {
+  test('数组 segments 与字符串路径遵循相同的 segmentMode 与 ownOnly', () => {
+    const value = { data: { items: [{ price: 5 }] } }
+    const segments = ['data', 'items', '0', 'price'] as const
+    expect(readDotPath(value, segments, { segmentMode: 'preserve', ownOnly: true })).toBe(5)
+    expect(
+      readDotPath(value, 'data.items.0.price', { segmentMode: 'preserve', ownOnly: true }),
+    ).toBe(5)
+    expect(
+      readDotPath(value, ' data . items . 0 . price ', {
+        segmentMode: 'trim-and-drop-empty',
+        ownOnly: true,
+      }),
+    ).toBe(5)
+    expect(
+      readDotPath(value, segments, { segmentMode: 'trim-and-drop-empty', ownOnly: true }),
+    ).toBe(5)
+
+    const inherited = Object.create({ secret: { value: 1 } })
+    const options = { segmentMode: 'preserve', ownOnly: true } as const
+    expect(readDotPath(inherited, 'secret.value', options)).toBeUndefined()
+    expect(readDotPath(inherited, ['secret', 'value'], options)).toBeUndefined()
+    expect(
+      readDotPath(inherited, ['secret', 'value'], { segmentMode: 'preserve', ownOnly: false }),
+    ).toBe(1)
+  })
+
+  test('未清理数组在 trim-and-drop-empty 下与字符串一致且不会二次拆分', () => {
+    const value = { data: { items: [{ price: 5 }] } }
+    const trimOptions = { segmentMode: 'trim-and-drop-empty', ownOnly: true } as const
+    const dirtySegments = [' data ', '', ' items ', ' 0 ', ' price '] as const
+    expect(readDotPath(value, dirtySegments, trimOptions)).toBe(5)
+    expect(readDotPath(value, ' data .. items . 0 . price ', trimOptions)).toBe(5)
+    expect(readDotPath(value, [' data ', 'items', '0', 'price'], trimOptions)).toBe(5)
+
+    // 数组跳过 split：单段里的点不会二次拆开，但段本身仍统一 trim/drop-empty
+    expect(readDotPath({ 'a.b': { c: 7 } }, [' a.b ', '', ' c '], trimOptions)).toBe(7)
+    expect(readDotPath({ a: { b: { c: 7 } } }, [' a.b ', '', ' c '], trimOptions)).toBeUndefined()
+
+    // 全空白/空段清理后没有任何段：返回根对象
+    const root = { data: { items: [{ price: 5 }] } }
+    expect(readDotPath(root, ['   ', '', '\t', '  '], trimOptions)).toBe(root)
+    expect(readDotPath(root, ['   '], trimOptions)).toBe(root)
+    expect(readDotPath(root, '   . .\t.  ', trimOptions)).toBe(root)
+
+    // preserve 行为不变：数组和字符串都不 trim/drop-empty
+    const preserveOptions = { segmentMode: 'preserve', ownOnly: true } as const
+    const preserveValue = { ' data ': { items: 5 } }
+    expect(readDotPath(preserveValue, [' data ', 'items'], preserveOptions)).toBe(5)
+    expect(readDotPath(preserveValue, ' data .items', preserveOptions)).toBe(5)
+    expect(
+      readDotPath({ data: { items: 5 } }, [' data ', 'items'], preserveOptions),
+    ).toBeUndefined()
   })
 })
 

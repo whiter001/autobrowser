@@ -165,11 +165,16 @@ export function normalizeQualityPath(value: unknown, label: string): string {
  *
  * 只读自有属性：原型链上的同名属性不算数据，避免路径意外读到继承来的字段。
  */
-export function readQualityPath(value: unknown, path: string): unknown {
+export function readQualityPath(value: unknown, path: string | readonly string[]): unknown {
   return readDotPath(value, path, {
     segmentMode: 'preserve',
     ownOnly: true,
   })
+}
+
+/** 规范化后的字段路径只在这里按点切分一次，供逐条求值复用。 */
+function compileQualitySegments(path: string): readonly string[] {
+  return path.split('.')
 }
 
 /** null/undefined/空字符串都算缺失。 */
@@ -406,68 +411,91 @@ export function evaluateItemQuality(
     })
   }
 
-  for (const field of expect.nonEmpty ?? []) {
-    const samples: number[] = []
-    let count = 0
+  const nonEmptyRules = (expect.nonEmpty ?? []).map((field) => ({
+    field,
+    segments: compileQualitySegments(field),
+    count: 0,
+    samples: [] as number[],
+  }))
+  const patternRules = Object.entries(expect.pattern ?? {}).map(([field, source]) => ({
+    field,
+    source,
+    regex: new RegExp(source),
+    segments: compileQualitySegments(field),
+    count: 0,
+    samples: [] as number[],
+  }))
+  const rangeRules = Object.entries(expect.range ?? {}).map(([field, range]) => ({
+    field,
+    range,
+    segments: compileQualitySegments(field),
+    count: 0,
+    samples: [] as number[],
+  }))
+
+  // 三类断言共用一趟条目遍历，路径分段与正则都在循环外准备好。
+  if (nonEmptyRules.length > 0 || patternRules.length > 0 || rangeRules.length > 0) {
     for (let index = 0; index < items.length; index += 1) {
-      if (!isQualityMissing(readQualityPath(items[index], field))) continue
-      count += 1
-      if (samples.length < QUALITY_MAX_SAMPLES) samples.push(index)
+      const item = items[index]
+      for (const rule of nonEmptyRules) {
+        if (!isQualityMissing(readQualityPath(item, rule.segments))) continue
+        rule.count += 1
+        if (rule.samples.length < QUALITY_MAX_SAMPLES) rule.samples.push(index)
+      }
+      for (const rule of patternRules) {
+        const text = stringifyScalar(readQualityPath(item, rule.segments))
+        if (text !== undefined && rule.regex.test(text)) continue
+        rule.count += 1
+        if (rule.samples.length < QUALITY_MAX_SAMPLES) rule.samples.push(index)
+      }
+      for (const rule of rangeRules) {
+        const value = readQualityPath(item, rule.segments)
+        const withinRange =
+          typeof value === 'number' &&
+          Number.isFinite(value) &&
+          (rule.range.min === undefined || value >= rule.range.min) &&
+          (rule.range.max === undefined || value <= rule.range.max)
+        if (withinRange) continue
+        rule.count += 1
+        if (rule.samples.length < QUALITY_MAX_SAMPLES) rule.samples.push(index)
+      }
     }
-    missingCounts[field] = count
-    if (count === 0) continue
+  }
+
+  // 失败顺序保持 NON_EMPTY → PATTERN → RANGE，统计键包含全部断言字段（含 0 失败）。
+  for (const rule of nonEmptyRules) {
+    missingCounts[rule.field] = rule.count
+    if (rule.count === 0) continue
     failures.push({
       rule: 'NON_EMPTY',
-      field,
-      message: `${count} item(s) have an empty or missing "${field}"`,
-      count,
-      samples,
+      field: rule.field,
+      message: `${rule.count} item(s) have an empty or missing "${rule.field}"`,
+      count: rule.count,
+      samples: rule.samples,
     })
   }
 
-  for (const [field, source] of Object.entries(expect.pattern ?? {})) {
-    const regex = new RegExp(source)
-    const samples: number[] = []
-    let count = 0
-    for (let index = 0; index < items.length; index += 1) {
-      const text = stringifyScalar(readQualityPath(items[index], field))
-      if (text !== undefined && regex.test(text)) continue
-      count += 1
-      if (samples.length < QUALITY_MAX_SAMPLES) samples.push(index)
-    }
-    patternFailures[field] = count
-    if (count === 0) continue
+  for (const rule of patternRules) {
+    patternFailures[rule.field] = rule.count
+    if (rule.count === 0) continue
     failures.push({
       rule: 'PATTERN',
-      field,
-      message: `${count} item(s) do not match "${source}" for "${field}"`,
-      count,
-      samples,
+      field: rule.field,
+      message: `${rule.count} item(s) do not match "${rule.source}" for "${rule.field}"`,
+      count: rule.count,
+      samples: rule.samples,
     })
   }
 
-  for (const [field, range] of Object.entries(expect.range ?? {})) {
-    const samples: number[] = []
-    let count = 0
-    for (let index = 0; index < items.length; index += 1) {
-      const value = readQualityPath(items[index], field)
-      const withinRange =
-        typeof value === 'number' &&
-        Number.isFinite(value) &&
-        (range.min === undefined || value >= range.min) &&
-        (range.max === undefined || value <= range.max)
-      if (withinRange) continue
-      count += 1
-      if (samples.length < QUALITY_MAX_SAMPLES) samples.push(index)
-    }
-    rangeFailures[field] = count
-    if (count === 0) continue
+  for (const rule of rangeRules) {
+    rangeFailures[rule.field] = rule.count
+    if (rule.count === 0) continue
     failures.push({
       rule: 'RANGE',
-      field,
-      message: `${count} item(s) are outside the allowed range for "${field}"`,
-      count,
-      samples,
+      field: rule.field,
+      message: `${rule.count} item(s) are outside the allowed range for "${rule.field}"`,
+      count: rule.count,
+      samples: rule.samples,
     })
   }
 
@@ -567,7 +595,8 @@ export function canonicalizeUniqueKey(value: unknown): string | undefined {
  */
 export class FinalQualityEvaluator {
   private readonly expect: CollectFinalExpect
-  private readonly missingPaths: string[]
+  private readonly missingPaths: Array<{ field: string; segments: readonly string[] }>
+  private readonly uniqueBySegments: readonly string[] | undefined
   private readonly missingCounts: Record<string, number>
   /** uniqueBy 的键指纹集合：存指纹而不是原值，内存占用与键长度无关。 */
   private readonly seenKeys = new Set<string>()
@@ -581,22 +610,27 @@ export class FinalQualityEvaluator {
 
   constructor(expect: CollectFinalExpect) {
     this.expect = expect
-    this.missingPaths = Object.keys(expect.maxMissingRatio ?? {})
+    this.missingPaths = Object.keys(expect.maxMissingRatio ?? {}).map((field) => ({
+      field,
+      segments: compileQualitySegments(field),
+    }))
+    this.uniqueBySegments =
+      expect.uniqueBy === undefined ? undefined : compileQualitySegments(expect.uniqueBy)
     this.missingCounts = {}
-    for (const path of this.missingPaths) this.missingCounts[path] = 0
+    for (const { field } of this.missingPaths) this.missingCounts[field] = 0
   }
 
   add(item: unknown): void {
     const index = this.totalCount
     this.totalCount += 1
-    for (const path of this.missingPaths) {
-      if (isQualityMissing(readQualityPath(item, path))) {
-        this.missingCounts[path] = (this.missingCounts[path] ?? 0) + 1
+    for (const { field, segments } of this.missingPaths) {
+      if (isQualityMissing(readQualityPath(item, segments))) {
+        this.missingCounts[field] = (this.missingCounts[field] ?? 0) + 1
       }
     }
-    if (this.expect.uniqueBy === undefined) return
+    if (this.uniqueBySegments === undefined) return
 
-    const value = readQualityPath(item, this.expect.uniqueBy)
+    const value = readQualityPath(item, this.uniqueBySegments)
     if (isQualityMissing(value)) {
       this.missingKeyCount += 1
       return

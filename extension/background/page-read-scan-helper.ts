@@ -69,6 +69,130 @@ export interface ReadPageScanResult {
   url: string
 }
 
+/** 逐屏文本捕获器的只读视图与追加入口。 */
+export interface ReadPageTextCapture {
+  /**
+   * 追加一屏原始文本，返回本轮是否实际重新 split/trim 解析了原始文本。
+   * 原始文本与上一屏严格相等时复用上次解析结果并返回 false，但仍按当前捕获状态补算重叠；
+   * 空文本不解析。
+   */
+  append: (screenText: string) => boolean
+  readonly lines: readonly string[]
+  readonly chars: number
+}
+
+/**
+ * 创建逐屏文本捕获器。
+ *
+ * 所有状态都在本次调用的局部闭包内，页面注入构建后仍然自包含。
+ * 静止页面或长页面每屏读到的 innerText 可能完全相同：严格比较原始字符串相等后
+ * 复用上次 split/trim/slice 得到的 screenLines、lead、pattern，避免重复分配整页行数组；
+ * 每次仍按当前 capturedTrimmed 重新计算 tail 与 overlap 并追加旧算法要求的行，
+ * 保证尾空行等非幂等边界与旧算法逐字一致。只认完整文本严格相等，不用长度或哈希猜测。
+ */
+export function createReadPageTextCapture(): ReadPageTextCapture {
+  const capturedLines: string[] = []
+  const capturedTrimmed: string[] = []
+  let capturedChars = 0
+  let previousScreenText: string | null = null
+  let previousScreenLines: string[] = []
+  let previousScreenLead = 0
+  let previousScreenPattern: string[] = []
+
+  /**
+   * 求 text 结尾与 pattern 开头相同的最大长度。
+   *
+   * 只按行首尾空白忽略差异；不做全局按行去重，正文里合法重复的行因此得以保留。
+   */
+  const findOverlap = (
+    textTrimmed: string[],
+    textLength: number,
+    patternTrimmed: string[],
+  ): number => {
+    if (textLength === 0 || patternTrimmed.length === 0) return 0
+    const first = patternTrimmed[0]
+    const candidates: number[] = []
+    // 从小到大收集起点：起点越小重叠越长，先命中就是最长重叠。
+    for (let index = 0; index < textLength && candidates.length < 64; index += 1) {
+      if (textTrimmed[index] === first) candidates.push(index)
+    }
+    for (const start of candidates) {
+      const size = textLength - start
+      if (size > patternTrimmed.length) continue
+      let matched = true
+      for (let offset = 0; offset < size; offset += 1) {
+        if (textTrimmed[start + offset] !== patternTrimmed[offset]) {
+          matched = false
+          break
+        }
+      }
+      if (matched) return size
+    }
+    return 0
+  }
+
+  // 同文复用只跳过原始文本的 split/trim/slice；tail 与 overlap 依赖当前捕获状态，
+  // 每次仍要基于最新 capturedTrimmed 重新计算，尾空行等非幂等边界才与旧算法一致。
+  const appendParsed = (screenLines: string[], lead: number, pattern: string[]): void => {
+    let tail = capturedTrimmed.length
+    while (tail > 0 && !capturedTrimmed[tail - 1]) tail -= 1
+    const overlap = findOverlap(capturedTrimmed, tail, pattern)
+    for (let index = overlap; index < pattern.length; index += 1) {
+      const line = screenLines[lead + index]!
+      capturedLines.push(line)
+      capturedTrimmed.push(pattern[index]!)
+      capturedChars += line.length + 1
+    }
+  }
+
+  const append = (screenText: string): boolean => {
+    // 空文本不解析，但仍更新上一屏基准：A→空→A 属于文本变化，需要重新走原算法。
+    if (!screenText) {
+      previousScreenText = screenText
+      previousScreenLines = []
+      previousScreenLead = 0
+      previousScreenPattern = []
+      return false
+    }
+
+    let screenLines: string[]
+    let lead: number
+    let pattern: string[]
+    let parsed: boolean
+    if (screenText === previousScreenText) {
+      // 原始文本严格相同：复用上次 split/trim/slice 的结果，但仍按当前捕获状态补算 overlap。
+      screenLines = previousScreenLines
+      lead = previousScreenLead
+      pattern = previousScreenPattern
+      parsed = false
+    } else {
+      screenLines = screenText.split('\n')
+      const screenTrimmed = screenLines.map((line) => line.trim())
+      // 屏幕开头的空行与已捕获结尾的空行不参与重叠匹配，避免空行把重叠算偏。
+      lead = 0
+      while (lead < screenLines.length && !screenTrimmed[lead]) lead += 1
+      pattern = screenTrimmed.slice(lead)
+      previousScreenText = screenText
+      previousScreenLines = screenLines
+      previousScreenLead = lead
+      previousScreenPattern = pattern
+      parsed = true
+    }
+    appendParsed(screenLines, lead, pattern)
+    return parsed
+  }
+
+  return {
+    append,
+    get lines(): readonly string[] {
+      return capturedLines
+    },
+    get chars(): number {
+      return capturedChars
+    },
+  }
+}
+
 /**
  * 页内滚动扫描：逐屏读取可见文本并累积，结束后恢复原滚动位置。
  *
@@ -151,60 +275,7 @@ export async function scanPageText(
     return ''
   }
 
-  const capturedLines: string[] = []
-  const capturedTrimmed: string[] = []
-  let capturedChars = 0
-
-  /**
-   * 求 text 结尾与 pattern 开头相同的最大长度。
-   *
-   * 只按行首尾空白忽略差异；不做全局按行去重，正文里合法重复的行因此得以保留。
-   */
-  const findOverlap = (
-    textTrimmed: string[],
-    textLength: number,
-    patternTrimmed: string[],
-  ): number => {
-    if (textLength === 0 || patternTrimmed.length === 0) return 0
-    const first = patternTrimmed[0]
-    const candidates: number[] = []
-    // 从小到大收集起点：起点越小重叠越长，先命中就是最长重叠。
-    for (let index = 0; index < textLength && candidates.length < 64; index += 1) {
-      if (textTrimmed[index] === first) candidates.push(index)
-    }
-    for (const start of candidates) {
-      const size = textLength - start
-      if (size > patternTrimmed.length) continue
-      let matched = true
-      for (let offset = 0; offset < size; offset += 1) {
-        if (textTrimmed[start + offset] !== patternTrimmed[offset]) {
-          matched = false
-          break
-        }
-      }
-      if (matched) return size
-    }
-    return 0
-  }
-
-  const appendScreenText = (screenText: string): void => {
-    if (!screenText) return
-    const screenLines = screenText.split('\n')
-    const screenTrimmed = screenLines.map((line) => line.trim())
-    // 屏幕开头的空行与已捕获结尾的空行不参与重叠匹配，避免空行把重叠算偏。
-    let lead = 0
-    while (lead < screenLines.length && !screenTrimmed[lead]) lead += 1
-    let tail = capturedTrimmed.length
-    while (tail > 0 && !capturedTrimmed[tail - 1]) tail -= 1
-    const pattern = screenTrimmed.slice(lead)
-    const overlap = findOverlap(capturedTrimmed, tail, pattern)
-    for (let index = overlap; index < pattern.length; index += 1) {
-      const line = screenLines[lead + index]!
-      capturedLines.push(line)
-      capturedTrimmed.push(pattern[index]!)
-      capturedChars += line.length + 1
-    }
-  }
+  const capture = createReadPageTextCapture()
 
   const originalScrollTop = getScrollTop()
   let screens = 0
@@ -248,10 +319,10 @@ export async function scanPageText(
 
       if (detectDocumentChange()) break
 
-      appendScreenText(readScreenText())
+      capture.append(readScreenText())
       screens += 1
 
-      if (capturedChars >= captureLimit) {
+      if (capture.chars >= captureLimit) {
         stopReason = 'captureLimit'
         break
       }
@@ -306,7 +377,7 @@ export async function scanPageText(
     }
   }
 
-  let text = capturedLines.join('\n')
+  let text = capture.lines.join('\n')
   if (text.length > captureLimit) {
     text = text.slice(0, captureLimit)
     const last = text.charCodeAt(text.length - 1)

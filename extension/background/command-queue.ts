@@ -145,7 +145,9 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
   const evictedIds: string[] = []
   const storageKey = options.storageKey || 'autobrowser.command-history.v1'
   const storage = options.storage
-  let persistChain: Promise<void> = Promise.resolve()
+  let dirty = false
+  let writing = false
+  let kickScheduled = false
   let restoredCount = 0
   let evictedCount = 0
   let lastPersistError: string | null = null
@@ -231,25 +233,50 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
     return evictedIds.includes(id)
   }
 
+  /** 首次调度延到微任务，让同一轮同步变更合并成一次写入，同时不引入 timer 延迟 */
+  function kickDrain(): void {
+    if (!storage || writing || kickScheduled) return
+    kickScheduled = true
+    queueMicrotask(() => {
+      kickScheduled = false
+      if (writing) return
+      void drain()
+    })
+  }
+
   function persist(): void {
     if (!storage) return
-    persistChain = persistChain.then(async () => {
-      try {
-        await storage.set({
-          [storageKey]: {
-            commands: list(),
-            failures: failureEntries(),
-            evictedIds: [...evictedIds],
-            evictedCount,
-          },
-        })
-        lastPersistError = null
-        lastPersistedAt = new Date().toISOString()
-      } catch (error) {
-        // 存储失败只进入诊断，已完成的命令和后续命令都不能因此失败
-        lastPersistError = error instanceof Error ? error.message : String(error)
+    dirty = true
+    kickDrain()
+  }
+
+  async function drain(): Promise<void> {
+    if (!storage || writing) return
+    writing = true
+    try {
+      while (dirty) {
+        dirty = false
+        // 每次实际写入时重新生成完整快照，trailing 写入才能覆盖阻塞期间的所有变更
+        const snapshot = {
+          commands: list(),
+          failures: failureEntries(),
+          evictedIds: [...evictedIds],
+          evictedCount,
+        }
+        try {
+          await storage.set({ [storageKey]: snapshot })
+          lastPersistError = null
+          lastPersistedAt = new Date().toISOString()
+        } catch (error) {
+          // 存储失败只进入诊断，已完成的命令和后续命令都不能因此失败
+          lastPersistError = error instanceof Error ? error.message : String(error)
+        }
       }
-    })
+    } finally {
+      writing = false
+      // drain 退出与新的 persist 微任务竞争时，dirty 可能还没被消费，不能静默丢掉
+      if (dirty) kickDrain()
+    }
   }
 
   // storage.local 能跨 MV3 worker 重启保留状态；恢复时尚未结束的 Promise 已随旧 worker 消失，
