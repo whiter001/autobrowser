@@ -783,6 +783,21 @@ function validateCommandArgsShape(command: string, args: unknown): void {
   )
 }
 
+/** goto/reload 的导航作用于整个标签页，frame 只影响事后等待，不接受显式 frame 造成在 iframe 内导航的错觉。 */
+function rejectNavigationFrameField(
+  normalizedArgs: Record<string, unknown>,
+  command: string,
+): void {
+  const frame = readStringField(normalizedArgs, 'frame', command, { required: false })
+  if (frame !== undefined && frame.trim() !== '') {
+    throw createCommandArgsValidationError(
+      command,
+      `${command} does not support frame: navigation acts on the whole tab; run it first, then use wait or find with frame to wait inside a sub-frame`,
+      { field: 'frame' },
+    )
+  }
+}
+
 function validateCommandArgsShapeFields(
   command: string,
   normalizedArgs: Record<string, unknown>,
@@ -885,6 +900,9 @@ function validateCommandArgsShapeFields(
     case 'open':
     case 'tab.new':
       readStringField(normalizedArgs, 'url', command, { required: command !== 'tab.new' })
+      if (command === 'goto') {
+        rejectNavigationFrameField(normalizedArgs, command)
+      }
       if (command !== 'tab.new') {
         readOptionalNonNegativeNumberField(normalizedArgs, 'timeoutMs', command)
         readBooleanField(normalizedArgs, 'wait', command)
@@ -1248,8 +1266,25 @@ function validateCommandArgsShapeFields(
     case 'screenshot': {
       const full = readBooleanField(normalizedArgs, 'full', command)
       readBooleanField(normalizedArgs, 'annotate', command)
-      readStringField(normalizedArgs, 'format', command, { required: false })
-      readNumberField(normalizedArgs, 'quality', command, { required: false })
+      const format = readStringField(normalizedArgs, 'format', command, { required: false })
+      if (format !== undefined && format !== 'png' && format !== 'jpeg') {
+        throw createCommandArgsValidationError(command, 'format must be png or jpeg', {
+          field: 'format',
+          value: format,
+          allowedValues: ['png', 'jpeg'],
+        })
+      }
+      const quality = readNumberField(normalizedArgs, 'quality', command, { required: false })
+      if (quality !== undefined && (!Number.isInteger(quality) || quality < 0 || quality > 100)) {
+        throw createCommandArgsValidationError(
+          command,
+          'quality must be an integer between 0 and 100',
+          {
+            field: 'quality',
+            value: quality,
+          },
+        )
+      }
       const element = readStringField(normalizedArgs, 'element', command, { required: false })
       if (element !== undefined && full === true) {
         throw createCommandArgsValidationError(command, 'element cannot be combined with full', {
@@ -1827,6 +1862,7 @@ function validateCommandArgsShapeFields(
       // 历史后退/前进只消费通用控制字段，不读取 timeoutMs/waitFor
       return
     case 'reload': {
+      rejectNavigationFrameField(normalizedArgs, command)
       readOptionalNonNegativeNumberField(normalizedArgs, 'timeoutMs', command)
       readStringField(normalizedArgs, 'waitUntil', command, { required: false })
       const waitFor = readStringField(normalizedArgs, 'waitFor', command, { required: false })

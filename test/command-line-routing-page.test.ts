@@ -1068,4 +1068,21 @@ describe('cli command routing', () => {
       },
     })
   })
+
+  test('rejects explicit --frame for goto and reload before dispatch', async () => {
+    for (const argv of [
+      ['--frame', 'iframe', 'goto', 'https://example.com'],
+      ['--frame', 'iframe', 'reload'],
+    ]) {
+      const result = await runCli(argv)
+
+      expect(result.exitCode).toBe(1)
+      expect(result.fetchCalls).toHaveLength(0)
+      expect(result.stderr).toBe('')
+      const payload = cliErrorPayload(result.stdout)
+      expect(payload.error.code).toBe('CLI_INVALID_ARGUMENT')
+      expect(payload.error.message).toContain('does not support --frame')
+      expect(payload.error.message).toContain('wait or find')
+    }
+  })
 })

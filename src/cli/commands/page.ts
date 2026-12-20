@@ -700,6 +700,13 @@ const handleForward = createNoArgRequestCommand({ helpPath: ['forward'], command
 
 const handleReload: CommandHandler = async (rest, context) => {
   if (helpRequested(rest[0], context, ['reload'])) return 0
+  if (context.flags.frame?.trim()) {
+    return throwCommandError(
+      new CliUsageError(
+        'reload does not support --frame; navigation acts on the whole tab; run reload first, then use wait or find with --frame to wait inside a sub-frame',
+      ),
+    )
+  }
   const args: Record<string, unknown> = {}
   for (let index = 0; index < rest.length; index += 1) {
     const value = rest[index]

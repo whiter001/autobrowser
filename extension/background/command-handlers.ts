@@ -67,8 +67,9 @@ function readScreenshotOptions(args: CommandArgs): ScreenshotCaptureOptions {
     full: readBooleanArg(args, 'full', false),
     annotate: readBooleanArg(args, 'annotate', false),
     ...(element ? { element } : {}),
-    ...(format ? { format } : {}),
-    ...(quality ? { quality } : {}),
+    ...(format !== undefined ? { format } : {}),
+    // quality=0 是合法取值，不能用真值判断丢掉
+    ...(quality !== undefined ? { quality } : {}),
   }
 }
 

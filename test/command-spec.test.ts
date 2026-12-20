@@ -9,6 +9,21 @@ import { createCommandHandlers } from '../extension/background/command-handlers.
 import { COMMAND_CATALOG, getCommandDescriptor } from '../src/core/command-catalog.js'
 import { stub } from './test-doubles.js'
 
+interface CapturedCommandArgsError {
+  code?: string
+  message: string
+  details?: Record<string, unknown>
+}
+
+function captureValidationError(command: string, args: unknown): CapturedCommandArgsError {
+  try {
+    validateCommandArgs(command, args)
+  } catch (error) {
+    return error as CapturedCommandArgsError
+  }
+  throw new Error(`expected validateCommandArgs(${command}) to throw`)
+}
+
 describe('command specs', () => {
   test('validates media readiness as part of the media request', () => {
     expect(() =>
@@ -44,7 +59,8 @@ describe('command specs', () => {
 
   test('validates navigation readiness without confusing the destination URL', () => {
     expect(commandSupportsFrameTarget('media')).toBe(true)
-    expect(commandSupportsFrameTarget('goto')).toBe(true)
+    expect(commandSupportsFrameTarget('goto')).toBe(false)
+    expect(commandSupportsFrameTarget('reload')).toBe(false)
     for (const command of ['goto', 'open']) {
       expect(() =>
         validateCommandArgs(command, {
@@ -1209,5 +1225,69 @@ describe('batch step strictness and error details passthrough', () => {
     expect(() => validateCommandArgs('dialog', { action: '', accept: true })).toThrow(
       'action must be a non-empty string',
     )
+  })
+
+  test('rejects frame arguments on goto and reload while leaving open and tab.new untouched', () => {
+    for (const [command, args] of [
+      ['goto', { url: 'https://example.com', frame: 'iframe' }],
+      ['reload', { frame: 'iframe' }],
+    ] as const) {
+      const error = captureValidationError(command, args)
+      expect(error.code).toBe('INVALID_COMMAND_ARGS')
+      expect(error.details).toMatchObject({ field: 'frame' })
+      expect(error.message).toContain(`${command} does not support frame`)
+    }
+    expect(() => validateCommandArgs('goto', { url: 'https://example.com' })).not.toThrow()
+    expect(() => validateCommandArgs('reload', {})).not.toThrow()
+    // open 与 tab.new 不跟随导航命令拒绝 frame
+    expect(() =>
+      validateCommandArgs('open', { url: 'https://example.com', frame: 'iframe' }),
+    ).not.toThrow()
+    expect(() => validateCommandArgs('tab.new', { frame: 'iframe' })).not.toThrow()
+
+    for (const step of [
+      { command: 'goto', args: { url: 'https://example.com', frame: 'iframe' } },
+      { command: 'reload', args: { frame: 'iframe' } },
+    ]) {
+      const error = captureValidationError('batch', { steps: [step] })
+      expect(error.code).toBe('INVALID_COMMAND_ARGS')
+      expect(error.details).toMatchObject({ field: 'frame' })
+    }
+  })
+
+  test('validates screenshot format enum and quality bounds while preserving zero', () => {
+    const formatError = captureValidationError('screenshot', { format: 'webp' })
+    expect(formatError.code).toBe('INVALID_COMMAND_ARGS')
+    expect(formatError.details).toMatchObject({
+      field: 'format',
+      value: 'webp',
+      allowedValues: ['png', 'jpeg'],
+    })
+
+    for (const quality of [-1, 101, 1.5]) {
+      const error = captureValidationError('screenshot', { quality })
+      expect(error.code).toBe('INVALID_COMMAND_ARGS')
+      expect(error.details).toMatchObject({ field: 'quality', value: quality })
+      expect(error.message).toContain('quality must be an integer between 0 and 100')
+    }
+
+    expect(() => validateCommandArgs('screenshot', { format: 'jpeg', quality: 0 })).not.toThrow()
+    expect(() => validateCommandArgs('screenshot', { format: 'png' })).not.toThrow()
+    expect(() =>
+      validateCommandArgs('screenshot', {
+        full: true,
+        annotate: true,
+        format: 'png',
+        quality: 100,
+      }),
+    ).not.toThrow()
+    expect(() =>
+      validateCommandArgs('screenshot', {
+        annotate: true,
+        format: 'jpeg',
+        quality: 0,
+        element: '#card',
+      }),
+    ).not.toThrow()
   })
 })

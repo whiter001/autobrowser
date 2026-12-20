@@ -977,5 +977,14 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     return commandQueue.cancel(id)
   }
 
-  return { handleCommand, cancelCommand, waitForTabCommandsIdle }
+  /**
+   * 取消可能早于队列恢复完成到达：storage 存在时本会话新入队项会等 restoration 完成才落进 itemsById，
+   * 提前 cancel 会漏掉这些已调用 enqueue 但尚未落位的项；先等 ready 再取消（重启前的历史记录不会重新执行）。
+   */
+  async function cancelCommandAfterReady(id: string): Promise<boolean> {
+    await commandQueue.ready()
+    return commandQueue.cancel(id)
+  }
+
+  return { handleCommand, cancelCommand, cancelCommandAfterReady, waitForTabCommandsIdle }
 }

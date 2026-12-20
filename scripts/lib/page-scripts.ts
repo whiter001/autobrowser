@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { runInNewContext } from 'node:vm'
 
 /** 页面注入 helper 的构建产物；由 scripts/build-page-scripts.ts 写入。 */
 export const PAGE_SCRIPT_SOURCES_FILE = 'extension/background/page-script-sources.generated.ts'
@@ -204,6 +205,64 @@ function renderConstant(name: string, value: string): string {
   return `export const ${name} =\n  ${toSingleQuotedString(value)}`
 }
 
+/**
+ * 构建期校验 bundle 实际导出的名字与解构 bindings 双向一致：
+ * 生成代码会在页面脚本顶层直接解构，名称漂移或导出未定义到运行期才暴露会让整段页面脚本失效。
+ */
+export function assertValidScriptBindings(
+  bundle: string,
+  bindings: readonly string[],
+  label: string,
+): void {
+  const sandbox: Record<string, unknown> = {}
+  runInNewContext(bundle, sandbox)
+  const rawExports = sandbox.__autobrowserPageScriptExports
+  if (rawExports === null || typeof rawExports !== 'object' || Array.isArray(rawExports)) {
+    throw new Error(`page script ${label} did not export a plain exports object`)
+  }
+  const exportsRecord = rawExports as Record<string, unknown>
+  const exportNames = Object.keys(exportsRecord)
+  const exportNameSet = new Set(exportNames)
+  const boundExportNames = new Set<string>()
+  const localNames = new Set<string>()
+  const parsedBindings: Array<{ exportName: string; localName: string }> = []
+  for (const binding of bindings) {
+    const parts = binding.split(':').map((part) => part.trim())
+    const exportName = parts[0] ?? ''
+    let localName: string
+    if (parts.length === 1) {
+      localName = exportName
+    } else if (parts.length === 2) {
+      localName = parts[1] ?? ''
+    } else {
+      throw new Error(`page script ${label} has invalid binding: ${JSON.stringify(binding)}`)
+    }
+    if (!exportName || !localName) {
+      throw new Error(`page script ${label} has invalid binding: ${JSON.stringify(binding)}`)
+    }
+    if (localNames.has(localName)) {
+      throw new Error(
+        `page script ${label} has duplicate local binding name: ${localName} (binding: ${binding})`,
+      )
+    }
+    localNames.add(localName)
+    boundExportNames.add(exportName)
+    parsedBindings.push({ exportName, localName })
+  }
+  const missingInExports = [...boundExportNames].filter((name) => !exportNameSet.has(name))
+  const extraExportsNotInBindings = exportNames.filter((name) => !boundExportNames.has(name))
+  if (missingInExports.length > 0 || extraExportsNotInBindings.length > 0) {
+    throw new Error(
+      `page script ${label} bindings mismatch: missingInExports=[${missingInExports.join(', ')}], extraExportsNotInBindings=[${extraExportsNotInBindings.join(', ')}]`,
+    )
+  }
+  for (const { exportName } of parsedBindings) {
+    if (exportsRecord[exportName] === undefined) {
+      throw new Error(`page script ${label} export is undefined: ${exportName}`)
+    }
+  }
+}
+
 async function compileWrappedSections(
   rootDir: string,
   specs: readonly WrappedScriptSpec[],
@@ -211,6 +270,7 @@ async function compileWrappedSections(
   const sections: string[] = []
   for (const spec of specs) {
     const bundle = await compilePageScriptEntry(rootDir, spec.entry)
+    assertValidScriptBindings(bundle, spec.bindings, `${spec.constant} (${spec.entry})`)
     sections.push(renderConstant(spec.constant, wrapScriptSource(bundle, spec.bindings)))
   }
   return sections

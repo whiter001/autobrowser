@@ -1268,6 +1268,26 @@ describe('command router playwright parity commands', () => {
     })
   })
 
+  test('preserves zero quality for jpeg screenshots', async () => {
+    const { router, screenshotCalls } = createMinimalRouter()
+
+    await router.handleCommand({
+      command: 'screenshot',
+      args: { format: 'jpeg', quality: 0 },
+    })
+
+    expect(screenshotCalls).toHaveLength(1)
+    const options = screenshotCalls[0]!.options as Record<string, unknown>
+    expect('quality' in options).toBe(true)
+    expect(options).toHaveProperty('quality', 0)
+    expect(options).toMatchObject({
+      full: false,
+      annotate: false,
+      format: 'jpeg',
+      quality: 0,
+    })
+  })
+
   test('routes search queries with default context and limit', async () => {
     const { router, searchCalls } = createMinimalRouter()
 
@@ -3259,6 +3279,93 @@ describe('command history diagnostics', () => {
     expect(list.commands.length).toBeGreaterThan(0)
     expect(list.commands.length).toBeLessThanOrEqual(500)
     expect(list.diagnostics).toMatchObject({ restoredCount: 500, evictedCount: 1 })
+  })
+
+  test('waits for command queue restoration before cancelling a queued command', async () => {
+    let releaseGet!: (value: Record<string, unknown>) => void
+    const getGate = new Promise<Record<string, unknown>>((resolve) => {
+      releaseGet = resolve
+    })
+    const { router } = createMinimalRouter({
+      commandQueueStorage: {
+        get: () => getGate,
+        set: async () => {},
+      },
+    })
+
+    // 恢复未完成：普通命令的 enqueue 被 restoration 阻塞，尚未进入 itemsById
+    const queued = router.handleCommand({
+      command: 'snapshot',
+      id: 'queued-during-restore',
+      args: { tabId: 5 },
+    })
+    const queuedOutcome = queued.then(
+      () => null,
+      (error: unknown) => error,
+    )
+    let cancelSettled = false
+    const cancelOutcome = router
+      .handleCommand({
+        command: 'command',
+        args: { action: 'cancel', commandId: 'queued-during-restore' },
+      })
+      .then((value) => {
+        cancelSettled = true
+        return { ok: true as const, value }
+      })
+    await Bun.sleep(5)
+    // 旧实现不 await ready：这里会在恢复前立即返回 cancelled:false
+    expect(cancelSettled).toBe(false)
+
+    releaseGet({ 'autobrowser.command-history.v1': { commands: [] } })
+    const cancelled = await cancelOutcome
+    expect(cancelled.ok).toBe(true)
+    if (cancelled.ok) {
+      expect(cancelled.value).toMatchObject({
+        commandId: 'queued-during-restore',
+        cancelled: true,
+      })
+    }
+    expect(await queuedOutcome).toMatchObject({ code: 'COMMAND_CANCELLED' })
+  })
+
+  test('waits for command queue restoration before resetting a queued command', async () => {
+    let releaseGet!: (value: Record<string, unknown>) => void
+    const getGate = new Promise<Record<string, unknown>>((resolve) => {
+      releaseGet = resolve
+    })
+    const { router } = createMinimalRouter({
+      commandQueueStorage: {
+        get: () => getGate,
+        set: async () => {},
+      },
+    })
+
+    const queued = router.handleCommand({
+      command: 'snapshot',
+      id: 'queued-reset-during-restore',
+      args: { tabId: 5 },
+    })
+    const queuedOutcome = queued.then(
+      () => null,
+      (error: unknown) => error,
+    )
+    let resetSettled = false
+    const resetOutcome = router
+      .handleCommand({
+        command: 'command',
+        args: { action: 'reset', queueKey: 'tab:5' },
+      })
+      .then((value) => {
+        resetSettled = true
+        return value
+      })
+    await Bun.sleep(5)
+    expect(resetSettled).toBe(false)
+
+    releaseGet({ 'autobrowser.command-history.v1': { commands: [] } })
+    await expect(resetOutcome).resolves.toMatchObject({ queueKey: 'tab:5', cancelled: 1 })
+    expect(await queuedOutcome).toMatchObject({ code: 'COMMAND_CANCELLED' })
   })
 })
 

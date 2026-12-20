@@ -615,6 +615,14 @@ async function handleOpenOrGoto(
     return 0
   }
 
+  if (command === 'goto' && context.flags.frame?.trim()) {
+    return throwCommandError(
+      new CliUsageError(
+        'goto does not support --frame; navigation acts on the whole tab; run goto first, then use wait or find with --frame to wait inside a sub-frame',
+      ),
+    )
+  }
+
   const parsedArgs = parseOrThrow(() => parseGotoArgs(rest))
 
   const url = readRequiredArg(parsedArgs.url, context, [command])

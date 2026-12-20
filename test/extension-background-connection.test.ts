@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { createConnectionRuntime } from '../extension/background/connection.js'
 import type { createPlaywrightCdpBridge } from '../extension/background/playwright-cdp.js'
 import { createExtensionState } from '../extension/background/state.js'
@@ -495,6 +495,243 @@ describe('extension background connection', () => {
       MockWebSocket.instances = []
     }
   })
+
+  function createAsyncCancelConnection(options: {
+    handleCommand: Parameters<typeof createConnectionRuntime>[0]['handleCommand']
+    cancelCommand: NonNullable<Parameters<typeof createConnectionRuntime>[0]['cancelCommand']>
+  }) {
+    const originalGlobals = { chrome: globalThis.chrome, WebSocket: globalThis.WebSocket }
+    defineGlobalValue('chrome', {
+      runtime: {
+        id: 'test-extension-id',
+        getManifest: () => ({ version: '1.2.3' }),
+        onInstalled: { addListener: () => {} },
+        onStartup: { addListener: () => {} },
+        onMessage: { addListener: () => {} },
+        openOptionsPage: async () => {},
+      },
+      debugger: { onEvent: { addListener: () => {} } },
+      storage: {
+        local: {
+          set: async () => {},
+          get: async (keys: string | string[] | null) => {
+            if (Array.isArray(keys)) {
+              return Object.fromEntries(
+                keys.map((key) => [key, key === STORAGE_KEY ? 'test-token' : 57978]),
+              )
+            }
+            if (typeof keys === 'string') {
+              return { [keys]: keys === STORAGE_KEY ? 'test-token' : 57978 }
+            }
+            return { [STORAGE_KEY]: 'test-token', [RELAY_PORT_STORAGE_KEY]: 57978 }
+          },
+        },
+        onChanged: { addListener: () => {} },
+      },
+      tabs: { onRemoved: { addListener: () => {} } },
+    })
+    defineGlobalValue('WebSocket', MockWebSocket)
+    MockWebSocket.instances = []
+
+    const state = createExtensionState(57978)
+    state.connection.reconnectAttempts = 6
+    const runtime = createConnectionRuntime({
+      state,
+      handleDebuggerDetach: (tabId) => state.targeting.attachedTabs.delete(tabId),
+      handlePageNavigation: (tabId) => invalidatePageRefs(state, tabId),
+      network: { handleRequestPaused: async () => {}, handleEvent: async () => {} },
+      listTabs: async () => [],
+      handleCommand: options.handleCommand,
+      cancelCommand: options.cancelCommand,
+      sendDebuggerCommand: async <TResult = unknown>(): Promise<TResult> => ({}) as TResult,
+      storageLocalGet: async <T extends Record<string, unknown> = Record<string, unknown>>(
+        keys: string | string[] | null,
+      ): Promise<T> => {
+        if (Array.isArray(keys)) {
+          return storageValue<T>(
+            Object.fromEntries(
+              keys.map((key) => [key, key === STORAGE_KEY ? 'test-token' : 57978]),
+            ),
+          )
+        }
+        if (typeof keys === 'string') {
+          return storageValue<T>({ [keys]: keys === STORAGE_KEY ? 'test-token' : 57978 })
+        }
+        return storageValue<T>({
+          [STORAGE_KEY]: 'test-token',
+          [RELAY_PORT_STORAGE_KEY]: 57978,
+        })
+      },
+      storageLocalSet: async () => {},
+      clearTabRuntimeState: () => {},
+      detachDebugger: async () => {},
+      getDialogStatus: () => ({}),
+    })
+
+    return {
+      state,
+      runtime,
+      restore: () => {
+        if (state.connection.reconnectTimer) {
+          clearTimeout(state.connection.reconnectTimer)
+          state.connection.reconnectTimer = null
+        }
+        if (state.connection.heartbeatTimer) {
+          clearInterval(state.connection.heartbeatTimer)
+          state.connection.heartbeatTimer = null
+        }
+        defineGlobalValue('chrome', originalGlobals.chrome)
+        defineGlobalValue('WebSocket', originalGlobals.WebSocket)
+        MockWebSocket.instances = []
+      },
+    }
+  }
+
+  test('ws cancel marks the transfer cancelled synchronously and awaits async cancelCommand', async () => {
+    const commandGates = new Map<string, () => void>()
+    const events: string[] = []
+    const cancelResolvers = new Map<string, (value: boolean) => void>()
+    const warnings: unknown[][] = []
+    const warnSpy = spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+      warnings.push(args)
+    })
+    const harness = createAsyncCancelConnection({
+      handleCommand: async (message) => {
+        await new Promise<void>((resolve) => {
+          commandGates.set(String(message.id), resolve)
+        })
+        return { id: message.id }
+      },
+      cancelCommand: (id) => {
+        events.push(`cancel-start:${id}`)
+        if (id === 'cancel-reject') {
+          return Promise.reject(new Error('cancel failed'))
+        }
+        return new Promise<boolean>((resolve) => {
+          cancelResolvers.set(id, resolve)
+        }).then((value) => {
+          events.push(`cancel-done:${id}`)
+          return value
+        })
+      },
+    })
+
+    try {
+      harness.runtime.registerChromeListeners()
+      harness.runtime.initialize()
+      await flushMicrotasks()
+      await flushMicrotasks()
+      const socket = MockWebSocket.instances[0]!
+      socket.dispatch('open')
+      await flushMicrotasks()
+
+      const responsesFor = (id: string) =>
+        socket.sentMessages
+          .map((raw) => JSON.parse(raw) as { type?: string; id?: string })
+          .filter((message) => message.type === 'response' && message.id === id)
+
+      // (a)/(b)：cancel 到达即同步标记取消并抑制回执，不等待异步 cancelCommand resolve
+      socket.dispatch('message', {
+        data: JSON.stringify({
+          type: 'command',
+          id: 'cancel-pending',
+          command: 'snapshot',
+          args: {},
+        }),
+      })
+      await flushMicrotasks()
+      socket.dispatch('message', {
+        data: JSON.stringify({ type: 'cancel', id: 'cancel-pending' }),
+      })
+      expect(events).toEqual(['cancel-start:cancel-pending'])
+      expect(cancelResolvers.has('cancel-pending')).toBe(true)
+
+      // cancelCommand 仍 pending 时命令先完成：响应被取消效果抑制（旧 await-first 实现会发出响应）
+      commandGates.get('cancel-pending')?.()
+      await flushMicrotasks()
+      expect(responsesFor('cancel-pending')).toHaveLength(0)
+
+      cancelResolvers.get('cancel-pending')?.(true)
+      await flushMicrotasks()
+      expect(events).toEqual(['cancel-start:cancel-pending', 'cancel-done:cancel-pending'])
+      expect(responsesFor('cancel-pending')).toHaveLength(0)
+
+      // cancelCommand reject 仍被 await 与 catch，不产生未处理 rejection
+      socket.dispatch('message', {
+        data: JSON.stringify({
+          type: 'command',
+          id: 'cancel-reject',
+          command: 'snapshot',
+          args: {},
+        }),
+      })
+      await flushMicrotasks()
+      socket.dispatch('message', {
+        data: JSON.stringify({ type: 'cancel', id: 'cancel-reject' }),
+      })
+      await flushMicrotasks()
+      expect(events).toContain('cancel-start:cancel-reject')
+      expect(
+        warnings.some(
+          (args) =>
+            args[0] === 'failed to cancel command' &&
+            args[1] === 'cancel-reject' &&
+            args[2] instanceof Error,
+        ),
+      ).toBe(true)
+      commandGates.get('cancel-reject')?.()
+      await flushMicrotasks()
+      expect(responsesFor('cancel-reject')).toHaveLength(0)
+    } finally {
+      warnSpy.mockRestore()
+      harness.restore()
+    }
+  })
+
+  test('close does not block cleanup and reconnect on a pending async cancelCommand', async () => {
+    const events: string[] = []
+    const cancelResolvers: Array<(value: boolean) => void> = []
+    const harness = createAsyncCancelConnection({
+      handleCommand: async () => await new Promise(() => {}),
+      cancelCommand: (id) => {
+        events.push(`cancel-start:${id}`)
+        return new Promise<boolean>((resolve) => {
+          cancelResolvers.push(resolve)
+        })
+      },
+    })
+
+    try {
+      harness.runtime.registerChromeListeners()
+      harness.runtime.initialize()
+      await flushMicrotasks()
+      await flushMicrotasks()
+      const socket = MockWebSocket.instances[0]!
+      socket.dispatch('open')
+      await flushMicrotasks()
+
+      socket.dispatch('message', {
+        data: JSON.stringify({ type: 'command', id: 'close-cancel', command: 'eval', args: {} }),
+      })
+      await flushMicrotasks()
+      socket.dispatch('close', { code: 1006, reason: 'relay closed', wasClean: false })
+
+      // 取消 Promise 仍 pending，但断连清理与重连调度同步完成
+      expect(events).toEqual(['cancel-start:close-cancel'])
+      expect(harness.state.connection.socket).toBeNull()
+      expect(harness.state.connection.connecting).toBe(false)
+      expect(harness.state.connection.shouldReconnect).toBe(true)
+      expect(harness.state.connection.reconnectTimer).not.toBeNull()
+      expect(MockWebSocket.instances).toHaveLength(1)
+
+      cancelResolvers.shift()?.(true)
+      await flushMicrotasks()
+      expect(events).toEqual(['cancel-start:close-cancel'])
+    } finally {
+      harness.restore()
+    }
+  })
+
   test('registers a keepalive alarm and redials only when the connection is gone', async () => {
     const originalGlobals = { chrome: globalThis.chrome, WebSocket: globalThis.WebSocket }
     const alarmListeners: Array<(alarm: { name?: string }) => void> = []

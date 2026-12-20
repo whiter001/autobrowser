@@ -398,6 +398,7 @@ export const HELP_ROOT: HelpNode = helpNode(
       [
         '仅 hash 变化在提交后返回 navigationType=same-document 且 documentReloaded=false；针对目标 SPA 路由请使用 --wait-for selector，或在应用要求时执行 reload。',
         'navigate 与 goto 完全等价，例如 "autobrowser navigate <url>"。',
+        '导航作用于整个标签页，不支持 --frame；显式传 --frame 或协议 frame 会在执行前报错。要在子 frame 内等待条件，请先导航，再用 wait/find 并指定 --frame。',
         '--timeout 可作为 --timeout-ms 的别名（单位为毫秒，发送时为 timeoutMs）；两者同时使用或重复使用都会报错。',
       ],
       undefined,
@@ -419,6 +420,7 @@ export const HELP_ROOT: HelpNode = helpNode(
       'autobrowser reload [--wait-until <mode>] [--timeout-ms <ms>] [--wait-for url <pattern>|selector <sel>]',
       [
         '--timeout 可作为 --timeout-ms 的别名（单位为毫秒，发送时为 timeoutMs）；两者同时使用或重复使用都会报错。',
+        '重载作用于整个标签页，不支持 --frame；显式传 --frame 或协议 frame 会在执行前报错。要在子 frame 内等待条件，请先 reload，再用 wait/find 并指定 --frame。',
       ],
     ),
     helpNode('window', '管理浏览器窗口。', 'autobrowser window <new>', undefined, [
@@ -1738,7 +1740,6 @@ const COMMAND_DESCRIPTOR_SEEDS: readonly CommandDescriptorSeed[] = [
   {
     name: 'goto',
     tab: true,
-    frame: true,
     dialog: true,
     autoSnapshot: true,
     budget: {
@@ -1792,7 +1793,6 @@ const COMMAND_DESCRIPTOR_SEEDS: readonly CommandDescriptorSeed[] = [
   {
     name: 'reload',
     tab: true,
-    frame: true,
     dialog: true,
     autoSnapshot: true,
     budget: { kind: 'timeout', explainLimit: true, waitForMultiplier: 2 },

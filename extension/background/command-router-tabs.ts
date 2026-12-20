@@ -350,10 +350,14 @@ export function createTabsCommandHandler({
           }
         }
         if (action === 'cancel') {
+          // storage 存在时本会话新入队项要等 restoration 完成才落进 itemsById；先等 ready 才能命中恢复窗口内的命令
+          await commandQueue.ready()
           const commandId = readStringArg(args, 'commandId')
           return { commandId, cancelled: cancelTrackedCommand(commandId) }
         }
         if (action === 'reset') {
+          // 同上：恢复未完成时新入队项尚未落进 queues，提前 reset 会漏掉它们并返回 0
+          await commandQueue.ready()
           const key = readOptionalStringArg(args, 'queueKey') || resolveCommandQueueKey(scope.tabId)
           return { queueKey: key, cancelled: commandQueue.reset(key) }
         }

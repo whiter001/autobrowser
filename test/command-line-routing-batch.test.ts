@@ -694,4 +694,24 @@ describe('cli command routing', () => {
       },
     })
   })
+
+  test('root --frame applies only to frame-capable batch steps, not goto', async () => {
+    const steps = [
+      { command: 'goto', args: { url: 'https://example.com' } },
+      { command: 'click', args: { selector: '#a' } },
+    ]
+
+    const result = await runCli(['--frame', 'iframe', 'batch', JSON.stringify(steps)], {
+      ok: true,
+      result: {},
+    })
+
+    expect(result.exitCode).toBe(0)
+    expect(result.fetchCalls).toHaveLength(1)
+    expect(result.fetchCalls[0]!.body?.command).toBe('batch')
+    const requestSteps = readBatchRequestSteps(result)
+    expect(requestSteps[0]?.args).toEqual({ url: 'https://example.com' })
+    expect(requestSteps[0]?.args).not.toHaveProperty('frame')
+    expect(requestSteps[1]?.args).toMatchObject({ selector: '#a', frame: 'iframe' })
+  })
 })

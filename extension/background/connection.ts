@@ -32,7 +32,7 @@ interface ConnectionRuntimeDependencies {
   playwrightCdp?: ReturnType<typeof createPlaywrightCdpBridge>
   listTabs: () => Promise<TabSummary[]>
   handleCommand: (message: CommandMessage) => Promise<unknown>
-  cancelCommand?: (id: string) => boolean
+  cancelCommand?: (id: string) => boolean | Promise<boolean>
   sendDebuggerCommand: SendDebuggerCommand
   storageLocalGet: <T extends Record<string, unknown> = Record<string, unknown>>(
     keys: string | string[] | null,
@@ -294,10 +294,15 @@ export function createConnectionRuntime({
         }
 
         if (message?.type === 'cancel' && typeof message.id === 'string') {
-          cancelCommand(message.id)
+          // 先同步标记并撤掉未发送响应以立即抑制回执，再 await 队列取消（内部等 ready）覆盖恢复窗口内尚未落位的排队项。
           const transfer = activeCommands.get(message.id)
           if (transfer) transfer.cancelled = true
           responseSender.cancel(message.id)
+          try {
+            await cancelCommand(message.id)
+          } catch (error) {
+            console.warn('failed to cancel command', message.id, error)
+          }
           return
         }
 
@@ -363,7 +368,15 @@ export function createConnectionRuntime({
         for (const [id, transfer] of [...activeCommands].reverse()) {
           transfer.cancelled = true
           // relay 已断开，无法再发 cancel；必须主动释放全局 FIFO，否则旧任务会阻塞重连后的命令。
-          cancelCommand(id)
+          // 队列恢复完成前本会话新入队项还没落进 itemsById：等 ready 后真正取消，且不阻塞断连清理与重连。
+          // 同步调用保持原有语义；同步抛错与返回 Promise 的拒绝各自兜住，不打断断连清理。
+          try {
+            void Promise.resolve(cancelCommand(id)).catch((error: unknown) => {
+              console.warn('failed to cancel command on disconnect', id, error)
+            })
+          } catch (error) {
+            console.warn('failed to cancel command on disconnect', id, error)
+          }
         }
         activeCommands.clear()
 

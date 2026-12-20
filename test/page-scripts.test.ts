@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
+  assertValidScriptBindings,
   buildCorePageScriptsSource,
   buildPageScriptsSource,
   CORE_PAGE_SCRIPT_SOURCES_FILE,
@@ -365,5 +366,48 @@ return out;`,
       collectFeedListSignature(selector: string): string | null
     }>(FEED_SIGNATURE_HELPER_SOURCE, ['collectFeedListSignature'])
     expect(typeof feedSignature.collectFeedListSignature).toBe('function')
+  })
+})
+
+describe('page script binding validation', () => {
+  const LABEL = 'TEST_HELPER (scripts/page-script-entries/test-helper.ts)'
+
+  function scriptWithExports(exportsSource: string): string {
+    return `(() => { globalThis.__autobrowserPageScriptExports = ${exportsSource}; })()`
+  }
+
+  test('accepts matching direct and aliased bindings', () => {
+    const bundle = scriptWithExports('{ foo: () => 1, bar: () => 2 }')
+    expect(() => assertValidScriptBindings(bundle, ['foo', 'bar: renamedBar'], LABEL)).not.toThrow()
+    expect(() => assertValidScriptBindings(bundle, ['foo: renamedFoo', 'bar'], LABEL)).not.toThrow()
+  })
+
+  test('rejects exports and bindings that differ in either direction', () => {
+    const bundle = scriptWithExports('{ foo: () => 1 }')
+    expect(() => assertValidScriptBindings(bundle, ['foo', 'missing'], LABEL)).toThrow(
+      /missingInExports=\[missing\]/,
+    )
+    expect(() => assertValidScriptBindings(bundle, ['foo', 'missing'], LABEL)).toThrow(LABEL)
+    expect(() => assertValidScriptBindings(bundle, [], LABEL)).toThrow(
+      /extraExportsNotInBindings=\[foo\]/,
+    )
+  })
+
+  test('rejects duplicate local names, malformed aliases and undefined exports', () => {
+    const validBundle = scriptWithExports('{ foo: () => 1, bar: () => 2 }')
+    expect(() => assertValidScriptBindings(validBundle, ['foo', 'bar: foo'], LABEL)).toThrow(
+      /duplicate local binding name: foo/,
+    )
+    expect(() => assertValidScriptBindings(validBundle, ['foo', 'bar: foo'], LABEL)).toThrow(LABEL)
+    expect(() => assertValidScriptBindings(validBundle, ['foo: a: b'], LABEL)).toThrow(
+      /invalid binding: "foo: a: b"/,
+    )
+    expect(() => assertValidScriptBindings(validBundle, ['foo:'], LABEL)).toThrow(LABEL)
+
+    const undefinedBundle = scriptWithExports('{ foo: () => 1, bar: undefined }')
+    expect(() => assertValidScriptBindings(undefinedBundle, ['foo', 'bar'], LABEL)).toThrow(
+      /export is undefined: bar/,
+    )
+    expect(() => assertValidScriptBindings(undefinedBundle, ['foo', 'bar'], LABEL)).toThrow(LABEL)
   })
 })
