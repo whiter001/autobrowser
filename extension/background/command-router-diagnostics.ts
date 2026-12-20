@@ -170,7 +170,9 @@ export function createDiagnosticsCommandHandler({
   async function handleDiagnoseCommand(scope: CommandRunScope): Promise<unknown> {
     const commandId = readStringArg(scope.args, 'commandId').trim()
     if (!commandId) {
-      throw new Error('diagnose requires a command id')
+      throw createCodedError('diagnose requires a command id', 'INVALID_COMMAND_ARGS', {
+        retryable: false,
+      })
     }
 
     await commandQueue.ready()
@@ -456,7 +458,9 @@ export function createDiagnosticsCommandHandler({
         if (action === 'start') return await tracing.start(tabId)
         if (action === 'status') return await tracing.status(tabId)
         if (action === 'stop') return await tracing.stop(tabId)
-        throw new Error(`unsupported tracing action: ${action}`)
+        throw createCodedError(`unsupported tracing action: ${action}`, 'INVALID_COMMAND_ARGS', {
+          retryable: false,
+        })
       case 'video':
         if (action === 'start')
           return await video.start(tabId, readOptionalNumberArg(args, 'maxDurationMs'))
@@ -478,7 +482,9 @@ export function createDiagnosticsCommandHandler({
               : {}),
           })
         if (action === 'hide-actions') return await video.hideActions(tabId)
-        throw new Error(`unsupported video action: ${action}`)
+        throw createCodedError(`unsupported video action: ${action}`, 'INVALID_COMMAND_ARGS', {
+          retryable: false,
+        })
       case 'console': {
         const targetTabId = queryTargetTabId
         if (action === 'clear') {

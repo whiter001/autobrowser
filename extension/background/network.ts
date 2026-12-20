@@ -117,7 +117,10 @@ export function createNetworkDomain({
     }
 
     if (!route.pattern) {
-      throw new Error('missing url pattern')
+      throw createCodedError('missing url pattern', 'INVALID_COMMAND_ARGS', {
+        retryable: false,
+        details: { field: 'url' },
+      })
     }
 
     state.network.routes.push(route)

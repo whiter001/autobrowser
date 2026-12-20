@@ -431,7 +431,10 @@ describe('command specs', () => {
     expect(() => validateCommandArgs('close', { all: 'yes' })).toThrow(
       'invalid command arguments for close: all must be a boolean',
     )
-    expect(() => validateCommandArgs('dialog', { action: 'dismiss' })).toThrow(
+    for (const action of ['accept', 'dismiss', 'status', 'auto']) {
+      expect(() => validateCommandArgs('dialog', { action })).not.toThrow()
+    }
+    expect(() => validateCommandArgs('dialog', { action: 'bogus' })).toThrow(
       'invalid command arguments for dialog: unsupported action',
     )
     expect(() => validateCommandArgs('scroll', { selector: 123 })).toThrow(
@@ -591,11 +594,13 @@ describe('command specs', () => {
   })
 
   test('keeps non-write state shapes optional and rejects data-only storage writes', () => {
-    for (const command of ['cookies', 'storage']) {
-      for (const action of ['get', 'list', 'clear', 'delete']) {
-        expect(() => validateCommandArgs(command, { action })).not.toThrow()
-        expect(() => validateCommandArgs(command, { action, value: '' })).not.toThrow()
-      }
+    for (const action of ['get', 'list', 'clear', 'delete']) {
+      expect(() => validateCommandArgs('cookies', { action })).not.toThrow()
+      expect(() => validateCommandArgs('cookies', { action, value: '' })).not.toThrow()
+    }
+    for (const action of ['get', 'clear', 'delete']) {
+      expect(() => validateCommandArgs('storage', { action })).not.toThrow()
+      expect(() => validateCommandArgs('storage', { action, value: '' })).not.toThrow()
     }
     expect(() => validateCommandArgs('clipboard', { action: 'read' })).not.toThrow()
     expect(() => validateCommandArgs('clipboard', { action: 'read', text: '' })).not.toThrow()
@@ -941,5 +946,268 @@ describe('command specs', () => {
     expect(commandSupportsTabTarget('tab.unmark')).toBe(false)
     expect(commandSupportsFrameTarget('tab.mark')).toBe(false)
     expect(getCommandDescriptor('tab.mark')?.supportsTabTarget ?? false).toBe(false)
+  })
+})
+
+describe('strict protocol pre-validation (step 2)', () => {
+  test('rejects unknown commands and unknown or non-step batch commands before execution', () => {
+    for (const cmd of ['no-such-command', 'title', 'clik']) {
+      expect(() => validateCommandArgs(cmd, {})).toThrow('invalid command arguments for')
+      try {
+        validateCommandArgs(cmd, {})
+        throw new Error('expected validation to throw')
+      } catch (error) {
+        expect((error as { code?: string }).code).toBe('INVALID_COMMAND_ARGS')
+      }
+    }
+
+    try {
+      validateCommandArgs('batch', {
+        steps: [
+          { command: 'click', args: { selector: '#a' } },
+          { command: 'clik', args: {} },
+        ],
+      })
+      throw new Error('expected batch validation to throw')
+    } catch (error) {
+      const err = error as {
+        code?: string
+        details?: { stepIndex?: number; command?: string }
+      }
+      expect(err.code).toBe('INVALID_COMMAND_ARGS')
+      expect(err.details?.stepIndex).toBe(2)
+      expect(err.details?.command).toBe('clik')
+    }
+
+    // 字符串简写与等价空 args 对象步骤走同一套严格预校验
+    for (const invalid of [
+      { steps: ['click'] },
+      { steps: ['wait'] },
+      { steps: ['batch'] },
+      { steps: [{ command: 'click', args: {} }] },
+      { steps: [{ command: 'run', args: { source: 'async () => 1' } }] },
+      { steps: [{ command: 'download', args: {} }] },
+    ]) {
+      try {
+        validateCommandArgs('batch', invalid)
+        throw new Error('expected batch step validation to throw')
+      } catch (error) {
+        expect((error as { code?: string }).code).toBe('INVALID_COMMAND_ARGS')
+      }
+    }
+
+    // 嵌套 batch 内部步骤的未知命令/多余字段同样被提前拒绝
+    expect(() =>
+      validateCommandArgs('batch', {
+        steps: [
+          {
+            command: 'batch',
+            args: { steps: [{ command: 'click', args: { selector: '#a', badField: 1 } }] },
+          },
+        ],
+      }),
+    ).toThrow('badField')
+
+    expect(() => validateCommandArgs('batch', { steps: ['clik'] })).toThrow('clik')
+    expect(() => validateCommandArgs('batch', { steps: ['download'] })).toThrow(
+      'download cannot run as a batch step',
+    )
+    expect(() => validateCommandArgs('batch', { steps: ['run'] })).toThrow(
+      'run cannot run as a batch step',
+    )
+    // 合法的字符串简写步骤仍可使用
+    expect(() => validateCommandArgs('batch', { steps: ['status', 'snapshot'] })).not.toThrow()
+  })
+
+  test('rejects undeclared extra fields with allowed keys in details and specific hints', () => {
+    try {
+      validateCommandArgs('click', { selector: '#a', script: '1' })
+      throw new Error('should reject')
+    } catch (error) {
+      const err = error as Error & {
+        code?: string
+        details?: { field?: string; allowed?: string[] }
+      }
+      expect(err.code).toBe('INVALID_COMMAND_ARGS')
+      expect(err.details?.field).toBe('script')
+      expect(err.details?.allowed).toContain('selector')
+      expect(err.details?.allowed).toContain('tabId')
+      expect(err.details?.allowed).not.toContain('script')
+    }
+
+    expect(() => validateCommandArgs('wait', { selector: '#a', timeoutMs: 500 })).toThrow(
+      'wait 的超时上限字段是 timeout',
+    )
+    expect(() => validateCommandArgs('wait', { selector: '#a', timeout: 500 })).not.toThrow()
+
+    expect(() =>
+      validateCommandArgs('tab.new', {
+        url: 'https://example.com',
+        waitFor: 'selector',
+        selector: '#x',
+      }),
+    ).toThrow('协议 tab.new 只创建标签页')
+    expect(() => validateCommandArgs('tab.new', { url: 'https://example.com' })).not.toThrow()
+
+    for (const command of ['pdf', 'back', 'forward']) {
+      expect(() => validateCommandArgs(command, {})).not.toThrow()
+      expect(() => validateCommandArgs(command, { timeoutMs: 1000 })).toThrow('unexpected argument')
+      expect(() => validateCommandArgs(command, { waitFor: 'selector' })).toThrow(
+        'unexpected argument',
+      )
+    }
+    expect(() =>
+      validateCommandArgs('reload', { waitFor: 'selector', selector: '#a', timeoutMs: 2000 }),
+    ).not.toThrow()
+    expect(() => validateCommandArgs('reload', { waitFor: 'selector' })).toThrow('selector')
+
+    // snapshot 没有协议 action 字段；click/fill 等字段严格按命令归属
+    expect(() => validateCommandArgs('snapshot', { action: 'extract' })).toThrow(
+      'unexpected argument: action',
+    )
+    expect(() =>
+      validateCommandArgs('snapshot', { includeText: true, includeAllFields: true }),
+    ).not.toThrow()
+    expect(() => validateCommandArgs('fill', { selector: '#a', value: 'x', submit: true })).toThrow(
+      'unexpected argument',
+    )
+    expect(() =>
+      validateCommandArgs('fill', { selector: '#a', value: 'x', expectedValue: 'x' }),
+    ).not.toThrow()
+
+    // diagnose 保持自身更严的白名单（allowed 不是通用前导字段）
+    try {
+      validateCommandArgs('diagnose', { commandId: 'c1', tabId: 1 })
+      throw new Error('should reject')
+    } catch (error) {
+      const details = (error as { details?: { allowed?: string[] } }).details
+      expect(details?.allowed).toContain('commandId')
+      expect(details?.allowed).not.toContain('tabId')
+    }
+
+    expect(() =>
+      validateCommandArgs('network', { action: 'har', subaction: 'status', timeoutMs: 5000 }),
+    ).not.toThrow()
+    expect(() =>
+      validateCommandArgs('command', { action: 'list', pageIdx: 1, pageSize: 10 }),
+    ).not.toThrow()
+  })
+
+  test('validates protocol action/subaction/type enums according to declared action fields', () => {
+    try {
+      validateCommandArgs('keyboard', { action: 'bogus', text: 'x' })
+      throw new Error('should reject')
+    } catch (error) {
+      const err = error as { code?: string; details?: { allowedValues?: string[] } }
+      expect(err.code).toBe('INVALID_COMMAND_ARGS')
+      expect(err.details?.allowedValues).toContain('keydown')
+    }
+
+    expect(() => validateCommandArgs('set', { type: 'bogus' })).toThrow('unsupported set type')
+    expect(() =>
+      validateCommandArgs('set', { type: 'viewport', width: 100, height: 200 }),
+    ).not.toThrow()
+
+    expect(() =>
+      validateCommandArgs('find', { strategy: 'text', query: 'x', action: 'bogus' }),
+    ).toThrow('unsupported action')
+    expect(() => validateCommandArgs('find', { strategy: 'text', query: 'x' })).not.toThrow()
+
+    expect(() => validateCommandArgs('network', { action: 'export' })).toThrow('unsupported action')
+    expect(() => validateCommandArgs('network', { action: 'har' })).toThrow('subaction')
+    expect(() => validateCommandArgs('network', { action: 'har', subaction: 'bogus' })).toThrow(
+      'subaction must be one of',
+    )
+    expect(() => validateCommandArgs('network', { action: 'route', subaction: 'bogus' })).toThrow(
+      'subaction must be one of',
+    )
+    expect(() => validateCommandArgs('network', { action: 'requests', subaction: 'list' })).toThrow(
+      'subaction is not allowed',
+    )
+
+    expect(() =>
+      validateCommandArgs('workspace', { action: 'assert', workspace: 'w1' }),
+    ).not.toThrow()
+    expect(() => validateCommandArgs('workspace', { action: 'bogus' })).toThrow(
+      'unsupported action',
+    )
+  })
+})
+
+describe('batch step strictness and error details passthrough', () => {
+  test('batch extra-field and bad-action errors preserve field/allowed/allowedValues without raw args bloat', () => {
+    try {
+      validateCommandArgs('batch', {
+        steps: [{ command: 'click', args: { selector: '#a', script: 'x'.repeat(5000) } }],
+      })
+      throw new Error('expected batch field error')
+    } catch (error) {
+      const err = error as {
+        code?: string
+        details?: {
+          stepIndex?: number
+          field?: string
+          allowed?: string[]
+          value?: unknown
+        }
+      }
+      expect(err.code).toBe('INVALID_COMMAND_ARGS')
+      expect(err.details?.stepIndex).toBe(1)
+      expect(err.details?.field).toBe('script')
+      expect(err.details?.allowed).toContain('selector')
+      expect(err.details && 'value' in err.details).toBe(false)
+    }
+
+    try {
+      validateCommandArgs('batch', {
+        steps: [{ command: 'keyboard', args: { action: 'bogus', text: 'x' } }],
+      })
+      throw new Error('expected batch action error')
+    } catch (error) {
+      const details = (error as { details?: { field?: string; allowedValues?: string[] } }).details
+      expect(details?.field).toBe('action')
+      expect(details?.allowedValues).toContain('keydown')
+    }
+  })
+
+  test('rejects misspelled step-level keys and explicit empty dialog action', () => {
+    for (const badKey of ['whenn', 'argss', 'foo']) {
+      try {
+        validateCommandArgs('batch', {
+          steps: [
+            { command: 'snapshot' },
+            { command: 'snapshot', [badKey]: { step: 1, exists: true } },
+          ],
+        })
+        throw new Error('expected unknown step field rejection')
+      } catch (error) {
+        const err = error as {
+          code?: string
+          details?: { stepIndex?: number; field?: string; allowed?: string[] }
+        }
+        expect(err.code).toBe('INVALID_COMMAND_ARGS')
+        expect(err.details?.stepIndex).toBe(2)
+        expect(err.details?.field).toBe(badKey)
+        expect(err.details?.allowed).toContain('when')
+      }
+    }
+
+    // 所有声明过的步骤级字段组合合法通过
+    expect(() =>
+      validateCommandArgs('batch', {
+        steps: [
+          { id: 's1', command: 'snapshot', args: { limit: 5 }, label: 'first' },
+          {
+            command: 'snapshot',
+            skipRemainingOnFailure: true,
+            when: { step: 's1', exists: true },
+          },
+        ],
+      }),
+    ).not.toThrow()
+
+    expect(() => validateCommandArgs('dialog', { action: '', accept: true })).toThrow(
+      'action must be a non-empty string',
+    )
   })
 })

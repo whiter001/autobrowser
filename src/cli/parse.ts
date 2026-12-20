@@ -1,5 +1,6 @@
 import { parseSearchQueryRegex } from '../core/search.js'
 import { stripBom } from '../core/text.js'
+import { CONSOLE_ACTIONS, FIND_ACTIONS, FIND_STRATEGIES } from '../core/command-definitions.js'
 import { optionHintSuffix } from './option-hints.js'
 import type { MockResponseOptions } from '../core/mock-response.js'
 
@@ -485,6 +486,7 @@ export function parseNetworkRouteArgs(rest: string[]): NetworkRouteArgs {
   return result
 }
 
+const CONSOLE_ACTION_SET: ReadonlySet<string> = new Set(CONSOLE_ACTIONS)
 const CONSOLE_LEVELS = ['error', 'warning', 'info', 'debug'] as const
 type ConsoleLevel = (typeof CONSOLE_LEVELS)[number]
 
@@ -509,8 +511,8 @@ export function parseConsoleArgs(rest: string[]): {
     const value = rest[index]!
 
     // list 是默认子命令：显式写出来应与省略等价，而不是被当成多余参数。
-    if ((value === 'list' || value === 'clear') && index === 0) {
-      action = value
+    if (CONSOLE_ACTION_SET.has(value) && index === 0) {
+      action = value as 'list' | 'clear'
       continue
     }
 
@@ -840,28 +842,8 @@ export function parseWaitArgs(rest: string[]): WaitArgs {
   return waitArgs
 }
 
-const FIND_ACTIONS = new Set([
-  'locate',
-  'click',
-  'fill',
-  'type',
-  'hover',
-  'focus',
-  'check',
-  'uncheck',
-  'text',
-])
-
-const FIND_STRATEGIES = new Set([
-  'role',
-  'text',
-  'label',
-  'placeholder',
-  'alt',
-  'title',
-  'test-id',
-  'exact-name',
-])
+const FIND_ACTION_SET: ReadonlySet<string> = new Set(FIND_ACTIONS)
+const FIND_STRATEGY_SET: ReadonlySet<string> = new Set(FIND_STRATEGIES)
 
 function isValidFindPosition(value: string): boolean {
   return value === 'first' || value === 'last' || /^nth=[1-9]\d*$/.test(value)
@@ -874,7 +856,7 @@ export function parseFindArgs(rest: string[]): FindArgs {
   const strategy = String(rest[0] || '').trim()
   const queryOrRole = rest[1]
 
-  if (!FIND_STRATEGIES.has(strategy)) {
+  if (!FIND_STRATEGY_SET.has(strategy)) {
     throw new Error(`unsupported find strategy: ${strategy || '(empty)'}`)
   }
 
@@ -973,7 +955,7 @@ export function parseFindArgs(rest: string[]): FindArgs {
   }
 
   const action = positionals[0]!
-  if (!FIND_ACTIONS.has(action)) {
+  if (!FIND_ACTION_SET.has(action)) {
     throw new Error(`unsupported find action: ${action}`)
   }
 

@@ -3675,3 +3675,68 @@ describe('execution count leak prevention and global script run-union guard', ()
     expect(addScriptCalls).toHaveLength(0)
   })
 })
+
+describe('dialog protocol action execution in session handler', () => {
+  test('dialog action accept/dismiss map to handleDialog booleans and unknown action is INVALID_COMMAND_ARGS', async () => {
+    const { createSessionCommandHandler } =
+      await import('../extension/background/command-router-session.js')
+    const { createExtensionState } = await import('../extension/background/state.js')
+    const state = createExtensionState(57978)
+    const calls: Array<{ tabId: unknown; accept: boolean }> = []
+    const autoCalls: boolean[] = []
+    const session = {
+      getDialogStatus: () => ({}),
+      getDialogAutoAccept: () => true,
+      setDialogAutoAccept: (enabled: boolean) => {
+        autoCalls.push(enabled)
+        return { autoAccept: enabled }
+      },
+      handleDialog: async (tabId: unknown, accept: boolean) => {
+        calls.push({ tabId, accept })
+        return { handled: true, accept }
+      },
+    } as unknown as Parameters<typeof createSessionCommandHandler>[0]['session']
+    const { handleSessionCommand } = createSessionCommandHandler({ state, session })
+    const baseScope = {
+      command: 'dialog',
+      args: {},
+      tabId: 7,
+      frameSelector: 'top',
+    } as unknown as Parameters<typeof handleSessionCommand>[0]
+
+    await handleSessionCommand({ ...baseScope, action: 'accept', args: { action: 'accept' } })
+    await handleSessionCommand({ ...baseScope, action: 'dismiss', args: { action: 'dismiss' } })
+    await handleSessionCommand({ ...baseScope, action: '', args: { accept: false } })
+    // 显式 action 优先于冲突的 accept 布尔；auto 分支不应进入 handleDialog
+    await handleSessionCommand({
+      ...baseScope,
+      action: 'accept',
+      args: { action: 'accept', accept: false },
+    })
+    await handleSessionCommand({
+      ...baseScope,
+      action: 'dismiss',
+      args: { action: 'dismiss', accept: true },
+    })
+    await handleSessionCommand({
+      ...baseScope,
+      action: 'auto',
+      args: { action: 'auto', enabled: true, accept: true },
+    })
+    expect(calls).toEqual([
+      { tabId: 7, accept: true },
+      { tabId: 7, accept: false },
+      { tabId: 7, accept: false },
+      { tabId: 7, accept: true },
+      { tabId: 7, accept: false },
+    ])
+    expect(autoCalls).toEqual([true])
+
+    try {
+      await handleSessionCommand({ ...baseScope, action: 'bogus', args: { action: 'bogus' } })
+      throw new Error('should reject')
+    } catch (error) {
+      expect((error as { code?: string }).code).toBe('INVALID_COMMAND_ARGS')
+    }
+  })
+})

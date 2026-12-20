@@ -1,4 +1,5 @@
 import { getPageEpoch } from './targeting.js'
+import { createCodedError } from './errors.js'
 import {
   readObjectArg,
   readOptionalStringArg,
@@ -137,9 +138,17 @@ export function createNetworkCommandHandler({ state, network }: NetworkCommandDe
       if (subaction === 'recover') {
         return await network.recoverHar()
       }
-      throw new Error(`unsupported network har action: ${subaction}`)
+      throw createCodedError(
+        `unsupported network har action: ${subaction}`,
+        'INVALID_COMMAND_ARGS',
+        {
+          retryable: false,
+        },
+      )
     }
-    throw new Error(`unsupported network action: ${action}`)
+    throw createCodedError(`unsupported network action: ${action}`, 'INVALID_COMMAND_ARGS', {
+      retryable: false,
+    })
   }
 
   return { handleNetworkCommand }

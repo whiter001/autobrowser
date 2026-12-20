@@ -135,7 +135,7 @@ describe('connection runtime', () => {
         listTabs: async () => [],
         handleCommand: async (message) => {
           if (message.command === 'eval') return result
-          if (message.command === 'title')
+          if (message.command === 'click')
             throw Object.assign(new Error('synthetic error'), {
               code: 'TEST_ERROR',
               details: { result: { url: 'https://example.com/final', outcome: 'completed' } },
@@ -163,7 +163,9 @@ describe('connection runtime', () => {
       expect(observed.maxFrame).toBeLessThan(512 * 1024)
       expect(state.connection.socket?.readyState).toBe(WebSocket.OPEN)
       expect(await relay.dispatchCommand('snapshot')).toEqual({ healthy: true })
-      const titleOutcome = await relay.dispatchCommand('title').catch((error: unknown) => error)
+      const titleOutcome = await relay
+        .dispatchCommand('click', { selector: '#synthetic' })
+        .catch((error: unknown) => error)
       expect(state.connection.lastSocketClose).toBeNull()
       expect(titleOutcome).toMatchObject({
         code: 'TEST_ERROR',

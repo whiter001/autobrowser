@@ -1,6 +1,7 @@
 import { tabsQuery, tabsRemove, windowsCreate } from './chrome.js'
 import { createCodedError, unsupportedCommandError } from './errors.js'
 import { isRecord } from '../../src/core/record.js'
+import { FIND_ACTIONS } from '../../src/core/command-definitions.js'
 import { createToolError } from '../../src/core/tool-error.js'
 import { getPageEpoch, rememberTargetTab } from './targeting.js'
 import type { CommandExecutionContext } from './command-queue.js'
@@ -92,17 +93,7 @@ export function createCommandHandlers({
     for (const command of commands) handlers.set(command, handler)
   }
 
-  const VALID_FIND_ACTIONS = [
-    'locate',
-    'click',
-    'fill',
-    'type',
-    'hover',
-    'focus',
-    'check',
-    'uncheck',
-    'text',
-  ] as const
+  const VALID_FIND_ACTIONS: readonly string[] = FIND_ACTIONS
 
   async function handleFindCommand(
     tabId: TabInput,
@@ -111,7 +102,7 @@ export function createCommandHandlers({
     context?: CommandExecutionContext,
   ) {
     const action = readStringArg(args, 'action', 'locate').trim()
-    if (!VALID_FIND_ACTIONS.includes(action as (typeof VALID_FIND_ACTIONS)[number])) {
+    if (!VALID_FIND_ACTIONS.includes(action)) {
       const err = createCodedError(`unsupported find action: ${action}`, 'INVALID_ACTION', {
         suggestedAction: `Supported actions are: ${VALID_FIND_ACTIONS.join(', ')}.`,
       })
@@ -203,7 +194,7 @@ export function createCommandHandlers({
       const textResult = await pageInput.getAttribute(tabId, ref, 'text', frameSelector)
       return { ...result, action, result: { found: true, value: textResult.value } }
     }
-    throw new Error(`unsupported find action: ${action}`)
+    throw createToolError('INVALID_COMMAND_ARGS', `unsupported find action: ${action}`)
   }
 
   async function handleWait(
@@ -223,11 +214,14 @@ export function createCommandHandlers({
     const waitGone = readBooleanArg(args, 'gone', false)
 
     if (waitGone && waitType !== 'text' && !waitText) {
-      throw new Error('wait --gone requires --text <text>')
+      throw createToolError('INVALID_COMMAND_ARGS', 'wait --gone requires --text <text>')
     }
     if (waitType === 'time' || waitMs > 0) {
       if (waitMs <= 0) {
-        throw new Error('wait type "time" requires a positive ms duration (pass --ms <ms>)')
+        throw createToolError(
+          'INVALID_COMMAND_ARGS',
+          'wait type "time" requires a positive ms duration (pass --ms <ms>)',
+        )
       }
       return await pageObserve.waitWithTimeout(tabId, waitMs, context)
     }
@@ -263,7 +257,8 @@ export function createCommandHandlers({
     }
     // 兜底路径：等待条件缺失或类型拼错时给出可用类型清单，避免只抛出空串错误
     const waitTypeLabel = waitType.trim() ? waitType : '(empty)'
-    throw new Error(
+    throw createToolError(
+      'INVALID_COMMAND_ARGS',
       `unsupported wait type: ${waitTypeLabel} (valid types: time, selector, url, text, load, networkidle, fn)` +
         (waitType.trim() ? '' : '; pass one of ms, type, selector, url, text, fn'),
     )
@@ -337,7 +332,7 @@ export function createCommandHandlers({
         context,
       )
     }
-    throw new Error(`unsupported webmcp action: ${action}`)
+    throw createToolError('INVALID_COMMAND_ARGS', `unsupported webmcp action: ${action}`)
   })
 
   register(['goto', 'open'], async ({ scope, context }) => {
@@ -584,7 +579,7 @@ export function createCommandHandlers({
     }
     if (scope.action === 'keydown') return await pageInput.keyDownOnly(scope.tabId, text, context)
     if (scope.action === 'keyup') return await pageInput.keyUpOnly(scope.tabId, text, context)
-    throw new Error(`unsupported keyboard action: ${scope.action}`)
+    throw createToolError('INVALID_COMMAND_ARGS', `unsupported keyboard action: ${scope.action}`)
   })
 
   register(['focus'], async ({ scope, context }) => {
@@ -725,7 +720,9 @@ export function createCommandHandlers({
         ),
       }
     }
-    if (waitFor) throw new Error('reload waitFor must be url or selector')
+    if (waitFor) {
+      throw createToolError('INVALID_COMMAND_ARGS', 'reload waitFor must be url or selector')
+    }
     return reloadResult
   })
   register(['close'], async ({ scope }) => {
@@ -733,7 +730,7 @@ export function createCommandHandlers({
   })
   register(['window'], async ({ scope }) => {
     if (scope.action === 'new') return await createWindow()
-    throw new Error(`unsupported window action: ${scope.action}`)
+    throw createToolError('INVALID_COMMAND_ARGS', `unsupported window action: ${scope.action}`)
   })
   register(['frame'], async ({ scope }) => {
     return await pageInput.switchToFrame(scope.tabId, readStringArg(scope.args, 'selector'))
@@ -832,10 +829,12 @@ export function createCommandHandlers({
     if (action === 'remove') {
       if (readBooleanArg(args, 'all')) return await initScripts.removeAllScripts()
       const scriptId = readStringArg(args, 'id')
-      if (!scriptId) throw new Error('script remove requires an id or --all')
+      if (!scriptId) {
+        throw createToolError('INVALID_COMMAND_ARGS', 'script remove requires an id or --all')
+      }
       return await initScripts.removeScript(scriptId)
     }
-    throw new Error(`unsupported script action: ${action}`)
+    throw createToolError('INVALID_COMMAND_ARGS', `unsupported script action: ${action}`)
   })
   register(['network'], async ({ scope }) => await handleNetworkCommand(scope))
   register(['bookmark'], async ({ scope }) => await handleBookmarksCommand(scope))

@@ -15,7 +15,13 @@ import {
   commandSupportsTabTarget as catalogCommandSupportsTabTarget,
   commandSupportsTabTargetAction as catalogCommandSupportsTabTargetAction,
 } from './command-catalog.js'
-import { COMMAND_ACTIONS } from './command-definitions.js'
+import {
+  COMMAND_ACTIONS,
+  COMMAND_CATALOG,
+  CONSOLE_ACTIONS,
+  FIND_ACTIONS,
+  FIND_STRATEGIES,
+} from './command-definitions.js'
 
 export { commandSupportsFrameTarget } from './command-catalog.js'
 
@@ -67,6 +73,124 @@ const WAIT_TYPES = ['time', 'selector', 'url', 'text', 'load', 'networkidle', 'f
 
 /** wait 的等待条件字段：出现任意一个即认为给出了等待目标。 */
 const WAIT_CONDITION_KEYS = ['ms', 'type', 'selector', 'url', 'text', 'fn']
+
+/** 扩展可执行的 wire 命令名集合；run 在 relay 本地执行，不在扩展 handler 表中，不能作为 batch 步骤。 */
+const EXTENSION_WIRE_COMMANDS = new Set<string>(COMMAND_CATALOG.map((entry) => entry.name))
+
+const BATCH_STEP_ALLOWED_KEYS: ReadonlySet<string> = new Set([
+  'command',
+  'args',
+  'label',
+  'id',
+  'skipRemainingOnFailure',
+  'when',
+])
+
+function commandActionValues(path: string): readonly string[] {
+  return COMMAND_ACTIONS[path]?.actions ?? []
+}
+
+interface ProtocolActionRule {
+  field: 'action' | 'type'
+  required: boolean
+  values: readonly string[]
+}
+
+/**
+ * 协议 action 枚举声明：只声明字段位置、是否必填与白名单来源，action 值统一引用 COMMAND_ACTIONS 或共享常量。
+ * 未列入的命令分两类：extension/downloads/bookmark/reading-list 在各自 case 内按 action 做字段联动校验（含默认 action），
+ * snapshot 等不接收协议 action 字段（export/extract 是 CLI 本地子命令而非 wire action）。
+ */
+const PROTOCOL_ACTION_RULES: Record<string, ProtocolActionRule> = {
+  // extension 在自身 case 中校验 action 与 extensionId 联动，不在此重复
+  keyboard: { field: 'action', required: true, values: commandActionValues('keyboard') },
+  window: { field: 'action', required: true, values: commandActionValues('window') },
+  webmcp: { field: 'action', required: true, values: commandActionValues('webmcp') },
+  script: { field: 'action', required: true, values: commandActionValues('script') },
+  tracing: { field: 'action', required: true, values: commandActionValues('tracing') },
+  video: { field: 'action', required: true, values: commandActionValues('video') },
+  cookies: { field: 'action', required: true, values: commandActionValues('cookies') },
+  storage: { field: 'action', required: true, values: commandActionValues('storage') },
+  clipboard: { field: 'action', required: true, values: commandActionValues('clipboard') },
+  state: { field: 'action', required: true, values: commandActionValues('state') },
+  set: { field: 'type', required: true, values: commandActionValues('set') },
+  dialog: { field: 'action', required: false, values: commandActionValues('dialog') },
+  find: { field: 'action', required: false, values: FIND_ACTIONS },
+  workspace: {
+    field: 'action',
+    required: true,
+    // assert 是 relay 为 run 做工作区目标断言的内部 action，不暴露在用户帮助树中
+    values: [...commandActionValues('workspace'), 'assert'],
+  },
+  target: { field: 'action', required: true, values: commandActionValues('target') },
+  command: { field: 'action', required: true, values: commandActionValues('command') },
+  actions: { field: 'action', required: false, values: commandActionValues('actions') },
+  console: { field: 'action', required: false, values: CONSOLE_ACTIONS },
+  errors: { field: 'action', required: false, values: CONSOLE_ACTIONS },
+  media: { field: 'action', required: true, values: commandActionValues('media') },
+  network: {
+    field: 'action',
+    required: true,
+    // export 由 CLI 本地拉 requests/request 组装 jsonl，扩展 wire handler 没有 export 分支
+    values: commandActionValues('network').filter((action) => action !== 'export'),
+  },
+}
+
+function validateProtocolActionArgs(command: string, args: Record<string, unknown>): void {
+  const rule = PROTOCOL_ACTION_RULES[command]
+  if (rule) {
+    const value = readStringField(args, rule.field, command, { required: rule.required })
+    if (value !== undefined && !rule.values.includes(value)) {
+      const label = rule.field === 'type' ? 'unsupported set type' : 'unsupported action'
+      throw createCommandArgsValidationError(
+        command,
+        `${label}: ${value} (expected ${rule.values.join(', ')})`,
+        { field: rule.field, value, allowedValues: [...rule.values] },
+        argCliHint(command, rule.field),
+      )
+    }
+  }
+
+  if (command !== 'network') return
+  const action = typeof args.action === 'string' ? args.action : ''
+  const subaction = readStringField(args, 'subaction', command, { required: action === 'har' })
+  if (subaction === undefined) return
+  const allowed =
+    action === 'har'
+      ? commandActionValues('network.har')
+      : action === 'route'
+        ? commandActionValues('network.route')
+        : null
+  if (allowed === null) {
+    throw createCommandArgsValidationError(
+      command,
+      `subaction is not allowed for network action ${action}`,
+      { field: 'subaction', value: subaction, action },
+    )
+  }
+  if (!allowed.includes(subaction)) {
+    throw createCommandArgsValidationError(
+      command,
+      `subaction must be one of ${allowed.join(', ')} for network ${action}`,
+      { field: 'subaction', value: subaction, action, allowedValues: [...allowed] },
+    )
+  }
+}
+
+/** 通过 Proxy get 把运行时动态键（循环变量、三元表达式字段名）也记入已声明字段集合。 */
+function touchArgField(args: Record<string, unknown>, key: string): void {
+  Reflect.get(args, key)
+}
+
+function unexpectedArgHint(command: string, key: string): string {
+  if (command === 'wait' && key === 'timeoutMs') {
+    return ' (wait 的超时上限字段是 timeout，ms 是固定等待时长；CLI wait --timeout-ms/--timeout 映射到 timeout)'
+  }
+  if (command === 'tab.new') {
+    return ' (协议 tab.new 只创建标签页、只接受 url 等通用字段；--wait-for/--timeout-ms 由 CLI tab new 本地编排，batch 中请拆成 tab.new 与 goto/wait 步骤)'
+  }
+  return ''
+}
 
 /**
  * batch 传的是协议字段名，与 CLI 选项名不总是同名（eval 的字段是 script，
@@ -538,15 +662,33 @@ function validateBatchStep(value: unknown, index: number): void {
 
   try {
     if (typeof value === 'string') {
-      if (!value.trim()) {
+      const stepCommand = value.trim()
+      if (!stepCommand) {
         throw new Error('command must be a string')
       }
-
+      if (stepCommand === 'download' || stepCommand === 'run') {
+        throw new Error(`${stepCommand} cannot run as a batch step; run it as a separate command`)
+      }
+      if (!EXTENSION_WIRE_COMMANDS.has(stepCommand)) {
+        throw new Error(`unknown command for batch step: ${stepCommand}`)
+      }
+      // 与对象步骤同一口径：用空 args 跑严格字段校验，提前拒绝缺少必填参数或纯拼错的步骤
+      validateCommandArgsShape(stepCommand, {})
       return
     }
 
     if (!isRecord(value)) {
       throw new Error('expected a command string or object')
+    }
+
+    for (const key of Object.keys(value)) {
+      if (!BATCH_STEP_ALLOWED_KEYS.has(key)) {
+        throw createCommandArgsValidationError(
+          'batch',
+          `unexpected batch step field: ${key} (allowed: command, args, label, id, skipRemainingOnFailure, when)`,
+          { field: key, allowed: [...BATCH_STEP_ALLOWED_KEYS] },
+        )
+      }
     }
 
     const command = typeof value.command === 'string' ? value.command.trim() : ''
@@ -587,16 +729,31 @@ function validateBatchStep(value: unknown, index: number): void {
     validateCommandArgsShape(command, value.args ?? {})
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
+    const innerDetails = isRecord((error as { details?: unknown } | null)?.details)
+      ? (error as { details: Record<string, unknown> }).details
+      : {}
+    // 透传可自纠的字段级诊断键，不带整包 value（避免脚本/大 base64 把错误详情撑爆）
     throw createCommandArgsValidationError('batch', `${stepLabel}: ${reason}`, {
       stepIndex: index + 1,
-      value,
+      ...(isRecord(value) && typeof value.command === 'string'
+        ? { command: value.command.trim() }
+        : typeof value === 'string'
+          ? { command: value.trim() }
+          : {}),
+      ...(typeof innerDetails.field === 'string' ? { field: innerDetails.field } : {}),
+      ...(Array.isArray(innerDetails.unexpected) ? { unexpected: innerDetails.unexpected } : {}),
+      ...(Array.isArray(innerDetails.allowed) ? { allowed: innerDetails.allowed } : {}),
+      ...(Array.isArray(innerDetails.allowedValues)
+        ? { allowedValues: innerDetails.allowedValues }
+        : {}),
+      ...(typeof innerDetails.reason === 'string' ? { stepReason: innerDetails.reason } : {}),
     })
   }
 }
 
 /**
- * 命令下发前的统一校验入口：先算请求预算，再按各命令的字段约束做浅层检查，
- * 把明显非法的参数挡在本地，避免无意义的往返。
+ * 命令下发前的统一校验入口：先算请求预算，再按各命令的 action 枚举与字段约束做严格校验，
+ * 把未知命令、拼错的 action 与未声明的多余字段挡在本地（错误 details.allowed 列出合法字段），避免无意义的往返。
  */
 export function validateCommandArgs(command: string, args: unknown): void {
   const normalizedArgs = requireRecordArgs(command, args)
@@ -604,9 +761,46 @@ export function validateCommandArgs(command: string, args: unknown): void {
   validateCommandArgsShape(command, normalizedArgs)
 }
 
+/**
+ * 严格参数预校验入口：先按声明校验 action/subaction 枚举，再追踪字段校验过程实际读取的 args 键。
+ * 校验正常完成后仍存在于 args 中但未被校验器读取的键视为该命令未声明的多余/拼错字段拒绝
+ * （允许字段按命令级声明集合判定；同一命令内部按 action 细分字段的拒绝沿用 rejectActionScopedField 显式规则；
+ * diagnose 有自身更严的白名单）。允许字段集合的唯一来源就是下方字段校验代码本身，不另维护平行字段表。
+ */
 function validateCommandArgsShape(command: string, args: unknown): void {
-  const normalizedArgs = requireRecordArgs(command, args)
+  const rawArgs = requireRecordArgs(command, args)
+  validateProtocolActionArgs(command, rawArgs)
 
+  const readKeys = new Set<string>()
+  const normalizedArgs: Record<string, unknown> = new Proxy(rawArgs, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string') readKeys.add(prop)
+      return Reflect.get(target, prop, receiver)
+    },
+    has(target, prop) {
+      if (typeof prop === 'string') readKeys.add(prop)
+      return Reflect.has(target, prop)
+    },
+  })
+
+  validateCommandArgsShapeFields(command, normalizedArgs)
+
+  if (command === 'diagnose') return
+  const unexpected = Object.keys(rawArgs).filter((key) => !readKeys.has(key))
+  const firstKey = unexpected[0]
+  if (firstKey === undefined) return
+  throw createCommandArgsValidationError(
+    command,
+    `unexpected argument: ${unexpected.slice(0, 5).join(', ')}`,
+    { field: firstKey, unexpected, allowed: [...readKeys].sort() },
+    unexpectedArgHint(command, firstKey),
+  )
+}
+
+function validateCommandArgsShapeFields(
+  command: string,
+  normalizedArgs: Record<string, unknown>,
+): void {
   // 这些字段在多个命令之间共享，先做统一的浅层类型约束，避免把明显错误的值传到扩展侧。
   readTabInputField(normalizedArgs, 'tabId', command)
   readTabInputField(normalizedArgs, 'handle', command)
@@ -712,11 +906,26 @@ function validateCommandArgsShape(command: string, args: unknown): void {
         readOptionalNonNegativeIntegerField(normalizedArgs, 'settleTimeoutMs', command)
         readOptionalNonNegativeIntegerField(normalizedArgs, 'domQuietMs', command)
         const waitFor = readStringField(normalizedArgs, 'waitFor', command, { required: false })
-        if (waitFor !== undefined) {
-          if (waitFor !== 'url' && waitFor !== 'selector') {
-            throw createCommandArgsValidationError(command, 'waitFor must be url or selector')
-          }
-          readStringField(normalizedArgs, waitFor === 'url' ? 'waitUrl' : 'selector', command)
+        const waitUrl = readStringField(normalizedArgs, 'waitUrl', command, { required: false })
+        const waitSelector = readStringField(normalizedArgs, 'selector', command, {
+          required: false,
+        })
+        if (waitFor !== undefined && waitFor !== 'url' && waitFor !== 'selector') {
+          throw createCommandArgsValidationError(command, 'waitFor must be url or selector')
+        }
+        if (waitFor === 'url' && !waitUrl) {
+          throw createCommandArgsValidationError(
+            command,
+            'waitUrl must be a non-empty string when waitFor is url',
+            { field: 'waitUrl' },
+          )
+        }
+        if (waitFor === 'selector' && !waitSelector) {
+          throw createCommandArgsValidationError(
+            command,
+            'selector must be a non-empty string when waitFor is selector',
+            { field: 'selector' },
+          )
         }
       }
       return
@@ -752,6 +961,12 @@ function validateCommandArgsShape(command: string, args: unknown): void {
       if (command === 'type') {
         readBooleanField(normalizedArgs, 'submit', command)
       }
+      if (command === 'fill' || command === 'type') {
+        readStringField(normalizedArgs, 'expectedValue', command, {
+          required: false,
+          allowEmpty: true,
+        })
+      }
       return
     case 'fillform':
       validateFillFormFields(normalizedArgs, command)
@@ -771,6 +986,7 @@ function validateCommandArgsShape(command: string, args: unknown): void {
       })
       return
     }
+
     case 'drag':
       readStringField(normalizedArgs, 'start', command)
       readStringField(normalizedArgs, 'end', command)
@@ -918,12 +1134,7 @@ function validateCommandArgsShape(command: string, args: unknown): void {
       return
     case 'find': {
       const strategy = readStringField(normalizedArgs, 'strategy', command)
-      if (
-        !strategy ||
-        !['role', 'text', 'label', 'placeholder', 'alt', 'title', 'test-id', 'exact-name'].includes(
-          strategy,
-        )
-      ) {
+      if (!strategy || !(FIND_STRATEGIES as readonly string[]).includes(strategy)) {
         throw createCommandArgsValidationError(
           command,
           'strategy must be role, text, label, placeholder, alt, title, test-id, or exact-name',
@@ -982,16 +1193,7 @@ function validateCommandArgsShape(command: string, args: unknown): void {
         return
       }
 
-      if (
-        !['locate', 'click', 'fill', 'type', 'hover', 'focus', 'check', 'uncheck', 'text'].includes(
-          action,
-        )
-      ) {
-        throw createCommandArgsValidationError(command, 'unsupported action', {
-          field: 'action',
-          value: action,
-        })
-      }
+      // action 枚举已由前置 validateProtocolActionArgs 按 FIND_ACTIONS 校验；此处保留字段级规则
 
       if (candidates !== undefined && action !== 'locate') {
         throw createCommandArgsValidationError(
@@ -1075,6 +1277,8 @@ function validateCommandArgsShape(command: string, args: unknown): void {
       readStringField(normalizedArgs, 'selector', command, { required: false })
       readStringArrayField(normalizedArgs, 'roles', command, { required: false })
       readBooleanField(normalizedArgs, 'changed', command)
+      readBooleanField(normalizedArgs, 'includeText', command)
+      readBooleanField(normalizedArgs, 'includeAllFields', command)
       const limit = readOptionalNonNegativeIntegerField(normalizedArgs, 'limit', command)
       if (limit !== undefined && (limit < 1 || limit > 200)) {
         throw createCommandArgsValidationError(command, 'limit must be between 1 and 200', {
@@ -1168,25 +1372,13 @@ function validateCommandArgsShape(command: string, args: unknown): void {
       return
     }
     case 'window':
-      {
-        const action = readStringField(normalizedArgs, 'action', command)
-        if (action !== 'new') {
-          throw createCommandArgsValidationError(command, 'unsupported action', {
-            field: 'action',
-            value: action,
-          })
-        }
-      }
+      // action 枚举已由前置 PROTOCOL_ACTION_RULES 校验
+      readStringField(normalizedArgs, 'action', command)
       return
     case 'dialog':
       {
-        const action = readStringField(normalizedArgs, 'action', command, { required: false })
-        if (action && !['status', 'auto'].includes(action)) {
-          throw createCommandArgsValidationError(command, 'unsupported action', {
-            field: 'action',
-            value: action,
-          })
-        }
+        // action 省略时兼容 CLI 的 { accept, promptText } 形式；枚举由 validateProtocolActionArgs 校验
+        readStringField(normalizedArgs, 'action', command, { required: false })
       }
       readBooleanField(normalizedArgs, 'accept', command)
       readBooleanField(normalizedArgs, 'enabled', command)
@@ -1199,20 +1391,11 @@ function validateCommandArgsShape(command: string, args: unknown): void {
       readOptionalNonNegativeIntegerField(normalizedArgs, 'limit', command)
       readStringField(normalizedArgs, 'cursor', command, { required: false })
       return
-    case 'tracing': {
-      const action = readStringField(normalizedArgs, 'action', command)
-      if (!['start', 'stop', 'status'].includes(action as string))
-        throw createCommandArgsValidationError(command, 'unsupported action', { action })
+    case 'tracing':
+      readStringField(normalizedArgs, 'action', command)
       return
-    }
     case 'video': {
       const action = readStringField(normalizedArgs, 'action', command)
-      if (
-        !['start', 'stop', 'status', 'chapter', 'show-actions', 'hide-actions'].includes(
-          action as string,
-        )
-      )
-        throw createCommandArgsValidationError(command, 'unsupported action', { action })
       readStringField(normalizedArgs, 'title', command, { required: action === 'chapter' })
       readStringField(normalizedArgs, 'description', command, { required: false })
       readOptionalNonNegativeIntegerField(normalizedArgs, 'durationMs', command)
@@ -1223,8 +1406,6 @@ function validateCommandArgsShape(command: string, args: unknown): void {
     }
     case 'webmcp': {
       const action = readStringField(normalizedArgs, 'action', command)
-      if (action !== 'list' && action !== 'call')
-        throw createCommandArgsValidationError(command, 'unsupported action', { action })
       readStringField(normalizedArgs, 'name', command, { required: action === 'call' })
       if (normalizedArgs.args !== undefined && !isRecord(normalizedArgs.args))
         throw createCommandArgsValidationError(command, 'args must be an object', {
@@ -1296,9 +1477,7 @@ function validateCommandArgsShape(command: string, args: unknown): void {
       return
     }
     case 'media': {
-      const action = readStringField(normalizedArgs, 'action', command)
-      if (action !== 'list')
-        throw createCommandArgsValidationError(command, 'unsupported action', { action })
+      readStringField(normalizedArgs, 'action', command)
       readBooleanField(normalizedArgs, 'resolve', command)
       readStringField(normalizedArgs, 'selector', command, { required: false })
       readBooleanField(normalizedArgs, 'includeBackground', command)
@@ -1386,13 +1565,19 @@ function validateCommandArgsShape(command: string, args: unknown): void {
     }
     case 'network': {
       const action = readStringField(normalizedArgs, 'action', command)
+      // network 预算模型整体读取 timeoutMs（CLI 的 har stop 预检 status 也会带 timeoutMs），统一在入口校验
+      readOptionalNonNegativeNumberField(normalizedArgs, 'timeoutMs', command)
       if (action === 'route') {
-        const subaction = readStringField(normalizedArgs, 'subaction', command, { required: false })
-        if (subaction === 'list') {
+        readStringField(normalizedArgs, 'subaction', command, { required: false })
+        readOptionalNonNegativeIntegerField(normalizedArgs, 'pageIdx', command)
+        readOptionalNonNegativeIntegerField(normalizedArgs, 'pageSize', command)
+        if (normalizedArgs.subaction === 'list') {
           return
         }
         readStringField(normalizedArgs, 'url', command)
         readBooleanField(normalizedArgs, 'abort', command)
+        // body 允许任意 JSON 值（字符串或对象），只追踪字段名不限制形状
+        touchArgField(normalizedArgs, 'body')
         const status = readNumberField(normalizedArgs, 'status', command, { required: false })
         if (status !== undefined && (status < 100 || status > 599 || !Number.isInteger(status))) {
           throw createCommandArgsValidationError(command, 'status must be an integer 100-599', {
@@ -1404,11 +1589,10 @@ function validateCommandArgsShape(command: string, args: unknown): void {
         readObjectOrArrayField(normalizedArgs, 'headers', command)
         readStringArrayField(normalizedArgs, 'removeHeaders', command, { required: false })
       } else if (action === 'unroute') {
-        // 省略 url 表示清空全部路由，与扩展的 unroute 语义一致
+        // 省略 url 表示移除当前目标 tab 的全部路由（与按 tab 作用域的扩展 unroute 一致）
         readStringField(normalizedArgs, 'url', command, { required: false })
       } else if (action === 'request') {
         readStringField(normalizedArgs, 'requestId', command)
-        readOptionalNonNegativeNumberField(normalizedArgs, 'timeoutMs', command)
       } else if (action === 'har') {
         const subaction = readStringField(normalizedArgs, 'subaction', command)
         if (subaction === 'start') {
@@ -1417,7 +1601,6 @@ function validateCommandArgsShape(command: string, args: unknown): void {
           readStringField(normalizedArgs, 'includePattern', command, { required: false })
           readStringField(normalizedArgs, 'excludePattern', command, { required: false })
         } else if (subaction === 'stop' || subaction === 'recover') {
-          readOptionalNonNegativeNumberField(normalizedArgs, 'timeoutMs', command)
           if (subaction === 'stop') {
             if (normalizedArgs.captureId !== undefined) {
               readStringField(normalizedArgs, 'captureId', command)
@@ -1456,11 +1639,6 @@ function validateCommandArgsShape(command: string, args: unknown): void {
       } else if (action === 'remove') {
         readStringField(normalizedArgs, 'id', command, { required: false })
         readBooleanField(normalizedArgs, 'all', command)
-      } else if (action !== 'list') {
-        throw createCommandArgsValidationError(command, 'unsupported action', {
-          field: 'action',
-          value: action,
-        })
       }
       return
     }
@@ -1649,21 +1827,47 @@ function validateCommandArgsShape(command: string, args: unknown): void {
       readTabInputField(normalizedArgs, 'handle', command)
       {
         validateSortField(normalizedArgs, command)
+        readOptionalNonNegativeIntegerField(normalizedArgs, 'pageIdx', command)
+        readOptionalNonNegativeIntegerField(normalizedArgs, 'pageSize', command)
         readStringField(normalizedArgs, 'forTab', command, { required: false })
         readStringField(normalizedArgs, 'forWorkspace', command, { required: false })
       }
       return
     case 'pdf':
+      // PDF 导出只消费通用控制字段；不接收 reload 的导航/等待参数
+      return
     case 'back':
     case 'forward':
-    case 'reload':
+      // 历史后退/前进只消费通用控制字段，不读取 timeoutMs/waitFor
+      return
+    case 'reload': {
       readOptionalNonNegativeNumberField(normalizedArgs, 'timeoutMs', command)
       readStringField(normalizedArgs, 'waitUntil', command, { required: false })
-      readStringField(normalizedArgs, 'waitFor', command, { required: false })
+      const waitFor = readStringField(normalizedArgs, 'waitFor', command, { required: false })
       readStringField(normalizedArgs, 'url', command, { required: false })
       readStringField(normalizedArgs, 'selector', command, { required: false })
+      if (waitFor !== undefined && waitFor !== 'url' && waitFor !== 'selector') {
+        throw createCommandArgsValidationError(command, 'waitFor must be url or selector', {
+          field: 'waitFor',
+          value: waitFor,
+        })
+      }
+      if (waitFor === 'url' && normalizedArgs.url === undefined) {
+        throw createCommandArgsValidationError(command, 'waitFor url requires url', {
+          field: 'url',
+        })
+      }
+      if (waitFor === 'selector' && normalizedArgs.selector === undefined) {
+        throw createCommandArgsValidationError(command, 'waitFor selector requires selector', {
+          field: 'selector',
+        })
+      }
       return
+    }
     default:
-      return
+      throw createCommandArgsValidationError(command, 'unsupported command', {
+        field: 'command',
+        command,
+      })
   }
 }

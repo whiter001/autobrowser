@@ -178,7 +178,7 @@ export function createTabsCommandHandler({
           )
         }
         if (action === 'finish') return await workspaceManager.finish(currentWorkspace)
-        throw new Error(`unsupported workspace action: ${action}`)
+        throw createToolError('INVALID_COMMAND_ARGS', `unsupported workspace action: ${action}`)
       }
       case 'extension':
         if (action === 'list') return await extensionControl.list()
@@ -193,7 +193,8 @@ export function createTabsCommandHandler({
         if (action === 'disable') {
           return await extensionControl.setEnabled(readStringArg(args, 'extensionId'), false)
         }
-        throw new Error(
+        throw createToolError(
+          'INVALID_COMMAND_ARGS',
           `unsupported extension action: ${action} (expected list|info|reload|reconnect|enable|disable)`,
         )
       case 'status':
@@ -306,7 +307,7 @@ export function createTabsCommandHandler({
         if (action === 'set') {
           return await selectTab(explicitTabTarget, workspace)
         }
-        throw new Error(`unsupported target action: ${action}`)
+        throw createToolError('INVALID_COMMAND_ARGS', `unsupported target action: ${action}`)
       }
       case 'command': {
         if (action === 'list' || action === 'status') {
@@ -356,7 +357,7 @@ export function createTabsCommandHandler({
           const key = readOptionalStringArg(args, 'queueKey') || resolveCommandQueueKey(scope.tabId)
           return { queueKey: key, cancelled: commandQueue.reset(key) }
         }
-        throw new Error(`unsupported command action: ${action}`)
+        throw createToolError('INVALID_COMMAND_ARGS', `unsupported command action: ${action}`)
       }
       default:
         throw unsupportedCommandError(command)

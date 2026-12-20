@@ -97,8 +97,6 @@ export function createSessionCommandHandler({ state, session }: SessionCommandDe
     const { command, args, action, tabId, frameSelector } = scope
     switch (command) {
       case 'dialog': {
-        const accept = readBooleanArg(args, 'accept', true)
-        const promptText = readOptionalStringArg(args, 'promptText')
         if (action === 'status') {
           return session.getDialogStatus(tabId)
         }
@@ -112,6 +110,20 @@ export function createSessionCommandHandler({ state, session }: SessionCommandDe
           }
           return session.setDialogAutoAccept(readBooleanArg(args, 'enabled', true))
         }
+        // 协议 action 支持 accept/dismiss；scope.action 缺省回退为 ''，此处用于兼容 CLI 省略 action 传 { accept } 的形式
+        // （协议预校验会拒绝显式 args.action:''，正常链路不会带显式空串到这里）
+        if (action !== '' && action !== 'accept' && action !== 'dismiss') {
+          throw createToolError('INVALID_COMMAND_ARGS', `unsupported dialog action: ${action}`, {
+            details: { field: 'action', value: action },
+          })
+        }
+        const accept =
+          action === 'accept'
+            ? true
+            : action === 'dismiss'
+              ? false
+              : readBooleanArg(args, 'accept', true)
+        const promptText = readOptionalStringArg(args, 'promptText')
         return await session.handleDialog(tabId, accept, promptText)
       }
       case 'cookies': {
@@ -138,7 +150,7 @@ export function createSessionCommandHandler({ state, session }: SessionCommandDe
           }
           return await session.cookiesDelete(tabId, name)
         }
-        throw new Error(`unsupported cookies action: ${action}`)
+        throw createToolError('INVALID_COMMAND_ARGS', `unsupported cookies action: ${action}`)
       }
       case 'storage': {
         const sessionOnly = readBooleanArg(args, 'session', false)
@@ -167,7 +179,7 @@ export function createSessionCommandHandler({ state, session }: SessionCommandDe
         if (action === 'clear') {
           return await session.storageClear(tabId, frameSelector, sessionOnly)
         }
-        throw new Error(`unsupported storage action: ${action}`)
+        throw createToolError('INVALID_COMMAND_ARGS', `unsupported storage action: ${action}`)
       }
       case 'set': {
         const viewportWidth = readNumberArg(args, 'width', 0)
@@ -237,7 +249,10 @@ export function createSessionCommandHandler({ state, session }: SessionCommandDe
         if (readStringArg(args, 'type') === 'locale') {
           return await session.setLocale(tabId, value || null)
         }
-        throw new Error(`unsupported set type: ${readStringArg(args, 'type')}`)
+        throw createToolError(
+          'INVALID_COMMAND_ARGS',
+          `unsupported set type: ${readStringArg(args, 'type')}`,
+        )
       }
       case 'pdf':
         return await session.generatePdf(tabId)
@@ -249,7 +264,7 @@ export function createSessionCommandHandler({ state, session }: SessionCommandDe
         if (action === 'write') {
           return await session.clipboardWrite(tabId, text)
         }
-        throw new Error(`unsupported clipboard action: ${action}`)
+        throw createToolError('INVALID_COMMAND_ARGS', `unsupported clipboard action: ${action}`)
       }
       case 'state': {
         const name = readStringArg(args, 'name', 'default')
@@ -264,7 +279,7 @@ export function createSessionCommandHandler({ state, session }: SessionCommandDe
 
           return await session.loadStateByName(tabId, name)
         }
-        throw new Error(`unsupported state action: ${action}`)
+        throw createToolError('INVALID_COMMAND_ARGS', `unsupported state action: ${action}`)
       }
       default:
         throw unsupportedCommandError(command)

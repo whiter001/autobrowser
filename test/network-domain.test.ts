@@ -1915,3 +1915,17 @@ describe('network route isolation from Playwright Fetch domain and rollback race
     ).toBe(true)
   })
 })
+
+describe('routeRequest parameter error code', () => {
+  test('blank route pattern rejects with INVALID_COMMAND_ARGS instead of generic error', async () => {
+    const { network } = createScopedRouteHarness()
+    try {
+      await network.routeRequest(1, '   ', {})
+      throw new Error('expected routeRequest to reject')
+    } catch (error) {
+      expect((error as { code?: string; retryable?: boolean }).code).toBe('INVALID_COMMAND_ARGS')
+      expect((error as { retryable?: boolean }).retryable).toBe(false)
+    }
+    expect(network.listRoutes().routes).toHaveLength(0)
+  })
+})
