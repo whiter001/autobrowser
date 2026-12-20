@@ -25,6 +25,7 @@ type GroupLoader = () => Promise<CommandRegistry>
  */
 const GROUP_LOADERS: Record<CommandLoaderGroup, GroupLoader> = {
   batch: () => import('./batch.js').then((module) => module.batchCommandRegistry),
+  bookmark: () => import('./bookmark.js').then((module) => module.bookmarkCommandRegistry),
   collect: () => import('./collect.js').then((module) => module.collectCommandRegistry),
   diagnostics: () => import('./diagnostics.js').then((module) => module.diagnosticsCommandRegistry),
   elements: () => import('./elements.js').then((module) => module.elementCommandRegistry),

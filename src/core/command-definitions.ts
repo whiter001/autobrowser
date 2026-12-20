@@ -1080,6 +1080,51 @@ export const HELP_ROOT: HelpNode = helpNode(
       helpNode('load', '按名称或 JSON 载荷加载状态。', 'autobrowser state load [name|json]'),
     ]),
     helpNode(
+      'bookmark',
+      '查看、搜索、新增、修改与删除浏览器收藏夹。',
+      'autobrowser bookmark <list|search|get|folders|add|update|delete>',
+      [
+        '收藏夹是浏览器 profile 级数据，不依赖标签页：这些命令不需要 --tab，也不占用页面 FIFO。',
+        '书签 id 由浏览器分配，跨浏览器重启保持有效；先用 bookmark list 或 bookmark folders 查 id 再操作。',
+        '--folder 过滤与新建位置都用书签 id；bookmark folders 会列出全部文件夹的 id、标题与路径。',
+        '删除文件夹必须显式加 --recursive，否则只报错不删除，避免连带清空整个目录。',
+        '扩展需要 bookmarks 权限；若报 BOOKMARKS_UNAVAILABLE，去 chrome://extensions 重载扩展并接受新权限。',
+      ],
+      [
+        helpNode(
+          'list',
+          '列出收藏夹条目（默认动作）。',
+          'autobrowser bookmark list [--folder <id>] [--limit <n>]',
+        ),
+        helpNode(
+          'search',
+          '按标题或 URL 关键词搜索收藏夹，大小写不敏感。',
+          'autobrowser bookmark search <keyword> [--folder <id>] [--limit <n>]',
+        ),
+        helpNode('get', '查看单个书签条目。', 'autobrowser bookmark get <id>'),
+        helpNode(
+          'folders',
+          '列出全部文件夹及其 id 与路径，用于 --folder 与新建位置。',
+          'autobrowser bookmark folders [--limit <n>]',
+        ),
+        helpNode(
+          'add',
+          '新增书签；省略 --title 时浏览器用 URL 兜底标题，省略 --folder 时落到「其他书签」。',
+          'autobrowser bookmark add <url> [--title <title>] [--folder <id>]',
+        ),
+        helpNode(
+          'update',
+          '修改书签的标题、地址或所在文件夹（--folder 即移动）。',
+          'autobrowser bookmark update <id> [--title <title>] [--url <url>] [--folder <id>]',
+        ),
+        helpNode(
+          'delete',
+          '删除书签；目标是文件夹时必须加 --recursive。',
+          'autobrowser bookmark delete <id> [--recursive]',
+        ),
+      ],
+    ),
+    helpNode(
       'network',
       '查看并控制网络活动。',
       'autobrowser network <route|unroute|requests|export|request|har>',
@@ -1293,6 +1338,7 @@ export interface CommandActionSpec {
 
 export type CommandLoaderGroup =
   | 'batch'
+  | 'bookmark'
   | 'collect'
   | 'diagnostics'
   | 'elements'
@@ -1318,6 +1364,7 @@ export type CommandLoaderGroup =
  */
 export const COMMAND_LOADER_GROUPS: Record<CommandLoaderGroup, readonly string[]> = {
   batch: ['batch'],
+  bookmark: ['bookmark'],
   collect: ['collect'],
   diagnostics: ['tracing', 'video', 'actions', 'diagnose'],
   elements: [
@@ -1396,6 +1443,7 @@ const COMMAND_DEFAULT_ACTIONS: Record<string, string> = {
   command: 'list',
   session: 'list',
   downloads: 'list',
+  bookmark: 'list',
 }
 
 /**
@@ -1544,6 +1592,7 @@ const FRAME_TARGET_COMMANDS = [
 
 const CONTROL_COMMANDS = [
   'batch',
+  'bookmark',
   'command',
   'diagnose',
   'downloads',
@@ -1660,6 +1709,8 @@ const SKIPS_TAB_QUEUE_COMMANDS = [
   'tab.close',
   'target',
   'command',
+  // 收藏夹是 profile 级数据，不读写任何页面。
+  'bookmark',
   // diagnose 是只读控制面：不进页面 FIFO，也不绑定/自动认领任何标签页。
   'diagnose',
 ] as const

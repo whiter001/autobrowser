@@ -16,6 +16,7 @@ import { createBatchCommandHandler } from './command-batch.js'
 import { createCommandMetaBuilder } from './command-meta.js'
 import { createDiagnosticsCommandHandler } from './command-router-diagnostics.js'
 import { createCommandHandlers } from './command-handlers.js'
+import { createBookmarksCommandHandler } from './command-router-bookmarks.js'
 import { createNetworkCommandHandler } from './command-router-network.js'
 import { createSessionCommandHandler } from './command-router-session.js'
 import { createTabsCommandHandler } from './command-router-tabs.js'
@@ -149,6 +150,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     network,
     tracing,
     video,
+    bookmarks,
     listTabs,
     getTargetTab,
     createTab,
@@ -167,6 +169,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     listTabs,
   })
   const { handleNetworkCommand } = createNetworkCommandHandler({ state, network })
+  const { handleBookmarksCommand } = createBookmarksCommandHandler({ bookmarks })
   const { handleSessionCommand } = createSessionCommandHandler({ state, session })
   const { handleTabsCommand } = createTabsCommandHandler({
     state,
@@ -186,6 +189,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     handleDiagnosticsCommand,
     handleNetworkCommand,
     handleSessionCommand,
+    handleBookmarksCommand,
     handleBatchCommand,
   })
 

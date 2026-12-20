@@ -195,6 +195,8 @@ autobrowser --engine firefox open https://example.com
 
 `cookies`、`storage`、`clipboard`、`pdf`、`set`（视口、UA、时区、离线等）、`state save|load`、`replay`、`skill sync`，以及实验性的 `webmcp` 页面工具调用。完整用法见 `autobrowser help <命令>`。
 
+收藏夹管理（Chromium 扩展）用 `bookmark` 命令组：`bookmark list` 查看、`bookmark search <keyword>` 搜索、`bookmark add` / `bookmark update` / `bookmark delete` 增改删，`bookmark folders` 列出文件夹 id。收藏夹是浏览器 profile 级数据，不依赖标签页。该能力需要扩展的 bookmarks 权限，升级后第一次用要在 chrome://extensions 重载扩展并接受新权限。
+
 ## 开发与验证
 
 ```bash

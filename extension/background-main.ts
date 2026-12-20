@@ -19,6 +19,7 @@ import { createConnectionRuntime } from './background/connection.js'
 import { createDebuggerCommandSender } from './background/debugger-command.js'
 import { createExtensionControl } from './background/extension-control.js'
 import { readExtensionBuildInfo } from './background/build-info.js'
+import { createBookmarksDomain } from './background/bookmarks.js'
 import { createDownloadsDomain } from './background/downloads.js'
 import { createFileTransferDomain } from './background/file-transfer.js'
 import { createFrameContext } from './background/frame-context.js'
@@ -81,6 +82,7 @@ const createManagedTab = createManagedTabFactory({
 })
 
 const downloads = createDownloadsDomain(state)
+const bookmarks = createBookmarksDomain()
 
 const network = createNetworkDomain({
   state,
@@ -213,6 +215,7 @@ const commandRouter = createCommandRouter({
   fileTransfer,
   mediaDomain: media,
   initScripts,
+  bookmarks,
   listTabs,
   getTargetTab,
   createTab: createManagedTab,

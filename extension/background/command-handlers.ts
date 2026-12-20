@@ -39,6 +39,7 @@ interface CommandHandlerDependencies extends CommandDomainDependencies {
   handleDiagnosticsCommand: ScopeHandler
   handleNetworkCommand: ScopeHandler
   handleSessionCommand: ScopeHandler
+  handleBookmarksCommand: ScopeHandler
   handleBatchCommand: (args: CommandArgs, context?: CommandExecutionContext) => Promise<unknown>
 }
 
@@ -80,6 +81,7 @@ export function createCommandHandlers({
   handleDiagnosticsCommand,
   handleNetworkCommand,
   handleSessionCommand,
+  handleBookmarksCommand,
   handleBatchCommand,
 }: CommandHandlerDependencies) {
   const handlers = new Map<string, CommandHandler>()
@@ -838,6 +840,7 @@ export function createCommandHandlers({
     throw new Error(`unsupported script action: ${action}`)
   })
   register(['network'], async ({ scope }) => await handleNetworkCommand(scope))
+  register(['bookmark'], async ({ scope }) => await handleBookmarksCommand(scope))
 
   async function handle(input: CommandHandlerInput): Promise<unknown> {
     const handler = handlers.get(input.scope.command)

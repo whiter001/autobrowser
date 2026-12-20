@@ -43,6 +43,11 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     action:
       'Use a Chromium target or a command the current engine supports; capability rejection is not transient.',
   },
+  BOOKMARKS_UNAVAILABLE: {
+    retryable: false,
+    action:
+      'The extension does not hold the "bookmarks" permission yet. Reload it from chrome://extensions and accept the new permission in the prompt, then retry the bookmark command.',
+  },
   CLICK_NOT_READY: {
     retryable: true,
     action:

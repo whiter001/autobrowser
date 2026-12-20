@@ -11,6 +11,7 @@
     "storage",
     "clipboardWrite",
     "downloads",
+    "bookmarks",
     "tabCapture",
     "offscreen",
     "alarms",

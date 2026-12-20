@@ -7,6 +7,7 @@ import { COMMAND_GROUP_NAMES, COMMAND_LOADERS } from '../src/cli/commands/index.
  */
 const GROUP_REGISTRIES: Record<string, () => Promise<Record<string, unknown>>> = {
   batch: async () => (await import('../src/cli/commands/batch.js')).batchCommandRegistry,
+  bookmark: async () => (await import('../src/cli/commands/bookmark.js')).bookmarkCommandRegistry,
   collect: async () => (await import('../src/cli/commands/collect.js')).collectCommandRegistry,
   diagnostics: async () =>
     (await import('../src/cli/commands/diagnostics.js')).diagnosticsCommandRegistry,
