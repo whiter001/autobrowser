@@ -34,6 +34,8 @@ const GROUP_LOADERS: Record<CommandLoaderGroup, GroupLoader> = {
   fillform: () => import('./fillform.js').then((module) => module.fillFormCommandRegistry),
   media: () => import('./media.js').then((module) => module.mediaCommandRegistry),
   page: () => import('./page.js').then((module) => module.pageCommandRegistry),
+  'reading-list': () =>
+    import('./reading-list.js').then((module) => module.readingListCommandRegistry),
   readpage: () => import('./read-page.js').then((module) => module.readPageCommandRegistry),
   recipe: () => import('./recipe.js').then((module) => module.recipeCommandRegistry),
   server: () => import('./server.js').then((module) => module.serverCommandRegistry),

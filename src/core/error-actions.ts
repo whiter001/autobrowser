@@ -48,6 +48,16 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     action:
       'The extension does not hold the "bookmarks" permission yet. Reload it from chrome://extensions and accept the new permission in the prompt, then retry the bookmark command.',
   },
+  READING_LIST_UNAVAILABLE: {
+    retryable: false,
+    action:
+      'The extension does not hold the "readingList" permission yet (requires Chrome 120+). Reload it from chrome://extensions and accept the new permission in the prompt, then retry the reading-list command.',
+  },
+  READING_LIST_WRITE_UNVERIFIED: {
+    retryable: false,
+    action:
+      "Run 'reading-list get <url>' to check the actual stored entry before deciding whether to retry; do not blindly repeat the write.",
+  },
   CLICK_NOT_READY: {
     retryable: true,
     action:

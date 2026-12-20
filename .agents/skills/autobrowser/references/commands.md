@@ -51,6 +51,7 @@
 - `clipboard`
 - `state`
 - `bookmark list` / `bookmark search <keyword>` / `bookmark get <id>` / `bookmark folders [--limit <n>]` / `bookmark add <url> [--title <title>] [--folder <id>]` / `bookmark update <id> [--title <title>] [--url <url>] [--folder <id>]` / `bookmark delete <id> [--recursive]` — 浏览器收藏夹（profile 级，不依赖标签页、不进页面队列）；书签 id 由浏览器分配，先用 `bookmark list` 或 `bookmark folders` 查；`--folder` 只接受文件夹 id（传书签 id 会报 is not a folder），既是过滤条件，也是新增位置与移动目标；`--folder 0` 表示整棵树；删除文件夹必须显式 `--recursive`，否则只报错不删除；扩展需要 bookmarks 权限，未授权时报 BOOKMARKS_UNAVAILABLE，去 chrome://extensions 重载扩展并接受新权限
+- `reading-list list [--read|--unread] [--limit <n>]` / `reading-list search <keyword> [--read|--unread]` / `reading-list get <url>` / `reading-list add <url> [--title <title>] [--read|--unread]` / `reading-list update <url> [--title <title>] [--read|--unread]` / `reading-list remove <url>` — Chrome 阅读清单（profile 级，不依赖标签页、不进页面队列）；条目以完整 URL（含 query 与 hash）唯一标识，没有数字 id，先用 `reading-list list` 查 URL；`--read`/`--unread` 互斥；只读写清单数据、不操控侧边栏 UI；扩展需要 readingList 权限（Chrome 120+），未授权时报 READING_LIST_UNAVAILABLE，去 chrome://extensions 重载扩展并接受新权限
 - `downloads list` / `downloads clear`
 - `download <url|--media <index>> [output-path]`
 - `media list [--resolve] [--selector <css>] [--include-background]`

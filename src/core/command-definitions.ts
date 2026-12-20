@@ -1125,6 +1125,42 @@ export const HELP_ROOT: HelpNode = helpNode(
       ],
     ),
     helpNode(
+      'reading-list',
+      '查看、搜索、新增、修改与删除 Chrome 阅读清单。',
+      'autobrowser reading-list <list|search|get|add|update|remove>',
+      [
+        '阅读清单是浏览器 profile 级数据，不依赖标签页：这些命令不需要 --tab，也不占用页面 FIFO。',
+        '条目以完整 URL（含 query 与 hash）唯一标识，没有数字 id；先用 reading-list list 查 URL 再操作。',
+        '本命令组只读写清单数据，不操控浏览器侧边栏 UI。',
+        '--read 表示已读、--unread 表示未读，两者互斥；省略时列表不过滤、add 按未读处理。',
+        '扩展需要 readingList 权限（Chrome 120+）；若报 READING_LIST_UNAVAILABLE，去 chrome://extensions 重载扩展并接受新权限。',
+      ],
+      [
+        helpNode(
+          'list',
+          '列出阅读清单条目（默认动作）；可按 --read/--unread 过滤。',
+          'autobrowser reading-list list [--read|--unread] [--limit <n>] [--page-idx <n>] [--page-size <n>] [--cursor <token>]',
+        ),
+        helpNode(
+          'search',
+          '按标题或 URL 关键词搜索阅读清单，大小写不敏感。',
+          'autobrowser reading-list search <keyword> [--read|--unread] [--limit <n>] [--page-idx <n>] [--page-size <n>] [--cursor <token>]',
+        ),
+        helpNode('get', '查看单个阅读清单条目。', 'autobrowser reading-list get <url>'),
+        helpNode(
+          'add',
+          '新增阅读清单条目；省略 --title 时用 URL 兜底标题，省略 --read/--unread 时按未读写入。',
+          'autobrowser reading-list add <url> [--title <title>] [--read|--unread]',
+        ),
+        helpNode(
+          'update',
+          '修改阅读清单条目的标题或已读状态；只下发实际给出的字段。',
+          'autobrowser reading-list update <url> [--title <title>] [--read|--unread]',
+        ),
+        helpNode('remove', '从阅读清单删除一个条目。', 'autobrowser reading-list remove <url>'),
+      ],
+    ),
+    helpNode(
       'network',
       '查看并控制网络活动。',
       'autobrowser network <route|unroute|requests|export|request|har>',
@@ -1347,6 +1383,7 @@ export type CommandLoaderGroup =
   | 'fillform'
   | 'media'
   | 'page'
+  | 'reading-list'
   | 'readpage'
   | 'recipe'
   | 'server'
@@ -1420,6 +1457,7 @@ export const COMMAND_LOADER_GROUPS: Record<CommandLoaderGroup, readonly string[]
     'errors',
     'pdf',
   ],
+  'reading-list': ['reading-list'],
   readpage: ['read_page'],
   recipe: ['recipe'],
   server: ['help', 'server', 'connect', 'status', 'doctor', 'replay', 'config', 'session'],
@@ -1444,6 +1482,7 @@ const COMMAND_DEFAULT_ACTIONS: Record<string, string> = {
   session: 'list',
   downloads: 'list',
   bookmark: 'list',
+  'reading-list': 'list',
 }
 
 /**
@@ -1598,6 +1637,7 @@ const CONTROL_COMMANDS = [
   'downloads',
   'extension',
   'open',
+  'reading-list',
   'script',
   'status',
   'workspace',
@@ -1711,6 +1751,8 @@ const SKIPS_TAB_QUEUE_COMMANDS = [
   'command',
   // 收藏夹是 profile 级数据，不读写任何页面。
   'bookmark',
+  // 阅读清单同样是 profile 级数据，不读写任何页面。
+  'reading-list',
   // diagnose 是只读控制面：不进页面 FIFO，也不绑定/自动认领任何标签页。
   'diagnose',
 ] as const

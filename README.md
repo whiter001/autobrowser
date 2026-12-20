@@ -197,6 +197,8 @@ autobrowser --engine firefox open https://example.com
 
 收藏夹管理（Chromium 扩展）用 `bookmark` 命令组：`bookmark list` 查看、`bookmark search <keyword>` 搜索、`bookmark add` / `bookmark update` / `bookmark delete` 增改删，`bookmark folders` 列出文件夹 id。收藏夹是浏览器 profile 级数据，不依赖标签页。该能力需要扩展的 bookmarks 权限，升级后第一次用要在 chrome://extensions 重载扩展并接受新权限。
 
+阅读清单管理（Chromium 扩展，Chrome 120+）用 `reading-list` 命令组：`reading-list list` / `reading-list search <keyword>` 查看与搜索、`reading-list get <url>` 查看单条、`reading-list add` / `reading-list update` / `reading-list remove` 增改删，`--read` / `--unread` 过滤或设置已读状态（两者互斥）。阅读清单是浏览器 profile 级数据，不依赖标签页；条目以完整 URL（含 query 与 hash）唯一标识，没有数字 id。该能力需要扩展的 readingList 权限，升级后第一次用要在 chrome://extensions 重载扩展并接受新权限。
+
 ## 开发与验证
 
 ```bash

@@ -7,6 +7,7 @@ import type { createMediaDomain } from './media.js'
 import type { createNetworkDomain } from './network.js'
 import type { createPageInputDomain } from './page-input.js'
 import type { createPageObserveDomain } from './page-observe.js'
+import type { createReadingListDomain } from './reading-list.js'
 import type { createSessionDomain } from './session.js'
 import type { createTracingDomain } from './tracing.js'
 import type { createVideoDomain } from './video.js'
@@ -24,6 +25,7 @@ export type TracingDomain = ReturnType<typeof createTracingDomain>
 export type VideoDomain = ReturnType<typeof createVideoDomain>
 export type WebMcpDomain = ReturnType<typeof createWebMcpDomain>
 export type BookmarksDomain = ReturnType<typeof createBookmarksDomain>
+export type ReadingListDomain = ReturnType<typeof createReadingListDomain>
 
 /** 命令路由与命令处理器共用的领域依赖；两边只在此基础上追加各自独有的字段。 */
 export interface CommandDomainDependencies {
@@ -36,6 +38,7 @@ export interface CommandDomainDependencies {
   mediaDomain: MediaDomain
   initScripts: InitScriptDomain
   bookmarks: BookmarksDomain
+  readingList: ReadingListDomain
   getTargetTab: GetTargetTab
   sendDebuggerCommand: SendDebuggerCommand
 }

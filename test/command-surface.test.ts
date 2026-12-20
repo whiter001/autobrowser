@@ -154,6 +154,14 @@ describe('cli argument parsing matches the command spec', () => {
     { argv: ['network', 'requests'], command: 'network' },
     { argv: ['bookmark', 'search', 'hello'], command: 'bookmark' },
     { argv: ['bookmark', 'add', 'https://example.com'], command: 'bookmark' },
+    { argv: ['reading-list'], command: 'reading-list' },
+    { argv: ['reading-list', 'search', 'hello'], command: 'reading-list' },
+    { argv: ['reading-list', 'add', 'https://example.com', '--read'], command: 'reading-list' },
+    {
+      argv: ['reading-list', 'update', 'https://example.com', '--title', 't'],
+      command: 'reading-list',
+    },
+    { argv: ['reading-list', 'remove', 'https://example.com'], command: 'reading-list' },
   ]
 
   for (const { argv, command } of PARSER_BACKED_COMMANDS) {
@@ -186,6 +194,7 @@ describe('command catalog queue and auto-snapshot capabilities', () => {
     'target',
     'command',
     'bookmark',
+    'reading-list',
     'diagnose',
   ]
   // 与 router 原清单一致：成功后可按 auto-snapshot 设置自动附加页面快照。
