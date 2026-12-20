@@ -5,6 +5,40 @@ import { createExtensionState } from '../extension/background/state.js'
 import type { SendDebuggerCommand } from '../extension/background/types.js'
 import { stub, stubDebuggerCommand, stubTab } from './test-doubles.js'
 
+function createScopedRouteHarness(
+  failMethods: string[] = [],
+  playwrightOwnedTabs: Set<number> = new Set(),
+) {
+  const state = createExtensionState(57978)
+  state.targeting.attachedTabs.add(1)
+  state.targeting.attachedTabs.add(2)
+  state.targeting.attachedTabs.add(3)
+  const cdpCalls: Array<{
+    tabId: number
+    method: string
+    params?: Record<string, unknown> | undefined
+  }> = []
+  const failing = new Set(failMethods)
+  const send = async <TResult = unknown>(
+    tabId: number,
+    method: string,
+    params?: Record<string, unknown>,
+  ): Promise<TResult> => {
+    cdpCalls.push({ tabId, method, params })
+    if (failing.has(method)) throw new Error(`${method} rejected on tab ${tabId}`)
+    return {} as TResult
+  }
+  const network = createNetworkDomain({
+    state,
+    getTargetTab: async (input) =>
+      stubTab(typeof input === 'number' ? input : Number(String(input).replace(/^t/, '')) || 1),
+    sendRawDebuggerCommand: send,
+    sendDebuggerCommand: send,
+    isFetchControlledElsewhere: (tabId) => playwrightOwnedTabs.has(tabId),
+  })
+  return { network, cdpCalls, failing, state, playwrightOwnedTabs }
+}
+
 describe('network domain routes', () => {
   function createRouteHarness() {
     const state = createExtensionState(57978)
@@ -1684,4 +1718,200 @@ describe('network redirect hops', () => {
       expect(result.har.log.entries).toHaveLength(1)
     })
   }
+})
+
+describe('network route tab scoping and interception failure rollback', () => {
+  test('routes only enable Fetch and match on their target tab, and unroute leaves other tabs routes intact', async () => {
+    const { network, cdpCalls } = createScopedRouteHarness()
+
+    const { route } = await network.routeRequest(1, '/api/user', { body: { from: 'tab1' } })
+    expect(route.tabId).toBe(1)
+    const enableCalls = cdpCalls.filter((call) => call.method === 'Fetch.enable')
+    expect(enableCalls.map((call) => call.tabId)).toEqual([1])
+    expect(cdpCalls.some((call) => call.method === 'Fetch.disable' && call.tabId === 2)).toBe(true)
+
+    // tab 2 上同名 URL 不被 tab 1 的 route mock，只放行
+    await network.handleRequestPaused(2, {
+      requestId: 'req-tab2',
+      request: { url: 'https://example.com/api/user', method: 'GET', headers: {} },
+    })
+    expect(
+      cdpCalls.some(
+        (call) => call.method === 'Fetch.fulfillRequest' && call.params?.requestId === 'req-tab2',
+      ),
+    ).toBe(false)
+    // 非匹配 tab 的请求必须真正放行，而不只是“没有 mock”
+    expect(
+      cdpCalls.some(
+        (call) => call.method === 'Fetch.continueRequest' && call.params?.requestId === 'req-tab2',
+      ),
+    ).toBe(true)
+
+    // 即便 Fetch 曾在 tab 2 上开着，路由匹配也只按所属 tab 生效
+    await network.routeRequest(2, '/api/shared', { abort: true })
+    await network.handleRequestPaused(1, {
+      requestId: 'req-tab1-other',
+      request: { url: 'https://example.com/api/shared', method: 'GET', headers: {} },
+    })
+    expect(
+      cdpCalls.some(
+        (call) =>
+          call.method === 'Fetch.failRequest' && call.params?.requestId === 'req-tab1-other',
+      ),
+    ).toBe(false)
+
+    // unroute 省略 url 只清当前目标 tab（tab 1）的路由，保留 tab 2 的规则
+    await network.unrouteRequest(1, '')
+    const remaining = network.listRoutes().routes as Array<{ tabId?: number; pattern: string }>
+    expect(remaining).toHaveLength(1)
+    expect(remaining[0]).toMatchObject({ tabId: 2, pattern: '/api/shared' })
+
+    // tab 2 的 route 移除后，tab 2 关闭 Fetch，tab 1 本来就不含全局路由也不再开
+    await network.unrouteRequest(2, '')
+    expect(network.listRoutes().routes).toHaveLength(0)
+  })
+
+  test('Fetch.enable failure rejects routeRequest and rolls back the route list', async () => {
+    const { network } = createScopedRouteHarness(['Fetch.enable'])
+
+    await expect(
+      network.routeRequest(1, '/api/user', { body: { ok: true } }),
+    ).rejects.toMatchObject({
+      code: 'NETWORK_INTERCEPTION_REFRESH_FAILED',
+      retryable: true,
+      details: { failures: [{ tabId: 1 }] },
+    })
+    expect(network.listRoutes().routes).toHaveLength(0)
+  })
+
+  test('Fetch.disable failure on unroute restores the removed routes', async () => {
+    const { network, failing } = createScopedRouteHarness()
+    await network.routeRequest(1, '/api/user', { abort: true })
+
+    failing.add('Fetch.disable')
+    await expect(network.unrouteRequest(1, '/api/user')).rejects.toMatchObject({
+      code: 'NETWORK_INTERCEPTION_REFRESH_FAILED',
+    })
+    expect(network.listRoutes().routes).toHaveLength(1)
+  })
+})
+
+describe('network route isolation from Playwright Fetch domain and rollback races', () => {
+  test('never sends Fetch.enable or Fetch.disable to Playwright-owned tabs during route/unroute on other tabs', async () => {
+    const owned = new Set([2])
+    const { network, cdpCalls, state } = createScopedRouteHarness([], owned)
+    // 独占 tab 在 run 之前已有 route：也不能被后续其它 tab 的 route 操作发 Fetch.enable
+    await network.routeRequest(1, '/api/base', { abort: true })
+    await network.routeRequest(2, '/api/preexisting', { abort: true })
+    cdpCalls.length = 0
+
+    await network.routeRequest(1, '/api/user', { body: { ok: true } })
+    await network.unrouteRequest(1, '')
+    // 直接对独占 tab 自己下 route 也不去改它正被 Playwright 管理的 Fetch 域开关
+    await network.routeRequest(2, '/api/direct', { body: { ok: true } })
+
+    expect(cdpCalls.filter((call) => call.tabId === 2 && call.method.startsWith('Fetch.'))).toEqual(
+      [],
+    )
+    expect(cdpCalls.some((call) => call.tabId === 3 && call.method === 'Fetch.disable')).toBe(true)
+    expect(state.targeting.attachedTabs.has(2)).toBe(true)
+  })
+
+  test('unrouteRequest with null tabId resolves the default target and never clears other tabs routes', async () => {
+    const { network } = createScopedRouteHarness()
+    await network.routeRequest(1, '/api/a', { abort: true })
+    await network.routeRequest(2, '/api/a', { abort: true })
+
+    // harness 的 getTargetTab(null) 返回默认目标 tab 1
+    await network.unrouteRequest(null, '')
+    const routes = network.listRoutes().routes as Array<{ tabId?: number }>
+    expect(routes.map((route) => route.tabId)).toEqual([2])
+
+    const noTargetNetwork = createNetworkDomain({
+      state: createExtensionState(57978),
+      getTargetTab: async () => {
+        throw new Error('no target tab available')
+      },
+      sendRawDebuggerCommand: async <TResult = unknown>() => ({}) as TResult,
+      sendDebuggerCommand: async <TResult = unknown>() => ({}) as TResult,
+    })
+    await expect(noTargetNetwork.unrouteRequest(null, '')).rejects.toThrow(
+      'no target tab available',
+    )
+  })
+
+  test('unroute rollback restores only removed routes and preserves concurrent additions on other tabs', async () => {
+    const state = createExtensionState(57978)
+    state.targeting.attachedTabs.add(1)
+    state.targeting.attachedTabs.add(2)
+    let blockTab1Disable = false
+    let releaseGate!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve
+    })
+    let enteredGate!: () => void
+    const gateEntered = new Promise<void>((resolve) => {
+      enteredGate = resolve
+    })
+
+    const send = async <TResult = unknown>(tabId: number, method: string): Promise<TResult> => {
+      if (method === 'Fetch.disable' && tabId === 1 && blockTab1Disable) {
+        blockTab1Disable = false
+        enteredGate()
+        await gate
+        throw new Error('Fetch.disable failed on tab 1')
+      }
+      return {} as TResult
+    }
+    const network = createNetworkDomain({
+      state,
+      getTargetTab: async (input) => stubTab(typeof input === 'number' ? input : 1),
+      sendRawDebuggerCommand: send,
+      sendDebuggerCommand: send,
+    })
+    await network.routeRequest(1, '/api/a', { abort: true })
+
+    blockTab1Disable = true
+    const pendingUnroute = network.unrouteRequest(1, '')
+    await gateEntered
+    // unroute 等待 Fetch.disable 期间，另一个 tab 并发生成了新规则
+    state.network.routes.push({
+      id: 'concurrent-tab2',
+      tabId: 2,
+      pattern: '/api/other',
+      abort: true,
+    })
+    releaseGate()
+
+    await expect(pendingUnroute).rejects.toMatchObject({
+      code: 'NETWORK_INTERCEPTION_REFRESH_FAILED',
+    })
+    const ids = network.listRoutes().routes.map((route) => route.id)
+    expect(ids).toHaveLength(2)
+    expect(network.listRoutes().routes).toContainEqual(
+      expect.objectContaining({ id: 'concurrent-tab2', tabId: 2 }),
+    )
+    expect(network.listRoutes().routes).toContainEqual(
+      expect.objectContaining({ tabId: 1, pattern: '/api/a' }),
+    )
+  })
+
+  test('handleRequestPaused fallback continues a request when handler setup throws', async () => {
+    const { network, cdpCalls } = createScopedRouteHarness()
+    await network.handleRequestPaused(1, {
+      requestId: 'req-boom',
+      request: {
+        get url(): string {
+          throw new Error('unexpected url getter failure')
+        },
+        method: 'GET',
+        headers: {},
+      },
+    })
+    expect(
+      cdpCalls.some(
+        (call) => call.method === 'Fetch.continueRequest' && call.params?.requestId === 'req-boom',
+      ),
+    ).toBe(true)
+  })
 })

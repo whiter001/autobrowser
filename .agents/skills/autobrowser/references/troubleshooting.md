@@ -41,7 +41,7 @@
 ## 网络 mock 的通配与复查
 
 - `network route <pattern>` 的 pattern 作用于完整 URL（scheme/host/path/query）：`**` 匹配任意字符（含 `/`），`*` 只在本段内、不跨 `/`，不含通配符时按 URL 子串匹配；fragment 不参与比较。所以 `**/queryAutoDeclareFailedList` 能命中 `http://localhost:5174/common-trade/a/b/queryAutoDeclareFailedList?x=1`，而 `*/queryAutoDeclareFailedList` 不会跨过 host 后的多级路径。
-- mock 是否生效不要只看页面：用 `network requests --filter <接口片段>` 找到该请求，再 `network request <rN>` 确认 `routeAction: mock` 且 `responseBody` 是 mock 内容。没有命中先 `network route list` 核对已注册 pattern，不要先怀疑前端。
+- mock 是否生效不要只看页面：用 `network requests --filter <接口片段>` 找到该请求，再 `network request <rN>` 确认 `routeAction: mock` 且 `responseBody` 是 mock 内容。没有命中先 `network route list` 核对已注册 pattern 和归属 `tabId`（route 只作用于目标 tab，请确认当前 `--tab` 与规则的 `tabId` 一致），不要先怀疑前端。
 - 页面可能缓存旧响应，单纯 `reload` 不一定重新发请求：切到别的 hash 路由再切回（或重新挂载组件），然后 `network requests --sort newest` 复查是否出现新请求；必要时 `network unroute` 后重新 `network route`。
 
 ## 启动器、PATH 与 npm 安装

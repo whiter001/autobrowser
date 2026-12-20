@@ -68,5 +68,9 @@ export function isWorkspaceReadonlyCommand(
   if (!READONLY_COMMANDS.has(command)) return false
   if (command === 'actions') return args.action !== 'clear'
   if (command === 'media') return args.resolve !== true
+  // wait --fn 在页面里用 Function(...) 求值任意表达式，等价于 eval，不能借只读名称执行脚本
+  if (command === 'wait') {
+    return args.type !== 'fn' && (args.fn === undefined || args.fn === null || args.fn === '')
+  }
   return true
 }

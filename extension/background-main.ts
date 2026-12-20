@@ -57,10 +57,17 @@ const tabSessions = createTabSessionRegistry({
   state,
   attach: debuggerAttach,
   detach: debuggerDetach,
+  isTargetAttached: async (tabId) =>
+    (await chrome.debugger.getTargets()).some(
+      (target) => target.tabId === tabId && target.attached === true,
+    ),
   clearFrameContext: (tabId) => frameContext.clearTab(tabId),
   onAttached: async (tabId) => {
     await enableDebuggerDomains(tabId)
-    await network.refreshInterceptors(tabId)
+    // attach 已成功，route 刷新失败不反向判 attach 失败；显式 route 命令会自己感知并回滚
+    await network.refreshInterceptors(tabId).catch((error: unknown) => {
+      console.warn('failed to refresh network interceptors on attach', tabId, error)
+    })
     await initScripts.replayForTab(tabId)
   },
 })
@@ -91,6 +98,7 @@ const network = createNetworkDomain({
   getTargetTab,
   sendRawDebuggerCommand,
   sendDebuggerCommand,
+  isFetchControlledElsewhere: (tabId) => playwrightCdp.ownsFetch(tabId),
 })
 
 const initScripts = createInitScriptDomain({
@@ -182,6 +190,8 @@ const playwrightCdp = createPlaywrightCdpBridge({
   sendDebuggerSessionCommand: async (target, method, params) =>
     await debuggerSendCommand<CDPResult>(target, method, params),
   refreshInterceptors: network.refreshInterceptors,
+  waitForTabCommandsIdle: (tabId, timeoutMs) =>
+    commandRouter.waitForTabCommandsIdle(tabId, timeoutMs),
 })
 
 const extensionControl = createExtensionControl({
@@ -224,6 +234,8 @@ const commandRouter = createCommandRouter({
   createTab: createManagedTab,
   commandQueueStorage: { get: storageLocalGet, set: storageLocalSet },
   sendDebuggerCommand,
+  isPageScriptActive: (tabId) => playwrightCdp.ownsTab(tabId),
+  listPageScriptActiveTabIds: () => playwrightCdp.listActiveTabIds(),
   tracing,
   video,
   webmcp,

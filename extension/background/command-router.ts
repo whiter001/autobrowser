@@ -5,6 +5,7 @@ import {
   resolveTabInput,
 } from './targeting.js'
 import { createCodedError } from './errors.js'
+import { tabsQuery } from './chrome.js'
 import { isAgentElementRef } from '../../src/core/agent-selectors.js'
 import { isRecord } from '../../src/core/record.js'
 import {
@@ -72,6 +73,10 @@ interface CommandRouterDependencies extends CommandDomainDependencies {
   listTabs: () => Promise<TabSummary[]>
   createTab?: (url: string) => Promise<chrome.tabs.Tab | undefined>
   commandQueueStorage?: CommandQueueStorage
+  /** Playwright run 独占桥接正在运行的 tab（扩展侧按真实 pin 目标判定，覆盖 workspace 隐式目标与 batch 步骤） */
+  isPageScriptActive?: (tabId: number) => boolean
+  /** 当前所有处于命令守卫独占中的 tabId（含 run 已 start 但尚未 attach 的 tab，供 script --global 等全局扇出判定） */
+  listPageScriptActiveTabIds?: () => number[]
 }
 
 interface CommandExecutionOptions {
@@ -162,6 +167,10 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     sendDebuggerCommand,
   } = dependencies
   const commandQueue = createCommandQueue({ storage: commandQueueStorage })
+  const isPageScriptActive = dependencies.isPageScriptActive ?? (() => false)
+  const listPageScriptActiveTabIds = dependencies.listPageScriptActiveTabIds
+  const activePageCommandCounts = new Map<number, number>()
+  const pageCommandIdleWaiters = new Map<number, Set<() => void>>()
   const workspaceManager = createWorkspaceManager({ state, getTargetTab, createTab, listTabs })
   const { handleBatchCommand } = createBatchCommandHandler(executeCommand)
   const { buildCommandMeta, attachCommandMeta } = createCommandMetaBuilder({ state, getTargetTab })
@@ -306,6 +315,159 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     if (tabId !== null) {
       const dialog = state.session.dialogs.get(tabId)
       if (dialog) throw createDialogBlockedError(dialog)
+    }
+  }
+
+  /**
+   * run 的排他锁不能只靠 relay TabRunLock：它拿不到 workspace 真实 pin 的 tab，也管不到 batch 的 skipQueue 步骤。
+   * 扩展这里按命令实际会操作的 tab 判定（含 close --all / workspace finish 的 fan-out 集合；status/command list 等控制面放行）。
+   * Playwright 自身的 CDP 操作走 cdp.control/cdp.command 桥接、不经 executeCommand，不会被这条守卫挡住。
+   */
+  async function assertNoActivePageScript(
+    command: string,
+    action: string,
+    args: CommandArgs,
+    tabTarget: TabInput,
+    options: { tabTargetable: boolean; networkControl: boolean; workspace: string | null },
+  ): Promise<number[]> {
+    let candidateTabIds: number[]
+    if (command === 'close' && args.all === true) {
+      // 与 command-handlers.ts 的 closeTabs 关闭集合对齐
+      if (options.workspace) {
+        candidateTabIds = Array.from(state.workspaces.attachments.values())
+          .filter(
+            (attachment) =>
+              attachment.workspaceId === options.workspace && attachment.mode === 'owned',
+          )
+          .map((attachment) => attachment.tabId)
+      } else {
+        try {
+          const tabs = await tabsQuery({ currentWindow: true })
+          candidateTabIds = tabs
+            .map((tab) => tab.id)
+            .filter((id): id is number => typeof id === 'number')
+        } catch {
+          // 测试/非完整 chrome 环境下退化为只查 pin 目标；真实 closeTabs 仍会自行处理 chrome API 异常
+          const fallback = resolveTabInput(state, tabTarget) ?? state.targeting.targetTabId
+          candidateTabIds = fallback === null ? [] : [fallback]
+        }
+      }
+    } else if (command === 'workspace' && action === 'finish') {
+      // finish 只关闭本 workspace 创建且无 keep 标记的 tab；集合里有正在跑 run 的候选页就拒绝收尾
+      if (!options.workspace) return []
+      candidateTabIds = Array.from(state.workspaces.attachments.values())
+        .filter(
+          (attachment) =>
+            attachment.workspaceId === options.workspace &&
+            attachment.origin === 'created' &&
+            !attachment.keep,
+        )
+        .map((attachment) => attachment.tabId)
+    } else if (command === 'script' && action === 'add' && args.global === true) {
+      // --global 注册到所有 attached tab 的新文档：run 脚本后续 goto/reload 会在独占页里执行它；
+      // 并上正在独占但尚未 attach 的 run tab，覆盖 start idle-wait 窗口
+      const attachedIds = state.targeting.attachedTabs
+        ? Array.from(state.targeting.attachedTabs)
+        : []
+      const runIds = listPageScriptActiveTabIds ? listPageScriptActiveTabIds() : []
+      candidateTabIds = Array.from(new Set([...attachedIds, ...runIds]))
+    } else if (
+      (options.tabTargetable || command === 'open' || command === 'tab.close') &&
+      !options.networkControl
+    ) {
+      const explicitResolved = resolveTabInput(state, tabTarget)
+      const resolved =
+        explicitResolved ??
+        (tabTarget === null || tabTarget === undefined || String(tabTarget).trim() === ''
+          ? state.targeting.targetTabId
+          : null)
+      if (resolved === null) return []
+      candidateTabIds = [resolved]
+    } else {
+      return []
+    }
+
+    const blockedIds = candidateTabIds.filter((id) => isPageScriptActive(id))
+    const firstBlockedId = blockedIds[0]
+    if (firstBlockedId === undefined) return candidateTabIds
+    throw createCodedError(
+      `a Playwright script is running exclusively on tab ${firstBlockedId}`,
+      'PAGE_SCRIPT_ACTIVE',
+      {
+        retryable: true,
+        suggestedAction:
+          'Wait for the Playwright script to finish, target another tab with --tab, or inspect the page before retrying.',
+        details: {
+          tabId: firstBlockedId,
+          ...(blockedIds.length > 1 ? { tabIds: blockedIds } : {}),
+          command,
+        },
+      },
+    )
+  }
+
+  function beginPageCommandExecutions(tabIds: readonly number[]): () => void {
+    const uniqueTabIds = Array.from(new Set(tabIds))
+    for (const tabId of uniqueTabIds) {
+      activePageCommandCounts.set(tabId, (activePageCommandCounts.get(tabId) ?? 0) + 1)
+    }
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      for (const tabId of uniqueTabIds) {
+        const remaining = (activePageCommandCounts.get(tabId) ?? 1) - 1
+        if (remaining > 0) {
+          activePageCommandCounts.set(tabId, remaining)
+          continue
+        }
+        activePageCommandCounts.delete(tabId)
+        const waiters = pageCommandIdleWaiters.get(tabId)
+        if (!waiters) continue
+        pageCommandIdleWaiters.delete(tabId)
+        for (const resolve of waiters) resolve()
+      }
+    }
+  }
+
+  /** 供 Playwright bridge start 在接管 CDP 域前等待该 tab 当前在途的扩展页面命令收尾 */
+  async function waitForTabCommandsIdle(tabId: number, timeoutMs: number): Promise<void> {
+    const deadlineMs = Date.now() + timeoutMs
+    while (true) {
+      // 先跑一个宏任务节拍：batch 前一步骤结束与下一步骤同步进入执行计数之间不会插进 idle 判定
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      if (!activePageCommandCounts.has(tabId)) return
+      const remainingMs = deadlineMs - Date.now()
+      if (remainingMs <= 0) {
+        throw createCodedError(
+          `timed out waiting for running commands on tab ${tabId} before starting a Playwright script`,
+          'COMMAND_TIMEOUT',
+          {
+            retryable: true,
+            suggestedAction:
+              "Check running commands with 'command list', wait for them to finish or close the tab, then retry run.",
+            details: { tabId },
+          },
+        )
+      }
+      await new Promise<void>((resolve) => {
+        const waiters = pageCommandIdleWaiters.get(tabId) ?? new Set<() => void>()
+        const removeWaiter = () => {
+          waiters.delete(onIdle)
+          if (waiters.size === 0) pageCommandIdleWaiters.delete(tabId)
+        }
+        const timer = setTimeout(() => {
+          removeWaiter()
+          resolve()
+        }, remainingMs)
+        const onIdle = () => {
+          clearTimeout(timer)
+          removeWaiter()
+          resolve()
+        }
+        waiters.add(onIdle)
+        pageCommandIdleWaiters.set(tabId, waiters)
+      })
     }
   }
 
@@ -463,7 +625,15 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
         ? (pinnedTabId ?? legacyQueryTargetTabId)
         : legacyQueryTargetTabId
 
+      // 先做可能有 I/O 的对话框检查，再跑独占守卫并紧邻同步计数，消除 guard 通过后被 run 插队而漏计数的窗口
       await assertNoOpenDialog(command, tabId)
+      await assertNoActivePageScript(
+        command,
+        action,
+        args,
+        typeof pinnedTabId === 'number' ? pinnedTabId : tabId,
+        { tabTargetable, networkControl, workspace },
+      )
     } catch (error) {
       // 入队前的失败不会进 FIFO，必须单独留痕，否则 diagnose 查不到这条命令。
       recordCommandFailure(error, resolveCommandQueueKey(pinnedTabId ?? explicitTabTarget))
@@ -552,31 +722,47 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
       if (workspace && pinnedTabId !== null) {
         await workspaceManager.resolveCommandTab(workspace, command, args, pinnedTabId)
       }
+      // 排队等待期间可能刚启动了同 tab 的 run：先做完含 I/O 的对话框检查，再跑独占守卫
       await assertNoOpenDialog(command, tabId)
-      // 同 tab 的 snapshot/find 可能就在本命令排队等待期间更新了 ref 来源，必须此时再解析一次。
-      const routedFrameSelector = resolveCommandFrameSelector(pinnedTabId, args, frameSelector)
-      executedFrameSelector = routedFrameSelector
-      const effectiveScope: CommandRunScope = { ...scope, frameSelector: routedFrameSelector }
-      const executionFrame =
-        pinnedTabId === null
-          ? routedFrameSelector
-          : resolveEffectiveFrameSelector(state, { id: pinnedTabId }, routedFrameSelector) || 'top'
-
+      const guardCandidateTabIds = await assertNoActivePageScript(
+        command,
+        action,
+        args,
+        typeof pinnedTabId === 'number' ? pinnedTabId : tabId,
+        { tabTargetable, networkControl, workspace },
+      )
       const evalTabId = command === 'eval' ? pinnedTabId : null
       const terminateEval = () => {
         if (evalTabId !== null) {
           void sendDebuggerCommand(evalTabId, 'Runtime.terminateExecution', {}).catch(() => {})
         }
       }
-      if (evalTabId !== null && context?.signal) {
-        context.signal.addEventListener('abort', terminateEval, { once: true })
-      }
-      const stopLease =
-        workspace && pinnedTabId !== null
-          ? workspaceManager.startCommandLease(workspace, command, args, pinnedTabId)
-          : () => {}
+      let stopLease: () => void = () => {}
+      let releaseExecution: (() => void) | null = null
       let result: unknown
+      let routedFrameSelector: FrameSelector = frameSelector
+      let executionFrame: FrameSelector = frameSelector
       try {
+        // 放在 try 首行保证后续任何同步抛错都会走 finally 释放；到 begin 为止无任何语句可抛错且无 await，
+        // 从 guard 的同步检查到计数递增全在同一同步执行段内完成，WebSocket 的 start 宏任务插不进来。
+        releaseExecution = beginPageCommandExecutions(guardCandidateTabIds)
+        // 同 tab 的 snapshot/find 可能就在本命令排队等待期间更新了 ref 来源，必须此时再解析一次。
+        routedFrameSelector = resolveCommandFrameSelector(pinnedTabId, args, frameSelector)
+        executedFrameSelector = routedFrameSelector
+        const effectiveScope: CommandRunScope = { ...scope, frameSelector: routedFrameSelector }
+        executionFrame =
+          pinnedTabId === null
+            ? routedFrameSelector
+            : resolveEffectiveFrameSelector(state, { id: pinnedTabId }, routedFrameSelector) ||
+              'top'
+
+        if (evalTabId !== null && context?.signal) {
+          context.signal.addEventListener('abort', terminateEval, { once: true })
+        }
+        stopLease =
+          workspace && pinnedTabId !== null
+            ? workspaceManager.startCommandLease(workspace, command, args, pinnedTabId)
+            : () => {}
         result = await commandHandlers.handle({
           scope: effectiveScope,
           executionFrame,
@@ -595,6 +781,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
             await workspaceManager.attach(workspace, result.tabId)
         }
       } finally {
+        releaseExecution?.()
         stopLease()
         if (evalTabId !== null) context?.signal?.removeEventListener('abort', terminateEval)
       }
@@ -677,5 +864,5 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     return commandQueue.cancel(id)
   }
 
-  return { handleCommand, cancelCommand }
+  return { handleCommand, cancelCommand, waitForTabCommandsIdle }
 }

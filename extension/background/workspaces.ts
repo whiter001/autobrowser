@@ -96,8 +96,13 @@ export function createWorkspaceManager({
   createTab = async (url) => await tabsCreate({ url }),
   listTabs = async () => await tabsQuery({}),
   closeTabs = async (tabIds) => await tabsRemove(tabIds),
-  storageGet = storageLocalGet,
-  storageSet = storageLocalSet,
+  // 仅无 chrome.storage.local 的纯单测环境回退内存态；真实环境 API 存在时读写报错仍向上传播
+  storageGet = async (keys) =>
+    typeof chrome === 'undefined' || !chrome.storage?.local ? {} : await storageLocalGet(keys),
+  storageSet = async (items) => {
+    if (typeof chrome === 'undefined' || !chrome.storage?.local) return
+    await storageLocalSet(items)
+  },
   groupApi = createChromeWorkspaceGroupApi(),
   now = Date.now,
   leaseMs = DEFAULT_WORKSPACE_LEASE_MS,
@@ -107,6 +112,10 @@ export function createWorkspaceManager({
   let loadPromise: Promise<void> | null = null
   /** 自动认领只标记一次：由 command-router 在首次 resolve 后消费 */
   const autoAttachments = new Set<string>()
+  /** 只有成功读到 storage.local 后才允许写回，避免读取失败用空内存覆盖已有归属 */
+  let loaded = false
+  let lastRestoreError: string | null = null
+  let lastPersistError: string | null = null
   /** 串行化 storage 写，避免后台续租与生命周期操作并发写同一份状态 */
   let persistChain: Promise<void> = Promise.resolve()
 
@@ -138,10 +147,30 @@ export function createWorkspaceManager({
     }
   }
 
+  function persistenceDiagnostics() {
+    return { lastRestoreError, lastPersistError }
+  }
+
   function persist(): Promise<void> {
-    // 写入时再取快照：即便前面排队了多次续租，落盘的也是最新状态
+    if (!loaded) {
+      return Promise.reject(
+        workspaceError(
+          'WORKSPACE_STORAGE_UNAVAILABLE',
+          'refusing to persist workspace state before initial storage load succeeds',
+          'Retry the workspace command after storage.local loads; saved ownership on disk was not overwritten.',
+          { lastRestoreError },
+        ),
+      )
+    }
+    // 写入时再取快照：即便前面排队了多次续租，落盘的也是最新状态。
+    // 内存归属可能已提交，单次写失败只记诊断、下次成功自动清除（与命令队列持久化契约一致），不卡死后续写队列。
     const write = persistChain.then(async () => {
-      await storageSet({ [WORKSPACE_STORAGE_KEY]: serialize() }).catch(() => {})
+      try {
+        await storageSet({ [WORKSPACE_STORAGE_KEY]: serialize() })
+        lastPersistError = null
+      } catch (cause) {
+        lastPersistError = cause instanceof Error ? cause.message : String(cause)
+      }
     })
     persistChain = write
     return write
@@ -159,48 +188,69 @@ export function createWorkspaceManager({
   })
 
   async function ensureLoaded(): Promise<void> {
+    if (loaded) return
     if (!loadPromise) {
-      loadPromise = (async () => {
+      const pending = (async () => {
         const stored = await storageGet([WORKSPACE_STORAGE_KEY])
         const value = stored[WORKSPACE_STORAGE_KEY] as StoredWorkspaces | undefined
-        if (!value || typeof value !== 'object') return
-        for (const workspace of value.workspaces || []) {
-          if (
-            workspace &&
-            typeof workspace.id === 'string' &&
-            typeof workspace.createdAt === 'string' &&
-            typeof workspace.lastActiveAt === 'string'
-          ) {
-            state.workspaces.workspaces.set(workspace.id, {
-              ...workspace,
-              targetTabId: typeof workspace.targetTabId === 'number' ? workspace.targetTabId : null,
-            })
+        if (value && typeof value === 'object') {
+          for (const workspace of value.workspaces || []) {
+            if (
+              workspace &&
+              typeof workspace.id === 'string' &&
+              typeof workspace.createdAt === 'string' &&
+              typeof workspace.lastActiveAt === 'string'
+            ) {
+              state.workspaces.workspaces.set(workspace.id, {
+                ...workspace,
+                targetTabId:
+                  typeof workspace.targetTabId === 'number' ? workspace.targetTabId : null,
+              })
+            }
           }
-        }
-        for (const attachment of value.attachments || []) {
-          if (
-            attachment &&
-            typeof attachment.tabId === 'number' &&
-            typeof attachment.workspaceId === 'string' &&
-            state.workspaces.workspaces.has(attachment.workspaceId)
-          ) {
-            // 旧版本没有 origin/keep：来源无法证明一律按 attached，keep 按无标记，
-            // 这样 finish 永远不会把这些页面当成可自动关闭的临时页。
-            state.workspaces.attachments.set(attachment.tabId, {
-              ...attachment,
-              origin: attachment.origin === 'created' ? 'created' : 'attached',
-              keep:
-                attachment.keep === 'deliverable' || attachment.keep === 'handoff'
-                  ? attachment.keep
-                  : null,
-            })
+          for (const attachment of value.attachments || []) {
+            if (
+              attachment &&
+              typeof attachment.tabId === 'number' &&
+              typeof attachment.workspaceId === 'string' &&
+              state.workspaces.workspaces.has(attachment.workspaceId)
+            ) {
+              // 旧版本没有 origin/keep：来源无法证明一律按 attached，keep 按无标记，
+              // 这样 finish 永远不会把这些页面当成可自动关闭的临时页。
+              state.workspaces.attachments.set(attachment.tabId, {
+                ...attachment,
+                origin: attachment.origin === 'created' ? 'created' : 'attached',
+                keep:
+                  attachment.keep === 'deliverable' || attachment.keep === 'handoff'
+                    ? attachment.keep
+                    : null,
+              })
+            }
           }
+          // 恢复展示层开关与 group 缓存；旧 group 失效时下一次同步会重建
+          groupsController.restore(value.groups)
         }
-        // 恢复展示层开关与 group 缓存；旧 group 失效时下一次同步会重建
-        groupsController.restore(value.groups)
-      })().catch(() => {})
+        loaded = true
+        lastRestoreError = null
+      })().catch((cause: unknown) => {
+        lastRestoreError = cause instanceof Error ? cause.message : String(cause)
+        throw workspaceError(
+          'WORKSPACE_STORAGE_UNAVAILABLE',
+          `failed to load workspace state from storage.local: ${lastRestoreError}`,
+          'Retry the workspace command after storage.local recovers; saved ownership on disk was left untouched.',
+          { lastRestoreError },
+        )
+      })
+      loadPromise = pending
     }
-    await loadPromise
+    const current = loadPromise
+    try {
+      await current
+    } catch (error) {
+      // 失败不缓存空 Promise：下次调用重新尝试读取，loaded 仍为 false，期间 persist 拒绝写盘
+      if (loadPromise === current) loadPromise = null
+      throw error
+    }
   }
 
   async function pruneExpired(): Promise<boolean> {
@@ -260,7 +310,7 @@ export function createWorkspaceManager({
   /** 命令解析时的续租：内存立即生效，落盘转入后台串行队列，不能拖慢入队 */
   function renewLease(workspace: WorkspaceRecord, tabId?: number): void {
     applyTouch(workspace, tabId)
-    void persist()
+    void persist().catch(() => {})
   }
 
   function busyError(attachment: WorkspaceAttachment, tabId: number) {
@@ -749,7 +799,7 @@ export function createWorkspaceManager({
     )
     await touch(workspace)
     for (const attachment of tabs) await touch(workspace, attachment.tabId)
-    return { workspace, tabs }
+    return { workspace, tabs, persistence: persistenceDiagnostics() }
   }
 
   async function list(): Promise<Record<string, unknown>> {
@@ -762,6 +812,7 @@ export function createWorkspaceManager({
           .filter((attachment) => attachment.workspaceId === workspace.id)
           .map((attachment) => attachment.tabId),
       })),
+      persistence: persistenceDiagnostics(),
     }
   }
 

@@ -16,6 +16,7 @@ import { encodeBase64, stringifyNetworkBody, summarizeStoredBody } from './netwo
 import type { createBodyFetcher } from './network-body.js'
 import { getHarMaxBodyBytes } from './network-capture.js'
 import type { createHarCaptureController } from './network-capture.js'
+import { createCodedError } from './errors.js'
 import { getPageEpoch } from './targeting.js'
 
 export interface NetworkDebuggerSource {
@@ -189,8 +190,20 @@ function matchesNetworkRoute(pattern: string, url: string): boolean {
   return matcher.test(withoutFragment) || matcher.test(withoutQuery)
 }
 
-function findMatchingNetworkRoute(state: ExtensionState, url: string): NetworkRoute | null {
-  return state.network.routes.find((route) => matchesNetworkRoute(route.pattern, url)) || null
+function routeAppliesToTab(route: NetworkRoute, tabId: number): boolean {
+  return route.tabId === undefined || route.tabId === tabId
+}
+
+function findMatchingNetworkRoute(
+  state: ExtensionState,
+  tabId: number,
+  url: string,
+): NetworkRoute | null {
+  return (
+    state.network.routes.find(
+      (route) => routeAppliesToTab(route, tabId) && matchesNetworkRoute(route.pattern, url),
+    ) || null
+  )
 }
 
 /** 未被 requestWillBeSent 消费的拦截条目上限，防止只被 mock/abort 的请求长期堆积 */
@@ -217,6 +230,8 @@ export interface NetworkInterceptionDependencies {
   sendRawDebuggerCommand: SendDebuggerCommand
   captureController: ReturnType<typeof createHarCaptureController>
   bodyFetcher: ReturnType<typeof createBodyFetcher>
+  /** tab 的 Fetch 域当前由 Playwright run 桥接独占；route 刷新必须跳过这类 tab 的 Fetch.enable/disable */
+  isFetchControlledElsewhere?: (tabId: number) => boolean
 }
 
 export function createNetworkInterceptionController({
@@ -224,6 +239,7 @@ export function createNetworkInterceptionController({
   sendRawDebuggerCommand,
   captureController,
   bodyFetcher,
+  isFetchControlledElsewhere = () => false,
 }: NetworkInterceptionDependencies): {
   refreshInterceptors: (onlyTabId?: number) => Promise<void>
   handleRequestPaused: (tabId: number, params: unknown) => Promise<void>
@@ -311,19 +327,50 @@ export function createNetworkInterceptionController({
         : state.targeting.attachedTabs.has(onlyTabId)
           ? [onlyTabId]
           : []
-    await Promise.allSettled(
-      tabIds.map(async (tabId) => {
-        if (state.network.routes.length === 0) {
+    // Playwright run 桥接独占的 tab 由它自己管理 Fetch 域（extension 也不消费它的 requestPaused）；
+    // stop 时 bridge 已先把 runs 记录删掉，ownsTab 变回 false，因此 stop 恢复路由不受影响。
+    const refreshTabIds = tabIds.filter((tabId) => !isFetchControlledElsewhere(tabId))
+    const results = await Promise.allSettled(
+      refreshTabIds.map(async (tabId) => {
+        const hasRoutesForTab = state.network.routes.some((route) =>
+          routeAppliesToTab(route, tabId),
+        )
+        if (!hasRoutesForTab) {
           await sendRawDebuggerCommand(tabId, 'Fetch.disable', {})
           return
         }
 
+        // CDP urlPattern 的 glob 语义与 matchesNetworkRoute 的子串/** 语义不一一对应，
+        // 这里保持 '*' 交由 handleRequestPaused 精确匹配，但只对确有适用路由的 tab 开启 Fetch，
+        // 避免一条路由把全浏览器已 attach tab 的请求都拉进扩展暂停。
         await sendRawDebuggerCommand(tabId, 'Fetch.enable', {
           patterns: [{ urlPattern: '*' }],
           handleAuthRequests: false,
         })
       }),
     )
+    const failures: Array<{ tabId: number; error: string }> = []
+    results.forEach((result, index) => {
+      if (result.status !== 'rejected') return
+      const failedTabId = refreshTabIds[index]
+      if (failedTabId === undefined) return
+      failures.push({
+        tabId: failedTabId,
+        error: result.reason instanceof Error ? result.reason.message : String(result.reason),
+      })
+    })
+    if (failures.length > 0) {
+      throw createCodedError(
+        `failed to refresh network route interception on ${failures.length} tab(s)`,
+        'NETWORK_INTERCEPTION_REFRESH_FAILED',
+        {
+          retryable: true,
+          suggestedAction:
+            "Check debugger attachment with 'tab list' and 'status', then retry 'network route' or 'network unroute'.",
+          details: { failures },
+        },
+      )
+    }
   }
 
   async function handleRequestPaused(tabId: number, params: unknown): Promise<void> {
@@ -336,9 +383,11 @@ export function createNetworkInterceptionController({
     }
     const networkId =
       typeof payload.networkId === 'string' && payload.networkId ? payload.networkId : ''
+    // 任一终止动作（abort/fulfill/continue）已成功即置 true；外层异常兜底据此决定是否补发 continue 放行
+    let settled = false
 
     try {
-      const route = findMatchingNetworkRoute(state, String(request.url || ''))
+      const route = findMatchingNetworkRoute(state, tabId, String(request.url || ''))
       const requestId = networkId || fetchRequestId
       const key = createNetworkRequestKey(tabId, requestId)
       const requestBodySummary =
@@ -447,11 +496,13 @@ export function createNetworkInterceptionController({
             requestId: fetchRequestId,
             errorReason: 'Failed',
           })
+          settled = true
         } catch (error) {
           console.error('failed to abort network request', error)
           await sendRawDebuggerCommand(tabId, 'Fetch.continueRequest', {
             requestId: fetchRequestId,
           })
+          settled = true
         }
         return
       }
@@ -498,12 +549,14 @@ export function createNetworkInterceptionController({
               durationMs: 0,
             })
           }
+          settled = true
           return
         } catch (error) {
           console.error('failed to fulfill network request', error)
           await sendRawDebuggerCommand(tabId, 'Fetch.continueRequest', {
             requestId: fetchRequestId,
           })
+          settled = true
           return
         }
       }
@@ -522,12 +575,20 @@ export function createNetworkInterceptionController({
           requestId: fetchRequestId,
           headers,
         })
+        settled = true
         return
       }
 
       await sendRawDebuggerCommand(tabId, 'Fetch.continueRequest', { requestId: fetchRequestId })
+      settled = true
     } catch (error) {
       console.error('failed to process paused network request', error)
+      if (!settled) {
+        // 记录组装/路由匹配异常导致中断时尽力放行，避免请求永久停在 paused 状态
+        await sendRawDebuggerCommand(tabId, 'Fetch.continueRequest', {
+          requestId: fetchRequestId,
+        }).catch(() => {})
+      }
     }
   }
 

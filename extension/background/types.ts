@@ -40,6 +40,8 @@ interface LastDialogRecord {
 
 export interface NetworkRoute {
   id: string
+  /** 规则作用的目标 tab；缺省（历史/直接注入的规则）兼容按全局规则处理 */
+  tabId?: number
   pattern: string
   abort: boolean
   body?: unknown

@@ -236,7 +236,8 @@ export function createDebuggerEventBridge({
 
       if (method === 'Fetch.requestPaused') {
         const tabId = typeof source?.tabId === 'number' ? source.tabId : null
-        if (tabId !== null && !playwrightCdp?.ownsTab(tabId)) {
+        // 只有 start 完成 Fetch.disable 接管后（ownsFetch）才交给 Playwright；start 等待在途命令期间仍由扩展放行
+        if (tabId !== null && !playwrightCdp?.ownsFetch(tabId)) {
           void network.handleRequestPaused(tabId, params).catch((error) => {
             console.error('failed to handle paused network request', error)
           })

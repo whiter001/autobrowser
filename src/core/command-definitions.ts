@@ -1210,9 +1210,10 @@ export const HELP_ROOT: HelpNode = helpNode(
       [
         helpNode(
           'route',
-          '添加网络路由，或列出生效中的路由。',
+          '为当前目标标签页（--tab 或工作区目标）添加网络路由，或列出路由；规则只拦截作用 tab 的请求，不影响其它标签页/工作区。',
           'autobrowser network route <url> [--abort] [--body <json>|--body-file <path>] [--status <n>] [--content-type <mime>] [--header "Name: Value"]... [--remove-headers <a,b>]',
           [
+            '路由只作用于解析出的目标 tab（每条 route 带 tabId 字段）；若目标 tab 的 Fetch 拦截开启失败会报错并回滚，不会留下假生效规则。',
             '--abort  让匹配的请求失败',
             '--body <json>  模拟响应体（默认 200 + application/json）',
             '--body-file <path>  从 UTF-8 文件读取响应体 JSON（支持 BOM）；与 --body 互斥，大响应推荐用它，避免 Windows 命令行约 32KB 上限',
@@ -1224,14 +1225,14 @@ export const HELP_ROOT: HelpNode = helpNode(
           [
             helpNode(
               'list',
-              '列出生效中的网络路由。',
+              '列出全部网络路由（每条带 tabId 标明作用的目标 tab）。',
               'autobrowser network route list [--limit <n>] [--cursor <token>]',
             ),
           ],
         ),
         helpNode(
           'unroute',
-          '移除网络路由；省略 url 即移除全部路由。',
+          '移除作用于当前目标标签页的路由；省略 url 即移除该 tab 的路由，不影响其它标签页/工作区的路由。',
           'autobrowser network unroute [url]',
         ),
         helpNode(

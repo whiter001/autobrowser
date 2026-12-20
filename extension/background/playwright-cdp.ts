@@ -27,7 +27,12 @@ interface PlaywrightCdpDependencies {
     params?: CDPParams,
   ) => Promise<CDPResult>
   refreshInterceptors: (onlyTabId?: number) => Promise<void>
+  /** start 前等待该 tab 正在执行的扩展页面命令收尾；等待期间 runs 已登记，新命令由 PAGE_SCRIPT_ACTIVE 拦截 */
+  waitForTabCommandsIdle?: (tabId: number, timeoutMs: number) => Promise<void>
 }
+
+/** start 等待在途扩展命令收尾的上限，避免不可取消的页面操作把桥接永久卡在 start */
+const START_IDLE_WAIT_TIMEOUT_MS = 30_000
 
 /** 只桥接 Playwright 所需的最小 chrome.* 协议，旧命令仍走原 command router。 */
 export function createPlaywrightCdpBridge({
@@ -35,8 +40,11 @@ export function createPlaywrightCdpBridge({
   ensureDebuggerAttached,
   sendDebuggerSessionCommand,
   refreshInterceptors,
+  waitForTabCommandsIdle,
 }: PlaywrightCdpDependencies) {
   const runs = new Map<string, number>()
+  /** 已完成 start 接管（Fetch.disable 已下发）的 tab；在此之前 Fetch 事件仍归扩展处理，不能交给尚未就绪的 Playwright */
+  const fetchOwnedTabs = new Set<number>()
 
   function respond(
     socket: WebSocket,
@@ -76,12 +84,27 @@ export function createPlaywrightCdpBridge({
           }
           runs.set(runId, tabId)
           try {
+            if (waitForTabCommandsIdle) {
+              await waitForTabCommandsIdle(tabId, START_IDLE_WAIT_TIMEOUT_MS)
+            }
+            // 等待期间 socket 断开触发 clear() 清掉 runs 时不再接管 CDP 域
+            if (runs.get(runId) !== tabId) {
+              throw new Error('Playwright bridge closed while waiting for tab commands to finish')
+            }
             // 旧功能已提前启用 Runtime；重置订阅让 Playwright enable 时重放主世界上下文。
             await sendDebuggerSessionCommand({ tabId }, 'Runtime.disable', {})
             // 独占期间旧 route 不再与 Playwright 同时消费 Fetch.requestPaused；stop 时恢复。
+            // Fetch.disable 下发后才接管 Fetch 事件归属：idle wait 期间扩展仍正常处理 paused 请求。
             await sendDebuggerSessionCommand({ tabId }, 'Fetch.disable', {})
+            if (runs.get(runId) !== tabId) {
+              throw new Error('Playwright bridge closed during CDP domain takeover')
+            }
+            fetchOwnedTabs.add(tabId)
           } catch (error) {
             runs.delete(runId)
+            fetchOwnedTabs.delete(tabId)
+            // 若失败发生在 Fetch.disable 之后，尽力把旧 route 的 Fetch 状态恢复回来
+            await refreshInterceptors(tabId).catch(() => {})
             throw error
           }
           respond(socket, message, true, { tabId })
@@ -90,6 +113,7 @@ export function createPlaywrightCdpBridge({
         if (message.action === 'stop') {
           const tabId = runs.get(runId)
           const removed = runs.delete(runId)
+          if (tabId !== undefined) fetchOwnedTabs.delete(tabId)
           // page.route 依赖存活的 Playwright 客户端；只恢复当前 tab，避免打断其它并行 run。
           if (removed && tabId !== undefined) await refreshInterceptors(tabId)
           respond(socket, message, true, { stopped: removed })
@@ -158,22 +182,46 @@ export function createPlaywrightCdpBridge({
   }
 
   function handleDebuggerDetach(source: CDPDebuggee): void {
+    const endedRunIds: string[] = []
     for (const [runId, tabId] of runs) {
-      if (tabId === source.tabId) sendEvent(runId, 'chrome.debugger.onDetach', [source, 'canceled'])
+      if (tabId === source.tabId) {
+        sendEvent(runId, 'chrome.debugger.onDetach', [source, 'canceled'])
+        endedRunIds.push(runId)
+      }
     }
+    // debugger 已断开则桥接不再存活，立即释放独占标记，避免 run 收尾期间挡住页面恢复命令
+    for (const runId of endedRunIds) runs.delete(runId)
+    if (source.tabId !== undefined) fetchOwnedTabs.delete(source.tabId)
   }
 
   function handleTabRemoved(tabId: number): void {
+    const endedRunIds: string[] = []
     for (const [runId, candidate] of runs) {
-      if (candidate === tabId) sendEvent(runId, 'chrome.tabs.onRemoved', [tabId, {}])
+      if (candidate === tabId) {
+        sendEvent(runId, 'chrome.tabs.onRemoved', [tabId, {}])
+        endedRunIds.push(runId)
+      }
     }
+    for (const runId of endedRunIds) runs.delete(runId)
+    fetchOwnedTabs.delete(tabId)
   }
 
+  /** 命令守卫独占（含 start idle wait 阶段） */
   function ownsTab(tabId: number): boolean {
     return [...runs.values()].includes(tabId)
   }
 
+  /** Fetch 域事件归属：只有 start 完成 Fetch.disable 接管后才为 true */
+  function ownsFetch(tabId: number): boolean {
+    return fetchOwnedTabs.has(tabId)
+  }
+
+  function listActiveTabIds(): number[] {
+    return Array.from(new Set(runs.values()))
+  }
+
   function clear(): void {
+    fetchOwnedTabs.clear()
     if (!runs.size) return
     runs.clear()
     void refreshInterceptors().catch(() => {})
@@ -185,6 +233,8 @@ export function createPlaywrightCdpBridge({
     handleDebuggerDetach,
     handleTabRemoved,
     ownsTab,
+    ownsFetch,
+    listActiveTabIds,
     clear,
   }
 }

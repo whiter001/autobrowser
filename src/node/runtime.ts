@@ -805,7 +805,16 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
   ): Promise<unknown> {
     if (command === 'run') return await dispatchPlaywrightRun(args)
     const tracksTab = commandSupportsTabTarget(command) || command === 'tab.close'
-    const release = tabRunLock.beginCommand(tracksTab ? resolveCommandTabId(args) : null)
+    // workspace 隐式目标由扩展 resolveCommandTab 决定，relay 只能用全局 targetTabId 猜：
+    // 猜错会误挡或漏挡；交给扩展在 pin 到真实 tab 后按 PAGE_SCRIPT_ACTIVE 拦截。
+    const workspaceImplicitTarget =
+      typeof args.workspace === 'string' &&
+      args.workspace.trim() !== '' &&
+      args.tabId === undefined &&
+      args.handle === undefined
+    const release = tabRunLock.beginCommand(
+      tracksTab && !workspaceImplicitTarget ? resolveCommandTabId(args) : null,
+    )
     const startedAt = Date.now()
     try {
       try {

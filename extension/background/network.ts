@@ -28,6 +28,8 @@ interface NetworkDomainDependencies {
   sendDebuggerCommand: SendDebuggerCommand
   storageLocalGet?: (key: string) => Promise<Record<string, unknown>>
   storageLocalSet?: (items: Record<string, unknown>) => Promise<void>
+  /** tab 的 Fetch 域由其他消费者（如 Playwright run）独占时跳过刷新 */
+  isFetchControlledElsewhere?: (tabId: number) => boolean
 }
 
 interface NetworkRouteOptions extends MockResponseOptions {
@@ -49,6 +51,7 @@ export function createNetworkDomain({
   sendDebuggerCommand,
   storageLocalGet = storageLocalGetOrEmpty,
   storageLocalSet = storageLocalSetIfAvailable,
+  isFetchControlledElsewhere,
 }: NetworkDomainDependencies) {
   const captureController = createHarCaptureController({ state, storageLocalGet, storageLocalSet })
 
@@ -79,6 +82,7 @@ export function createNetworkDomain({
     sendRawDebuggerCommand,
     captureController,
     bodyFetcher,
+    ...(isFetchControlledElsewhere ? { isFetchControlledElsewhere } : {}),
   })
   const harLifecycle = createHarLifecycleController({
     state,
@@ -97,6 +101,7 @@ export function createNetworkDomain({
     await sendDebuggerCommand(tab.id, 'Network.enable', {})
     const route: NetworkRoute = {
       id: createNetworkRouteId(),
+      tabId: tab.id,
       pattern: String(url || '').trim(),
       abort: Boolean(options.abort),
       body: options.body === undefined ? undefined : options.body,
@@ -116,7 +121,14 @@ export function createNetworkDomain({
     }
 
     state.network.routes.push(route)
-    await interception.refreshInterceptors()
+    try {
+      await interception.refreshInterceptors()
+    } catch (error) {
+      // Fetch.enable 失败时规则并未生效，回滚内存新增，避免 route list 里留下假生效规则
+      state.network.routes = state.network.routes.filter((item) => item.id !== route.id)
+      await interception.refreshInterceptors().catch(() => {})
+      throw error
+    }
 
     return {
       route,
@@ -137,17 +149,34 @@ export function createNetworkDomain({
   }
 
   async function unrouteRequest(tabId: TabInput, url: string): Promise<{ routes: NetworkRoute[] }> {
-    if (tabId !== null && tabId !== undefined) {
-      await getTargetTab(tabId)
-    }
+    // 与 routeRequest 一致：tabId 为空时也先解析当前默认目标；解析不出目标则报错，绝不退化成清空全部 tab 的路由
+    const resolvedTabId = (await getTargetTab(tabId)).id
+    // 只移除作用于本 tab 的路由（含兼容全局路由），不能连带删掉其它 tab/workspace 同名规则
+    const inScope = (route: NetworkRoute): boolean =>
+      route.tabId === undefined || route.tabId === resolvedTabId
+    const previousRoutes = state.network.routes
+    const removed: Array<{ route: NetworkRoute; index: number }> = []
+    const nextRoutes = previousRoutes.filter((route, index) => {
+      const remove = url ? inScope(route) && route.pattern === String(url) : inScope(route)
+      if (remove) removed.push({ route, index })
+      return !remove
+    })
+    state.network.routes = nextRoutes
 
-    if (url) {
-      state.network.routes = state.network.routes.filter((route) => route.pattern !== String(url))
-    } else {
-      state.network.routes = []
+    try {
+      await interception.refreshInterceptors()
+    } catch (error) {
+      // 差量补回本次删掉的规则：不回退整个旧数组，避免覆盖并发期间其它 tab 新加的路由
+      const restored = [...state.network.routes]
+      const currentIds = new Set(restored.map((route) => route.id))
+      for (const { route, index } of removed) {
+        if (currentIds.has(route.id)) continue
+        restored.splice(Math.min(index, restored.length), 0, route)
+      }
+      state.network.routes = restored
+      await interception.refreshInterceptors().catch(() => {})
+      throw error
     }
-
-    await interception.refreshInterceptors()
 
     return {
       routes: state.network.routes,

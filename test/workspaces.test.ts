@@ -193,6 +193,52 @@ describe('workspace target isolation', () => {
     expect(evalCalls).toHaveLength(0)
   })
 
+  test('readonly attachments reject wait fn expressions including inside batch steps', async () => {
+    const { router, waitTimeoutCalls } = createMinimalRouter({
+      getTargetTab: async (input) => ({ id: tabIdFromInput(input) }),
+      listTabs: async () => [{ id: 1, handle: 't1', title: 'A', url: 'https://a.example' }],
+    })
+    await router.handleCommand({
+      command: 'tab.attach',
+      args: { workspace: 'ai-a', handle: 't1', readonly: true },
+    })
+
+    await expect(
+      router.handleCommand({
+        command: 'wait',
+        args: { workspace: 'ai-a', type: 'fn', fn: 'location.reload()' },
+      }),
+    ).rejects.toMatchObject({ code: 'WORKSPACE_READONLY' })
+    await expect(
+      router.handleCommand({
+        command: 'wait',
+        args: { workspace: 'ai-a', fn: 'document.body.remove()' },
+      }),
+    ).rejects.toMatchObject({ code: 'WORKSPACE_READONLY' })
+
+    await expect(
+      router.handleCommand({
+        command: 'batch',
+        args: {
+          workspace: 'ai-a',
+          steps: [{ command: 'wait', args: { fn: 'fetch("/write", {method:"POST"})' } }],
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: 'BATCH_STEP_FAILED',
+      details: {
+        failedStep: { response: { ok: false, error: { code: 'WORKSPACE_READONLY' } } },
+      },
+    })
+
+    // 纯时长等待不执行页面脚本，只读模式仍允许
+    await router.handleCommand({
+      command: 'wait',
+      args: { workspace: 'ai-a', type: 'time', ms: 20 },
+    })
+    expect(waitTimeoutCalls).toEqual([20])
+  })
+
   test('batch steps inherit the workspace and cannot bypass ownership with an explicit tab', async () => {
     const { router, snapshotCalls } = routerWithTabs()
     await router.handleCommand({
@@ -578,5 +624,125 @@ describe('attach tail tasks are bounded', () => {
       attached: true,
       warnings: expect.arrayContaining(['group sync timed out; attachment kept in memory']),
     })
+  })
+})
+
+describe('workspace storage persistence resilience', () => {
+  test('a failed storage read rejects commands, never overwrites disk and retries on the next call', async () => {
+    const storage = new Map<string, unknown>()
+    const baseDeps = {
+      getTargetTab: async (input: TabInput) => stubTab(tabIdFromInput(input)),
+      storageSet: async (items: Record<string, unknown>) => {
+        for (const [key, value] of Object.entries(items)) storage.set(key, value)
+      },
+    }
+    const seed = createWorkspaceManager({
+      state: createExtensionState(1),
+      ...baseDeps,
+      storageGet: async () => ({}),
+    })
+    await seed.attach('saved-ws', 5)
+    const before = storage.get('autobrowser.workspaces.v1')
+
+    let failReads = true
+    let writes = 0
+    const manager = createWorkspaceManager({
+      state: createExtensionState(1),
+      ...baseDeps,
+      storageGet: async () => {
+        if (failReads) throw new Error('storage.local transient read failure')
+        return { 'autobrowser.workspaces.v1': before }
+      },
+      storageSet: async (items: Record<string, unknown>) => {
+        writes += 1
+        await baseDeps.storageSet(items)
+      },
+    })
+
+    await expect(manager.list()).rejects.toMatchObject({
+      code: 'WORKSPACE_STORAGE_UNAVAILABLE',
+      retryable: true,
+    })
+    await expect(manager.attach('other-ws', 6)).rejects.toMatchObject({
+      code: 'WORKSPACE_STORAGE_UNAVAILABLE',
+    })
+    expect(writes).toBe(0)
+    expect(storage.get('autobrowser.workspaces.v1')).toBe(before)
+
+    failReads = false
+    const recovered = (await manager.list()) as {
+      workspaces: Array<{ id: string }>
+      persistence: { lastRestoreError: string | null; lastPersistError: string | null }
+    }
+    expect(recovered.workspaces.map((workspace) => workspace.id)).toContain('saved-ws')
+    expect(recovered.persistence.lastRestoreError).toBeNull()
+  })
+
+  test('records post-load write failures in persistence diagnostics and clears them after recovery', async () => {
+    let failWrites = false
+    const manager = createWorkspaceManager({
+      state: createExtensionState(1),
+      getTargetTab: async (input) => stubTab(tabIdFromInput(input)),
+      storageGet: async () => ({}),
+      storageSet: async () => {
+        if (failWrites) throw new Error('storage quota exceeded')
+      },
+    })
+    await manager.attach('ai-a', 1)
+
+    failWrites = true
+    const stillAttached = await manager.attach('ai-a', 1)
+    expect(stillAttached).toMatchObject({ attached: true })
+    const duringFailure = (await manager.current('ai-a')) as {
+      persistence: { lastPersistError: string | null }
+    }
+    expect(duringFailure.persistence.lastPersistError).toContain('storage quota exceeded')
+
+    failWrites = false
+    const afterRecovery = (await manager.current('ai-a')) as {
+      persistence: { lastPersistError: string | null }
+    }
+    expect(afterRecovery.persistence.lastPersistError).toBeNull()
+  })
+})
+
+describe('workspace implicit targets and Playwright exclusive guard', () => {
+  test('guard checks the workspace pinned tab rather than the global targetTabId', async () => {
+    const activeTabs = new Set<number>()
+    const { router, state, clickCalls } = createMinimalRouter({
+      getTargetTab: async (input) => ({ id: tabIdFromInput(input) }),
+      listTabs: async () => [
+        { id: 1, handle: 't1', title: 'A', url: 'https://a.example', active: false },
+        { id: 2, handle: 't2', title: 'B', url: 'https://b.example', active: true },
+      ],
+      isPageScriptActive: (tabId) => activeTabs.has(tabId),
+    })
+    await router.handleCommand({
+      command: 'tab.attach',
+      args: { workspace: 'ai-a', handle: 't1' },
+    })
+    // 全局 targetTabId 是 2，工作区 pin 的 tab 是 1
+    state.targeting.targetTabId = 2
+
+    activeTabs.add(2)
+    await router.handleCommand({
+      command: 'click',
+      args: { workspace: 'ai-a', selector: '#on-workspace-tab' },
+    })
+    expect(clickCalls).toHaveLength(1)
+    expect(clickCalls[0]).toMatchObject({ tabId: 1 })
+
+    activeTabs.add(1)
+    await expect(
+      router.handleCommand({
+        command: 'click',
+        args: { workspace: 'ai-a', selector: '#blocked' },
+      }),
+    ).rejects.toMatchObject({
+      code: 'PAGE_SCRIPT_ACTIVE',
+      retryable: true,
+      details: { tabId: 1 },
+    })
+    expect(clickCalls).toHaveLength(1)
   })
 })

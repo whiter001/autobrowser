@@ -132,6 +132,8 @@ export function createMinimalRouter(overrides?: {
     get: (keys: string[]) => Promise<Record<string, unknown>>
     set: (items: Record<string, unknown>) => Promise<void>
   }
+  isPageScriptActive?: (tabId: number) => boolean
+  listPageScriptActiveTabIds?: () => number[]
 }) {
   const cdpCalls: Array<{
     tabId: number
@@ -183,6 +185,7 @@ export function createMinimalRouter(overrides?: {
   const state = stub<ExtensionState>({
     targeting: stub<ExtensionState['targeting']>({
       targetTabId: null as number | null,
+      attachedTabs: new Set<number>(),
       tabIdsByHandle: new Map<string, number>(),
       tabHandles: new Map<number, string>(),
       selectedFrames: new Map<number, string>(),
@@ -472,6 +475,7 @@ export function createMinimalRouter(overrides?: {
         getRequestDetail: overrides?.getRequestDetail ?? (() => ({})),
         startHar: async () => undefined,
         stopHar: overrides?.stopHar ?? (() => undefined),
+        getHarStatus: async () => ({ recording: false }),
       }),
       downloads: stubDomain<DownloadsDomain>({
         listDownloads: (...args: unknown[]) => {
@@ -590,6 +594,12 @@ export function createMinimalRouter(overrides?: {
       ...(overrides?.commandQueueStorage
         ? { commandQueueStorage: overrides.commandQueueStorage }
         : {}),
+      ...(overrides?.isPageScriptActive
+        ? { isPageScriptActive: overrides.isPageScriptActive }
+        : {}),
+      ...(overrides?.listPageScriptActiveTabIds
+        ? { listPageScriptActiveTabIds: overrides.listPageScriptActiveTabIds }
+        : {}),
       sendDebuggerCommand: stub<SendDebuggerCommand>(
         async (tabId: number, method: string, params?: Record<string, unknown>) => {
           cdpCalls.push({ tabId, method, params })
@@ -631,6 +641,205 @@ export function createMinimalRouter(overrides?: {
     extensionEnabledCalls,
   }
 }
+
+describe('command router Playwright exclusive tab guard', () => {
+  test('blocks page commands on the exclusive tab while leaving control commands and other tabs working', async () => {
+    const activeTabs = new Set([1])
+    const { router, clickCalls, evalCalls } = createMinimalRouter({
+      isPageScriptActive: (tabId) => activeTabs.has(tabId),
+    })
+
+    await expect(
+      router.handleCommand({ command: 'click', args: { selector: '#save', tabId: 1 } }),
+    ).rejects.toMatchObject({ code: 'PAGE_SCRIPT_ACTIVE', retryable: true, details: { tabId: 1 } })
+    await expect(
+      router.handleCommand({ command: 'eval', args: { script: '1', tabId: 1 } }),
+    ).rejects.toMatchObject({ code: 'PAGE_SCRIPT_ACTIVE' })
+    expect(clickCalls).toHaveLength(0)
+    expect(evalCalls).toHaveLength(0)
+
+    await router.handleCommand({ command: 'click', args: { selector: '#other', tabId: 2 } })
+    expect(clickCalls.map((call) => call.tabId)).toEqual([2])
+
+    await expect(
+      router.handleCommand({ command: 'command', args: { action: 'list' } }),
+    ).resolves.toMatchObject({ commands: expect.any(Array) })
+    await expect(router.handleCommand({ command: 'tab.list', args: {} })).resolves.toBeDefined()
+
+    activeTabs.clear()
+    await router.handleCommand({ command: 'click', args: { selector: '#again', tabId: 1 } })
+    expect(clickCalls.map((call) => call.tabId)).toEqual([2, 1])
+  })
+
+  test('does not block networkControl commands that deliberately skip tab pinning', async () => {
+    const activeTabs = new Set([1])
+    const { router } = createMinimalRouter({
+      isPageScriptActive: (tabId) => activeTabs.has(tabId),
+    })
+
+    await expect(
+      router.handleCommand({
+        command: 'network',
+        args: { action: 'har', subaction: 'status', tabId: 1 },
+      }),
+    ).resolves.toMatchObject({ recording: false })
+  })
+
+  test('does not mask an unresolved explicit handle with PAGE_SCRIPT_ACTIVE from global target tab', async () => {
+    const activeTabs = new Set([1])
+    const { router, state, clickCalls } = createMinimalRouter({
+      isPageScriptActive: (tabId) => activeTabs.has(tabId),
+      clickSelector: async () => ({ clicked: true }),
+    })
+    state.targeting.targetTabId = 1
+
+    // 无法解析的显式 handle 不应回退到全局目标 tab 1 的 run 状态而抛 PAGE_SCRIPT_ACTIVE
+    await router.handleCommand({
+      command: 'click',
+      args: { selector: '#a', handle: 'unregistered-handle' },
+    })
+    expect(clickCalls[0]?.tabId).toBe('unregistered-handle')
+  })
+
+  test('blocks fan-out close --all and workspace finish when their candidate tabs include a run tab', async () => {
+    const activeTabs = new Set<number>()
+    const { router, state } = createMinimalRouter({
+      getTargetTab: async (input) => ({
+        id: typeof input === 'number' ? input : Number(String(input).replace(/^t/, '')) || 1,
+      }),
+      listTabs: async () => [
+        { id: 1, handle: 't1', title: 'A', url: 'https://a.example', active: true },
+        { id: 2, handle: 't2', title: 'B', url: 'https://b.example', active: false },
+      ],
+      createTab: async (url) => ({ id: 9, url }),
+      isPageScriptActive: (tabId) => activeTabs.has(tabId),
+    })
+    await router.handleCommand({
+      command: 'tab.attach',
+      args: { workspace: 'ai-a', handle: 't1' },
+    })
+    await router.handleCommand({
+      command: 'tab.attach',
+      args: { workspace: 'ai-a', handle: 't2' },
+    })
+    // 当前 workspace 目标是 tab 2，但 tab 1 在跑 run：close --all 必须被 fan-out 守卫拦下
+    state.targeting.targetTabId = 2
+    activeTabs.add(1)
+    await expect(
+      router.handleCommand({
+        command: 'close',
+        args: { workspace: 'ai-a', all: true },
+      }),
+    ).rejects.toMatchObject({ code: 'PAGE_SCRIPT_ACTIVE' })
+
+    // 新工作区 ai-b 无既有目标时 open 会新建 origin=created 的 tab 9；正在跑 run 时 finish 不得关掉它
+    activeTabs.clear()
+    await router.handleCommand({
+      command: 'open',
+      args: { workspace: 'ai-b', url: 'https://new.example' },
+    })
+    expect(state.workspaces.attachments.get(9)?.origin).toBe('created')
+    activeTabs.add(9)
+    await expect(
+      router.handleCommand({
+        command: 'workspace',
+        args: { action: 'finish', workspace: 'ai-b' },
+      }),
+    ).rejects.toMatchObject({ code: 'PAGE_SCRIPT_ACTIVE' })
+    expect(state.workspaces.attachments.get(9)?.workspaceId).toBe('ai-b')
+  })
+
+  test('waitForTabCommandsIdle waits for running page commands on that tab and times out if stuck', async () => {
+    let releaseClick!: () => void
+    const clickGate = new Promise<void>((resolve) => {
+      releaseClick = resolve
+    })
+    let markEntered!: () => void
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve
+    })
+    const { router } = createMinimalRouter({
+      clickSelector: async () => {
+        markEntered()
+        await clickGate
+        return { clicked: true }
+      },
+    })
+
+    const running = router.handleCommand({
+      command: 'click',
+      args: { selector: '#slow', tabId: 1 },
+    })
+    await entered
+
+    const idleOutcome = router.waitForTabCommandsIdle(1, 5_000).then(() => 'idle')
+    const raceBeforeRelease = await Promise.race([
+      idleOutcome,
+      new Promise<string>((resolve) => setTimeout(() => resolve('still-waiting'), 30)),
+    ])
+    expect(raceBeforeRelease).toBe('still-waiting')
+    releaseClick()
+    await running
+    await expect(idleOutcome).resolves.toBe('idle')
+
+    // 再跑一个长命令验证超时路径返回 COMMAND_TIMEOUT，随后释放避免悬挂
+    let releaseStuck!: () => void
+    const stuckGate = new Promise<void>((resolve) => {
+      releaseStuck = resolve
+    })
+    const slowOverride = createMinimalRouter({
+      clickSelector: async () => {
+        await stuckGate
+        return { clicked: true }
+      },
+    })
+    const stuckRun = slowOverride.router.handleCommand({
+      command: 'click',
+      args: { selector: '#stuck', tabId: 3 },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await expect(slowOverride.router.waitForTabCommandsIdle(3, 20)).rejects.toMatchObject({
+      code: 'COMMAND_TIMEOUT',
+    })
+    releaseStuck()
+    await stuckRun
+  })
+
+  test('enforces exclusivity inside batch steps without blocking steps on unrelated tabs', async () => {
+    const activeTabs = new Set([1])
+    const { router, clickCalls } = createMinimalRouter({
+      isPageScriptActive: (tabId) => activeTabs.has(tabId),
+    })
+
+    await expect(
+      router.handleCommand({
+        command: 'batch',
+        args: { steps: [{ command: 'click', args: { selector: '#a', tabId: 1 } }] },
+      }),
+    ).rejects.toMatchObject({
+      code: 'BATCH_STEP_FAILED',
+      details: {
+        failedStep: {
+          response: { ok: false, error: { code: 'PAGE_SCRIPT_ACTIVE' } },
+        },
+      },
+    })
+    expect(clickCalls).toHaveLength(0)
+
+    const partial = (await router.handleCommand({
+      command: 'batch',
+      args: {
+        continueOnError: true,
+        steps: [
+          { command: 'click', args: { selector: '#a', tabId: 1 } },
+          { command: 'click', args: { selector: '#b', tabId: 2 } },
+        ],
+      },
+    })) as { summary: { succeeded: number; failed: number } }
+    expect(partial.summary).toMatchObject({ succeeded: 1, failed: 1 })
+    expect(clickCalls.map((call) => call.tabId)).toEqual([2])
+  })
+})
 
 describe('command router media readiness', () => {
   test('rejects a stale media epoch before re-listing', async () => {
@@ -3360,5 +3569,109 @@ describe('element ref source frame routing', () => {
     })
 
     expect(fillFieldsCalls).toHaveLength(2)
+  })
+})
+
+describe('command router exclusive guard fan-out and implicit target tracking', () => {
+  test('script add --global is rejected when any attached tab is running a Playwright script, while tab-local script add works', async () => {
+    const activeTabs = new Set([5])
+    const { router, state, addScriptCalls } = createMinimalRouter({
+      getTargetTab: async (input) => ({
+        id: typeof input === 'number' ? input : Number(String(input).replace(/^t/, '')) || 1,
+      }),
+      isPageScriptActive: (tabId) => activeTabs.has(tabId),
+    })
+    // tab 5 在跑 run；调用方显式指定 --tab 2 想加全局脚本——全局脚本会在 tab 5 后续 goto/reload 中执行
+    state.targeting.attachedTabs.add(5)
+    state.targeting.attachedTabs.add(2)
+
+    await expect(
+      router.handleCommand({
+        command: 'script',
+        args: { action: 'add', source: 'window.x = 1', global: true, tabId: 2 },
+      }),
+    ).rejects.toMatchObject({ code: 'PAGE_SCRIPT_ACTIVE', details: { tabId: 5 } })
+    expect(addScriptCalls).toHaveLength(0)
+
+    await router.handleCommand({
+      command: 'script',
+      args: { action: 'add', source: 'window.y = 2', tabId: 2 },
+    })
+    expect(addScriptCalls).toHaveLength(1)
+  })
+
+  test('non-workspace open with implicit target is counted on the fallback target tab for idle wait', async () => {
+    let releaseNav!: () => void
+    const navGate = new Promise<void>((resolve) => {
+      releaseNav = resolve
+    })
+    let markNavEntered!: () => void
+    const navEntered = new Promise<void>((resolve) => {
+      markNavEntered = resolve
+    })
+    const { router, state } = createMinimalRouter({
+      navigateTo: async (tabId, url) => {
+        markNavEntered()
+        await navGate
+        return { navigated: true, url, tabId }
+      },
+    })
+    state.targeting.targetTabId = 4
+
+    const openPromise = router.handleCommand({
+      command: 'open',
+      args: { url: 'https://example.com/open' },
+    })
+    await navEntered
+    const idlePromise = router.waitForTabCommandsIdle(4, 5_000).then(() => 'idle')
+    const before = await Promise.race([
+      idlePromise,
+      new Promise<string>((resolve) => setTimeout(() => resolve('waiting'), 30)),
+    ])
+    expect(before).toBe('waiting')
+    releaseNav()
+    await openPromise
+    await expect(idlePromise).resolves.toBe('idle')
+  })
+})
+
+describe('execution count leak prevention and global script run-union guard', () => {
+  test('frame ref conflict throwing inside runWithMeta releases execution count immediately', async () => {
+    const { router, state } = createMinimalRouter({
+      getTargetTab: async () => ({ id: 1 }),
+    })
+    const { recordElementRefFrame } = await import('../extension/background/targeting.js')
+    recordElementRefFrame(state, 1, '@e1', null)
+    recordElementRefFrame(state, 1, '@e2', '#sub-frame')
+
+    // drag 同时携带两个不同文档来源的 ref：runWithMeta 内 resolveCommandFrameSelector fail closed 抛错
+    await expect(
+      router.handleCommand({
+        command: 'drag',
+        args: { start: '@e1', end: '@e2', tabId: 1 },
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_COMMAND_ARGS' })
+
+    // 若在计数递增后、try 前抛错导致计数泄漏，下面 30ms 内就会超时 reject；正确释放应立即返回
+    await expect(router.waitForTabCommandsIdle(1, 30)).resolves.toBeUndefined()
+  })
+
+  test('script add --global also checks run tabs that have started guard ownership but are not attached yet', async () => {
+    const { router, addScriptCalls } = createMinimalRouter({
+      getTargetTab: async (input) => ({
+        id: typeof input === 'number' ? input : Number(String(input).replace(/^t/, '')) || 1,
+      }),
+      isPageScriptActive: (tabId) => tabId === 9,
+      listPageScriptActiveTabIds: () => [9],
+    })
+    // state.targeting.attachedTabs 保持空：模拟 run 已 start（ownsTab=9）但还没 chrome.debugger.attach 的窗口
+
+    await expect(
+      router.handleCommand({
+        command: 'script',
+        args: { action: 'add', source: 'window.z = 1', global: true, tabId: 1 },
+      }),
+    ).rejects.toMatchObject({ code: 'PAGE_SCRIPT_ACTIVE', details: { tabId: 9 } })
+    expect(addScriptCalls).toHaveLength(0)
   })
 })

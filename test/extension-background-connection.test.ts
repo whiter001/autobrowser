@@ -696,6 +696,7 @@ describe('extension background connection', () => {
         handleDebuggerDetach: () => {},
         handleTabRemoved: () => {},
         ownsTab: () => false,
+        ownsFetch: () => false,
         clear: () => {
           playwrightClears += 1
         },

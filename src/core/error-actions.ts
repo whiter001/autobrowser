@@ -351,6 +351,16 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     retryable: false,
     action: "Run 'tab attach <tN>' to reuse a page or 'tab new [url]' to create one.",
   },
+  WORKSPACE_STORAGE_UNAVAILABLE: {
+    retryable: true,
+    action:
+      'Extension storage.local failed to read or write. Retry the workspace command once storage recovers; autobrowser refuses to overwrite saved ownership before a successful load.',
+  },
+  NETWORK_INTERCEPTION_REFRESH_FAILED: {
+    retryable: true,
+    action:
+      'A Fetch.enable/Fetch.disable command failed on at least one target tab; the route change was not applied. Check debugger attachment with tab list / status, then retry network route or unroute.',
+  },
   UNAUTHORIZED: {
     retryable: false,
     action: "Run 'autobrowser connect' so the CLI and relay share the current token.",
