@@ -14,6 +14,18 @@ interface WrappedScriptSpec {
 
 const WRAPPED_SCRIPTS: readonly WrappedScriptSpec[] = [
   {
+    constant: 'PAGE_CANCELLATION_HELPER_SOURCE',
+    entry: 'scripts/page-script-entries/page-cancellation-helper.ts',
+    bindings: [
+      'installPageCancellation',
+      'createPageCancellationWaiter',
+      'throwIfPageCancelled',
+      'sleepWithPageCancellation',
+      'cancelPageCancellation',
+      'cleanupPageCancellation',
+    ],
+  },
+  {
     constant: 'PAGE_CONTEXT_HELPERS_SOURCE',
     entry: 'scripts/page-script-entries/page-context-helpers.ts',
     bindings: [
@@ -95,6 +107,11 @@ const WRAPPED_SCRIPTS: readonly WrappedScriptSpec[] = [
     constant: 'READ_PAGE_SCAN_HELPERS_SOURCE',
     entry: 'scripts/page-script-entries/read-page-scan-helpers.ts',
     bindings: ['scanPageText'],
+  },
+  {
+    constant: 'PAGE_WAIT_CONDITION_HELPER_SOURCE',
+    entry: 'scripts/page-script-entries/page-wait-condition-helper.ts',
+    bindings: ['matchesWaitUrlPattern', 'waitForPageCondition'],
   },
 ]
 

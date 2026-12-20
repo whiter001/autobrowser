@@ -1,0 +1,276 @@
+import { createToolError } from '../../src/core/tool-error.js'
+import type { CommandExecutionContext } from './command-queue.js'
+import { evaluateWithPageCancellation } from './page-observe-cancellation.js'
+import { waitForDelay } from './page-input-navigation-helpers.js'
+import {
+  PAGE_CONTEXT_HELPERS_SOURCE,
+  PAGE_WAIT_CONDITION_HELPER_SOURCE,
+} from './page-script-sources.js'
+import type { PageWaitConditionOutcome } from './page-wait-condition-helper.js'
+import { sleep } from './timers.js'
+import type { EvaluateInTabContext, FrameSelector, TabInput } from './types.js'
+
+const WAIT_FALLBACK_MS = 100
+const WAIT_DEADLINE_GRACE_MS = 100
+
+type PageConditionState = Record<string, unknown>
+
+export interface PageConditionWaitDefinition {
+  checkSource: string
+  setupSource?: string
+  observeMutations: boolean
+  state?: {
+    initial: Record<string, unknown>
+    readSource: string
+  }
+}
+
+interface WaitForPageConditionOptions {
+  evaluateInTabContext: EvaluateInTabContext
+  tabId: TabInput
+  frameSelector: FrameSelector
+  timeout: number
+  timeoutMessage: string
+  context?: CommandExecutionContext
+  definition: PageConditionWaitDefinition
+}
+
+interface PageWaitAttemptResult<TResult> {
+  outcome: PageWaitConditionOutcome<TResult>
+  state?: PageConditionState
+}
+
+interface PageWaitShortResult<TResult> {
+  hidden: boolean
+  value: TResult | null
+  state?: PageConditionState
+}
+
+function createWaitTimeoutError(timeout: number, timeoutMessage: string) {
+  return createToolError('WAIT_NOT_CONFIRMED', timeoutMessage, { details: { timeoutMs: timeout } })
+}
+
+function isContextDestroyedError(error: unknown): boolean {
+  if ((error as { code?: unknown })?.code === 'EVAL_CONTEXT_DESTROYED') return true
+  const message = error instanceof Error ? error.message : ''
+  return /inspected target navigated or closed|cannot find context with specified id|execution context (?:was )?destroyed/i.test(
+    message,
+  )
+}
+
+function buildStateDeclarations(
+  definition: PageConditionWaitDefinition,
+  state: PageConditionState | undefined,
+): string {
+  if (!definition.state) return ''
+  return Object.entries(definition.state.initial)
+    .map(([key, initialValue]) => {
+      const value =
+        state && Object.prototype.hasOwnProperty.call(state, key) ? state[key] : initialValue
+      return `let ${key} = ${JSON.stringify(value) ?? 'undefined'};`
+    })
+    .join('\n')
+}
+
+function buildStateRead(definition: PageConditionWaitDefinition): string {
+  return definition.state ? `, state: (${definition.state.readSource})` : ''
+}
+
+function buildWaitAttemptExpression(
+  definition: PageConditionWaitDefinition,
+  operationId: string,
+  remainingMs: number,
+  state: PageConditionState | undefined,
+): string {
+  return `(async () => {
+${PAGE_CONTEXT_HELPERS_SOURCE}
+${PAGE_WAIT_CONDITION_HELPER_SOURCE}
+${buildStateDeclarations(definition, state)}
+${definition.setupSource ?? ''}
+    const __pageWaitCancellation = createPageCancellationWaiter(${JSON.stringify(operationId)});
+    try {
+      const __outcome = await waitForPageCondition({
+        document,
+        createMutationObserver: (callback) => {
+          if (typeof MutationObserver !== 'function') return null;
+          return new MutationObserver(callback);
+        },
+        now: () => Date.now(),
+        setTimeout: (callback, ms) => setTimeout(callback, ms),
+        clearTimeout: (timer) => clearTimeout(timer),
+        isHidden: () => document.hidden === true,
+        addVisibilityListener: (callback) => {
+          if (typeof document.addEventListener !== 'function') return () => {};
+          document.addEventListener('visibilitychange', callback);
+          return () => document.removeEventListener('visibilitychange', callback);
+        }
+      }, {
+        timeoutMs: ${Math.max(0, remainingMs)},
+        fallbackMs: ${WAIT_FALLBACK_MS},
+        observeMutations: ${definition.observeMutations},
+        cancellation: __pageWaitCancellation.promise,
+        check: async () => {
+${definition.checkSource}
+        }
+      });
+      return { outcome: __outcome${buildStateRead(definition)} };
+    } finally {
+      __pageWaitCancellation.dispose();
+    }
+  })()`
+}
+
+function buildShortCheckExpression(
+  definition: PageConditionWaitDefinition,
+  operationId: string,
+  state: PageConditionState | undefined,
+): string {
+  return `(async () => {
+${PAGE_CONTEXT_HELPERS_SOURCE}
+${PAGE_WAIT_CONDITION_HELPER_SOURCE}
+${buildStateDeclarations(definition, state)}
+${definition.setupSource ?? ''}
+    const __autobrowserWaitCheck = async () => {
+${definition.checkSource}
+    };
+    const __pageWaitCancellation = createPageCancellationWaiter(${JSON.stringify(operationId)});
+    try {
+      const __value = await Promise.race([
+        __autobrowserWaitCheck(),
+        __pageWaitCancellation.promise
+      ]);
+      return { hidden: document.hidden === true, value: __value${buildStateRead(definition)} };
+    } finally {
+      __pageWaitCancellation.dispose();
+    }
+  })()`
+}
+
+/** 可见页每个文档一个长 evaluate；隐藏页以短 evaluate 接管且共用总预算和条件状态。 */
+export async function waitForPageCondition<TResult>({
+  evaluateInTabContext,
+  tabId,
+  frameSelector,
+  timeout,
+  timeoutMessage,
+  context,
+  definition,
+}: WaitForPageConditionOptions): Promise<TResult> {
+  context?.throwIfCancelled()
+  const deadlineAt = Date.now() + timeout
+  const timeoutController = new AbortController()
+  const cancellationContext: CommandExecutionContext = {
+    get cancelled() {
+      return context?.cancelled === true || timeoutController.signal.aborted
+    },
+    signal: timeoutController.signal,
+    deadlineAt: context?.deadlineAt ?? null,
+    throwIfCancelled: () => {
+      context?.throwIfCancelled()
+      if (timeoutController.signal.aborted) throw timeoutController.signal.reason
+    },
+  }
+  const forwardAbort = () => {
+    if (!timeoutController.signal.aborted) timeoutController.abort(context?.signal.reason)
+  }
+  context?.signal.addEventListener('abort', forwardAbort, { once: true })
+  if (context?.signal.aborted) forwardAbort()
+  const timeoutTimer = setTimeout(
+    () => {
+      if (!timeoutController.signal.aborted) {
+        timeoutController.abort(createWaitTimeoutError(timeout, timeoutMessage))
+      }
+    },
+    Math.max(0, timeout + WAIT_DEADLINE_GRACE_MS),
+  )
+  let attempts = 0
+  let conditionState: PageConditionState | undefined
+  let shortPolling = false
+  let finalShortCheck = false
+
+  try {
+    while (true) {
+      // 即便取消恰好落在预算边界，也必须优先保留用户的 COMMAND_CANCELLED 原因。
+      cancellationContext.throwIfCancelled()
+      const remainingMs = Math.max(0, deadlineAt - Date.now())
+      if (attempts > 0 && remainingMs <= 0 && !finalShortCheck) {
+        throw createWaitTimeoutError(timeout, timeoutMessage)
+      }
+      attempts += 1
+      try {
+        if (shortPolling) {
+          const { value: outcome } = await evaluateWithPageCancellation<
+            PageWaitShortResult<TResult>
+          >({
+            evaluateInTabContext,
+            tabId,
+            frameSelector,
+            context: cancellationContext,
+            cancellationContext,
+            buildExpression: (operationId) =>
+              buildShortCheckExpression(definition, operationId, conditionState),
+            options: { timeoutMs: remainingMs + 5_000 },
+          })
+          conditionState = outcome?.state
+          context?.throwIfCancelled()
+          if (outcome?.value != null) return outcome.value
+          if (outcome?.hidden === false) {
+            shortPolling = false
+            if (finalShortCheck || Date.now() >= deadlineAt) {
+              throw createWaitTimeoutError(timeout, timeoutMessage)
+            }
+            finalShortCheck = false
+            continue
+          }
+          if (finalShortCheck || Date.now() >= deadlineAt) {
+            throw createWaitTimeoutError(timeout, timeoutMessage)
+          }
+          const delayRemainingMs = Math.max(0, deadlineAt - Date.now())
+          finalShortCheck = delayRemainingMs <= WAIT_FALLBACK_MS
+          await waitForDelay(
+            Math.min(WAIT_FALLBACK_MS, delayRemainingMs),
+            sleep,
+            cancellationContext,
+          )
+          continue
+        }
+
+        const { value: attempt } = await evaluateWithPageCancellation<
+          PageWaitAttemptResult<TResult>
+        >({
+          evaluateInTabContext,
+          tabId,
+          frameSelector,
+          context: cancellationContext,
+          cancellationContext,
+          buildExpression: (operationId) =>
+            buildWaitAttemptExpression(definition, operationId, remainingMs, conditionState),
+          options: { timeoutMs: remainingMs + 5_000 },
+        })
+        conditionState = attempt?.state
+        context?.throwIfCancelled()
+        if (attempt?.outcome.status === 'matched') return attempt.outcome.value
+        if (attempt?.outcome.status === 'hidden') {
+          shortPolling = true
+          finalShortCheck = false
+          continue
+        }
+        throw createWaitTimeoutError(timeout, timeoutMessage)
+      } catch (error) {
+        context?.throwIfCancelled()
+        if ((error as { code?: unknown })?.code === 'WAIT_NOT_CONFIRMED') throw error
+        if (!isContextDestroyedError(error)) throw error
+        conditionState = undefined
+        shortPolling = false
+        finalShortCheck = false
+        const retryRemainingMs = deadlineAt - Date.now()
+        if (retryRemainingMs <= 0) throw createWaitTimeoutError(timeout, timeoutMessage)
+        // 等执行上下文重建，但不开启新预算，也不把旧文档结果当成成功。
+        await waitForDelay(Math.min(25, retryRemainingMs), sleep, cancellationContext)
+      }
+    }
+  } finally {
+    clearTimeout(timeoutTimer)
+    context?.signal.removeEventListener('abort', forwardAbort)
+  }
+}

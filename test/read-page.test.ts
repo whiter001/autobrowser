@@ -299,6 +299,102 @@ const SCAN_OPTIONS = {
   settleMs: 1,
 }
 
+/** 优化前整屏 split/trim 的独立 reference；必须与当前实现的公开结果逐轮一致。 */
+function createLegacyReadPageTextCapture(): ReturnType<typeof createReadPageTextCapture> {
+  const capturedLines: string[] = []
+  const capturedTrimmed: string[] = []
+  let capturedChars = 0
+  let previousScreenText: string | null = null
+  let previousScreenLines: string[] = []
+  let previousScreenLead = 0
+  let previousScreenPattern: string[] = []
+
+  const findOverlap = (
+    textTrimmed: string[],
+    textLength: number,
+    patternTrimmed: string[],
+  ): number => {
+    if (textLength === 0 || patternTrimmed.length === 0) return 0
+    const first = patternTrimmed[0]
+    const candidates: number[] = []
+    for (let index = 0; index < textLength && candidates.length < 64; index += 1) {
+      if (textTrimmed[index] === first) candidates.push(index)
+    }
+    for (const start of candidates) {
+      const size = textLength - start
+      if (size > patternTrimmed.length) continue
+      let matched = true
+      for (let offset = 0; offset < size; offset += 1) {
+        if (textTrimmed[start + offset] !== patternTrimmed[offset]) {
+          matched = false
+          break
+        }
+      }
+      if (matched) return size
+    }
+    return 0
+  }
+
+  const appendParsed = (screenLines: string[], lead: number, pattern: string[]): void => {
+    let tail = capturedTrimmed.length
+    while (tail > 0 && !capturedTrimmed[tail - 1]) tail -= 1
+    const overlap = findOverlap(capturedTrimmed, tail, pattern)
+    for (let index = overlap; index < pattern.length; index += 1) {
+      const line = screenLines[lead + index]!
+      capturedLines.push(line)
+      capturedTrimmed.push(pattern[index]!)
+      capturedChars += line.length + 1
+    }
+  }
+
+  return {
+    append: (screenText: string): boolean => {
+      if (!screenText) {
+        previousScreenText = screenText
+        previousScreenLines = []
+        previousScreenLead = 0
+        previousScreenPattern = []
+        return false
+      }
+      let parsed: boolean
+      if (screenText === previousScreenText) {
+        parsed = false
+      } else {
+        previousScreenLines = screenText.split('\n')
+        const screenTrimmed = previousScreenLines.map((line) => line.trim())
+        previousScreenLead = 0
+        while (
+          previousScreenLead < previousScreenLines.length &&
+          !screenTrimmed[previousScreenLead]
+        ) {
+          previousScreenLead += 1
+        }
+        previousScreenPattern = screenTrimmed.slice(previousScreenLead)
+        previousScreenText = screenText
+        parsed = true
+      }
+      appendParsed(previousScreenLines, previousScreenLead, previousScreenPattern)
+      return parsed
+    },
+    get lines(): readonly string[] {
+      return capturedLines
+    },
+    get chars(): number {
+      return capturedChars
+    },
+  }
+}
+
+function expectCaptureMatchesLegacy(screens: readonly string[]): void {
+  const actual = createReadPageTextCapture()
+  const legacy = createLegacyReadPageTextCapture()
+  for (const screenText of screens) {
+    expect(actual.append(screenText), JSON.stringify(screenText)).toBe(legacy.append(screenText))
+    expect(actual.lines, JSON.stringify(screenText)).toEqual(legacy.lines)
+    expect(actual.chars, JSON.stringify(screenText)).toBe(legacy.chars)
+  }
+}
+
 describe('read_page 文本捕获快速路径', () => {
   test('严格相同文本跳过解析，变化与空文本按原算法处理', () => {
     const capture = createReadPageTextCapture()
@@ -355,6 +451,81 @@ describe('read_page 文本捕获快速路径', () => {
     expect(capture.append('a\n')).toBe(false)
     expect(capture.lines).toEqual(['a', '', '', ''])
     expect(capture.chars).toBe(5)
+  })
+
+  test('连续末尾追加、两种换行边界、重复空行与追加后同文均逐轮匹配旧算法', () => {
+    expectCaptureMatchesLegacy([
+      'alpha\nbeta',
+      'alpha\nbeta\ngamma',
+      'alpha\nbeta\ngamma\n',
+      'alpha\nbeta\ngamma\ndelta',
+      'alpha\nbeta\ngamma\ndelta',
+      'alpha\nbeta\ngamma\ndelta\n\n',
+      'alpha\nbeta\ngamma\ndelta\n\n',
+      'alpha\nbeta\ngamma\ndelta\n\ntail',
+      'alpha\nbeta\ngamma\ndelta\n\ntail',
+      'alpha\nbeta\ngamma\ndelta\n\ntail',
+    ])
+    // 上一屏全为空行时，lead 必须延伸到 suffix 中第一个非空行。
+    expectCaptureMatchesLegacy(['\n', '\n\n\nalpha', '\n\n\nalpha', '\n\n\nalpha\n'])
+  })
+
+  test('中间插入、末行无换行扩展、虚拟列表和 A→空→A 都回退且匹配旧算法', () => {
+    expectCaptureMatchesLegacy([
+      'alpha\nbeta\ngamma',
+      'alpha\nbeta\ninserted\ngamma',
+      'alpha\nbeta\ninserted\ngamma',
+    ])
+    expectCaptureMatchesLegacy(['alpha\nbeta', 'alpha\nbeta\ngamma', 'alpha\nbeta\ngamma-expanded'])
+    expectCaptureMatchesLegacy([
+      'row0\nrow1',
+      'row1\nrow2',
+      'row2\nrow3',
+      'row2\nrow3',
+      'row3\nrow4',
+    ])
+    expectCaptureMatchesLegacy(['A\nB', '', 'A\nB', 'A\nB'])
+  })
+
+  test('增量 append 只 split/trim suffix，同文复用不再解析，64 candidates 边界不变', () => {
+    const capture = createReadPageTextCapture()
+    expect(capture.append('alpha\nbeta')).toBe(true)
+    const originalSplit = String.prototype.split
+    const originalTrim = String.prototype.trim
+    const splitInputs: string[] = []
+    const trimInputs: string[] = []
+    const splitSpy = function (this: string, separator: string | RegExp, limit?: number): string[] {
+      splitInputs.push(String(this))
+      return Reflect.apply(originalSplit, this, [separator, limit]) as string[]
+    }
+    const trimSpy = function (this: string): string {
+      trimInputs.push(String(this))
+      return Reflect.apply(originalTrim, this, []) as string
+    }
+    Reflect.set(String.prototype, 'split', splitSpy)
+    Reflect.set(String.prototype, 'trim', trimSpy)
+    try {
+      expect(capture.append('alpha\nbeta\ngamma\ndelta')).toBe(true)
+      expect(splitInputs).toEqual(['\ngamma\ndelta'])
+      expect(trimInputs).toEqual(['', 'gamma', 'delta'])
+
+      splitInputs.length = 0
+      trimInputs.length = 0
+      expect(capture.append('alpha\nbeta\ngamma\ndelta')).toBe(false)
+      expect(splitInputs).toEqual([])
+      expect(trimInputs).toEqual([])
+    } finally {
+      String.prototype.split = originalSplit
+      String.prototype.trim = originalTrim
+    }
+
+    const repeatedRows = Array.from({ length: 80 }, () => 'dup').join('\n')
+    expectCaptureMatchesLegacy([
+      repeatedRows,
+      `${repeatedRows}\ntail`,
+      `${repeatedRows}\ntail`,
+      `${repeatedRows}\ntail\n\ndup`,
+    ])
   })
 
   test('重叠去重与合法重复行语义保持不变', () => {
@@ -471,6 +642,24 @@ describe('read_page DOM 扫描', () => {
     // 已捕获的部分仍然可以续读，只是 complete 保持 false。
     expect(result.nextCursor).toBeTruthy()
     expect(result.truncated).toBe(true)
+  })
+
+  test('末尾追加触发 captureLimit 时 screens 与截断语义保持不变', async () => {
+    const initialLines = Array.from({ length: 10 }, (_, index) => `line ${index + 1}`)
+    const page = new FakePage({ lines: initialLines, growOnSleep: 1 })
+    const { env } = createScanEnvironment(page)
+    const firstScreen = initialLines.join('\n')
+    const firstCapturedChars = firstScreen.length + 1
+
+    const result = await scanPageText(env, {
+      ...SCAN_OPTIONS,
+      captureLimit: firstCapturedChars + 1,
+    })
+
+    expect(result.stopReason).toBe('captureLimit')
+    expect(result.complete).toBe(false)
+    expect(result.screens).toBe(2)
+    expect(result.text.length).toBeLessThanOrEqual(firstCapturedChars + 1)
   })
 
   test('页内预算耗尽时报告 budgetExhausted 而不是超时', async () => {

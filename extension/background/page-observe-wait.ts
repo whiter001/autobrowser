@@ -1,41 +1,14 @@
 import { createToolError } from '../../src/core/tool-error.js'
-import { escapeRegExp } from '../../src/core/text.js'
 import type { CommandExecutionContext } from './command-queue.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
+import { waitForPageCondition } from './page-observe-wait-condition.js'
 import { waitForDelay } from './page-input-navigation-helpers.js'
-import { PAGE_CONTEXT_HELPERS_SOURCE } from './page-script-sources.js'
 import { withFrameSelectorOptions } from './targeting.js'
 import { sleep } from './timers.js'
 import type { FrameSelector, TabInput } from './types.js'
 
 function withCommandContextOptions(context?: CommandExecutionContext) {
   return context ? { commandContext: context } : {}
-}
-
-async function pollUntil<TResult>(
-  timeout: number,
-  step: () => Promise<TResult | null>,
-  timeoutMessage: string,
-  context?: CommandExecutionContext,
-): Promise<TResult> {
-  const startTime = Date.now()
-
-  while (true) {
-    context?.throwIfCancelled()
-    const result = await step()
-    context?.throwIfCancelled()
-    if (result !== null) {
-      return result
-    }
-
-    const elapsed = Date.now() - startTime
-    if (elapsed >= timeout) break
-    // 最后一次睡眠后仍再确认一次：条件可能在预算边界前刚满足，不能在此时直接退出循环。
-    // 等待间隔同样可被取消即时唤醒，避免取消后仍按 100ms 节奏继续探测。
-    await waitForDelay(Math.min(100, timeout - elapsed), sleep, context)
-  }
-
-  throw createToolError('WAIT_NOT_CONFIRMED', timeoutMessage, { details: { timeoutMs: timeout } })
 }
 
 function waitForDebuggerEvent<TResult>(
@@ -123,36 +96,6 @@ function waitForDebuggerEvent<TResult>(
   })
 }
 
-function globToRegExp(pattern: string): RegExp {
-  const escaped = escapeRegExp(pattern)
-    .replaceAll('\\*\\*', '.*')
-    .replaceAll('\\*', '[^/]*')
-    .replaceAll('\\?', '.')
-  return new RegExp(`^${escaped}$`)
-}
-
-function matchesUrlPattern(currentUrl: string, pattern: string): boolean {
-  const normalizedPattern = String(pattern || '').trim()
-  if (!normalizedPattern) {
-    return false
-  }
-
-  if (currentUrl.includes(normalizedPattern)) {
-    return true
-  }
-
-  if (normalizedPattern.includes('*') || normalizedPattern.includes('?')) {
-    try {
-      return globToRegExp(normalizedPattern).test(currentUrl)
-    } catch {
-      return false
-    }
-  }
-
-  // 不将用户输入当作 RegExp 执行，避免 ReDoS 和意外语义；子串匹配已覆盖绝大多数 URL 等待场景。
-  return false
-}
-
 /**
  * 创建等待能力：按条件轮询页面状态，带超时预算与取消支持。
  */
@@ -232,132 +175,104 @@ export function createWaitFeature({
     context?.throwIfCancelled()
     const { tab, resolvedSelector } = await resolveElementSelectorForTab(tabId, selector)
     context?.throwIfCancelled()
-    const hidden = state === 'hidden'
 
-    const getVisibleSignature = async () => {
-      const { value } = await evaluateInTabContext<{ signature: string } | null>(
-        tab.id,
-        `(() => {
-${PAGE_CONTEXT_HELPERS_SOURCE}
-
+    if (state === 'stable' || state === 'new') {
+      const setupSource = `
+        const getVisibleSignature = () => {
           const visibleNodes = Array.from(deepQuerySelectorAll(document, ${JSON.stringify(resolvedSelector)})).filter((node) => {
-            if (!(node instanceof HTMLElement)) {
-              return false;
-            }
-
+            if (!(node instanceof HTMLElement)) return false;
             const rect = node.getBoundingClientRect();
-            if (rect.width <= 0 || rect.height <= 0) {
-              return false;
-            }
-
+            if (rect.width <= 0 || rect.height <= 0) return false;
             const style = node.ownerDocument.defaultView.getComputedStyle(node);
             return style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity || '1') !== 0;
           });
-
-          if (visibleNodes.length === 0) {
+          if (visibleNodes.length === 0) return null;
+          const fingerprint = visibleNodes.slice(0, 5).map((node) => {
+            const text = collapseWhitespace(node.innerText || node.textContent || '').slice(0, 80);
+            const rect = node.getBoundingClientRect();
+            const href = typeof node.href === 'string' ? node.href : node.getAttribute('href') || '';
+            return [text, href, Math.round(rect.top), Math.round(rect.left), Math.round(rect.width), Math.round(rect.height)].join('~');
+          }).join('|');
+          return String(visibleNodes.length) + ':' + fingerprint;
+        };`
+      const checkSource =
+        state === 'stable'
+          ? `
+          const signature = getVisibleSignature();
+          const now = Date.now();
+          if (!signature) {
+            previousSignature = null;
+            stableRounds = 0;
+            stableSince = 0;
             return null;
           }
-
-          const fingerprint = visibleNodes
-            .slice(0, 5)
-            .map((node) => {
-              const text = collapseWhitespace(node.innerText || node.textContent || '').slice(0, 80);
-              const rect = node.getBoundingClientRect();
-              const href = typeof node.href === 'string' ? node.href : node.getAttribute('href') || '';
-              return [text, href, Math.round(rect.top), Math.round(rect.left), Math.round(rect.width), Math.round(rect.height)].join('~');
-            })
-            .join('|');
-
-          return { signature: String(visibleNodes.length) + ':' + fingerprint };
-        })()`,
-        withFrameSelectorOptions(frameSelector, withCommandContextOptions(context)),
-      )
-
-      return value?.signature || null
-    }
-
-    if (state === 'stable') {
-      let previousSignature: string | null = null
-      let stableRounds = 0
-
-      return await pollUntil(
-        timeout,
-        async () => {
-          const signature = await getVisibleSignature()
-
-          if (!signature) {
-            previousSignature = null
-            stableRounds = 0
-            return null
+          if (signature !== previousSignature) {
+            previousSignature = signature;
+            stableRounds = 0;
+            stableSince = now;
+            return null;
           }
-
-          if (signature === previousSignature) {
-            stableRounds += 1
-          } else {
-            previousSignature = signature
-            stableRounds = 0
-          }
-
-          return stableRounds >= 1
-            ? { waited: true, condition: 'selector-stable', selector, state }
-            : null
-        },
-        `wait stable timeout: ${selector}`,
-        context,
-      )
-    }
-
-    if (state === 'new') {
-      let baselineSignature: string | null = null
-
-      return await pollUntil(
-        timeout,
-        async () => {
-          const signature = await getVisibleSignature()
-
-          if (!signature) {
-            return null
-          }
-
+          stableRounds += 1;
+          return stableRounds >= 1 && now - stableSince >= 100
+            ? { waited: true, condition: 'selector-stable', selector: ${JSON.stringify(selector)}, state: ${JSON.stringify(state)} }
+            : null;`
+          : `
+          const signature = getVisibleSignature();
+          if (!signature) return null;
           if (baselineSignature === null) {
-            baselineSignature = signature
-            return null
+            baselineSignature = signature;
+            return null;
           }
-
           return signature !== baselineSignature
-            ? { waited: true, condition: 'selector-new', selector, state }
-            : null
+            ? { waited: true, condition: 'selector-new', selector: ${JSON.stringify(selector)}, state: ${JSON.stringify(state)} }
+            : null;`
+      return await waitForPageCondition({
+        evaluateInTabContext,
+        tabId: tab.id,
+        frameSelector,
+        timeout,
+        timeoutMessage: `wait ${state} timeout: ${selector}`,
+        ...(context ? { context } : {}),
+        definition: {
+          setupSource,
+          checkSource,
+          observeMutations: true,
+          state: {
+            initial: {
+              previousSignature: null,
+              stableRounds: 0,
+              baselineSignature: null,
+              stableSince: 0,
+            },
+            readSource: '({ previousSignature, stableRounds, baselineSignature, stableSince })',
+          },
         },
-        `wait new timeout: ${selector}`,
-        context,
-      )
+      })
     }
 
-    return await pollUntil(
+    const hidden = state === 'hidden'
+    return await waitForPageCondition({
+      evaluateInTabContext,
+      tabId: tab.id,
+      frameSelector,
       timeout,
-      async () => {
-        const { value } = await evaluateInTabContext(
-          tab.id,
-          `(() => {
-${PAGE_CONTEXT_HELPERS_SOURCE}
-
-            const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
-            const visible = Boolean(node) && (() => {
-              const rect = node.getBoundingClientRect();
-              const style = node.ownerDocument.defaultView.getComputedStyle(node);
-              return rect.width > 0 && rect.height > 0 &&
-                style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
-            })();
-            return ${hidden ? '!visible' : 'visible'};
-          })()`,
-          withFrameSelectorOptions(frameSelector, withCommandContextOptions(context)),
-        )
-
-        return value === true ? { waited: true, condition: 'selector', selector, state } : null
+      timeoutMessage: `wait selector timeout: ${selector}`,
+      ...(context ? { context } : {}),
+      definition: {
+        observeMutations: true,
+        checkSource: `
+          const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
+          const visible = Boolean(node) && (() => {
+            const rect = node.getBoundingClientRect();
+            const style = node.ownerDocument.defaultView.getComputedStyle(node);
+            return rect.width > 0 && rect.height > 0 &&
+              style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
+          })();
+          return ${hidden ? '!visible' : 'visible'}
+            ? { waited: true, condition: 'selector', selector: ${JSON.stringify(selector)}, state: ${JSON.stringify(state)} }
+            : null;`,
       },
-      `wait selector timeout: ${selector}`,
-      context,
-    )
+    })
   }
 
   async function waitForUrl(
@@ -368,29 +283,22 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
     context?: CommandExecutionContext,
   ) {
     context?.throwIfCancelled()
-    return await pollUntil(
+    return await waitForPageCondition({
+      evaluateInTabContext,
+      tabId,
+      frameSelector,
       timeout,
-      async () => {
-        const { value } = await evaluateInTabContext<string>(
-          tabId,
-          'window.location.href',
-          withFrameSelectorOptions(frameSelector, withCommandContextOptions(context)),
-        )
-        const currentUrl = value || ''
-        if (!matchesUrlPattern(currentUrl, urlPattern)) {
-          return null
-        }
-
-        return {
-          waited: true,
-          condition: 'url',
-          url: currentUrl,
-          pattern: urlPattern,
-        }
+      timeoutMessage: `wait url timeout: ${urlPattern}`,
+      ...(context ? { context } : {}),
+      definition: {
+        observeMutations: false,
+        checkSource: `
+          const currentUrl = window.location.href || '';
+          return matchesWaitUrlPattern(currentUrl, ${JSON.stringify(urlPattern)})
+            ? { waited: true, condition: 'url', url: currentUrl, pattern: ${JSON.stringify(urlPattern)} }
+            : null;`,
       },
-      `wait url timeout: ${urlPattern}`,
-      context,
-    )
+    })
   }
 
   async function waitForText(
@@ -402,31 +310,25 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
     context?: CommandExecutionContext,
   ) {
     context?.throwIfCancelled()
-    return await pollUntil(
+    return await waitForPageCondition({
+      evaluateInTabContext,
+      tabId,
+      frameSelector,
       timeout,
-      async () => {
-        // 匹配在页面内完成，每轮 poll 只回传布尔值，避免整页 innerText 经 CDP 回传。
-        // 文本判断复用深度遍历：document.body.innerText 不含 open shadow root 内的业务文本。
-        // gone 时条件取反：body 不存在也视为"已消失"，与 textGone 语义对齐
-        const { value } = await evaluateInTabContext<boolean>(
-          tabId,
-          `(() => {
-${PAGE_CONTEXT_HELPERS_SOURCE}
-
-            const found = document.body
-              ? deepTextIncludes(document, ${JSON.stringify(text)})
-              : false;
-            return ${gone ? '!found' : 'found'};
-          })()`,
-          withFrameSelectorOptions(frameSelector, withCommandContextOptions(context)),
-        )
-        return value === true
-          ? { waited: true, condition: gone ? 'text-gone' : 'text', text }
-          : null
+      timeoutMessage: `wait ${gone ? 'text-gone' : 'text'} timeout: ${text}`,
+      ...(context ? { context } : {}),
+      definition: {
+        observeMutations: true,
+        checkSource: `
+          // gone 时 body 不存在也视为已消失；深度遍历覆盖 open shadow root。
+          const found = document.body
+            ? deepTextIncludes(document, ${JSON.stringify(text)})
+            : false;
+          return ${gone ? '!found' : 'found'}
+            ? { waited: true, condition: ${JSON.stringify(gone ? 'text-gone' : 'text')}, text: ${JSON.stringify(text)} }
+            : null;`,
       },
-      `wait ${gone ? 'text-gone' : 'text'} timeout: ${text}`,
-      context,
-    )
+    })
   }
 
   async function waitForExpression(
@@ -437,31 +339,26 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
     context?: CommandExecutionContext,
   ) {
     context?.throwIfCancelled()
-    return await pollUntil(
+    return await waitForPageCondition({
+      evaluateInTabContext,
+      tabId,
+      frameSelector,
       timeout,
-      async () => {
-        const { value } = await evaluateInTabContext(
-          tabId,
-          `((async () => {
-            try {
-              return Boolean(await Promise.resolve(Function('return (' + ${JSON.stringify(expression)} + ')')()));
-            } catch (error) {
-              return false;
-            }
-          })())`,
-          // 单次 poll 的 evaluate 上限比 wait 自身超时更长：长 wait 不会被默认 60s 掐断，
-          // 整体超时由 pollUntil 自己兜底并给出明确的 wait timeout 错误
-          withFrameSelectorOptions(frameSelector, {
-            timeoutMs: timeout + 5000,
-            ...withCommandContextOptions(context),
-          }),
-        )
-
-        return value === true ? { waited: true, condition: 'fn', expression } : null
+      timeoutMessage: `wait fn timeout: ${expression}`,
+      ...(context ? { context } : {}),
+      definition: {
+        observeMutations: false,
+        checkSource: `
+          try {
+            const matched = Boolean(await Promise.resolve(Function('return (' + ${JSON.stringify(expression)} + ')')()));
+            return matched
+              ? { waited: true, condition: 'fn', expression: ${JSON.stringify(expression)} }
+              : null;
+          } catch (error) {
+            return null;
+          }`,
       },
-      `wait fn timeout: ${expression}`,
-      context,
-    )
+    })
   }
 
   async function waitWithTimeout(_tabId: TabInput, ms: number, context?: CommandExecutionContext) {

@@ -1,10 +1,11 @@
 import type { CommandExecutionContext } from './command-queue.js'
 import { getFeedAdapterCandidates, serializeFeedAdapters } from './feed-adapters.js'
 import type { FeedDedupeStrategy } from './feed-item-helpers.js'
+import { evaluateWithPageCancellation } from './page-observe-cancellation.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
 import { normalizeFeedCount } from './page-observe-helpers.js'
 import { FEED_ITEM_HELPERS_SOURCE, PAGE_CONTEXT_HELPERS_SOURCE } from './page-script-sources.js'
-import { getPageEpoch, withFrameSelectorOptions } from './targeting.js'
+import { getPageEpoch } from './targeting.js'
 import { createCodedError } from './errors.js'
 import type { FrameSelector, TabInput } from './types.js'
 
@@ -77,6 +78,7 @@ export interface CollectFeedOptions {
 }
 
 interface FeedCollectionExpressionParams {
+  operationId: string
   selector: string
   limit: number
   maxScrolls: number
@@ -90,6 +92,7 @@ interface FeedCollectionExpressionParams {
 /** 构造 feed 采集的页面内脚本：只做参数插值，脚本本体不依赖任何闭包状态。 */
 function buildFeedCollectionExpression(params: FeedCollectionExpressionParams): string {
   return `(async () => {
+        const operationId = ${JSON.stringify(params.operationId)};
         const selector = ${JSON.stringify(params.selector)};
         const limit = ${params.limit};
         const maxScrolls = ${params.maxScrolls};
@@ -106,8 +109,6 @@ ${FEED_ITEM_HELPERS_SOURCE}
 
         const readText = (node) => normalize(node.querySelector("[data-testid='tweetText']")?.innerText || node.innerText || node.textContent || '');
 
-
-        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
         // host 命中的候选还要再过一遍 DOM 特征，host 与 DOM 都命中才启用适配层。
         const pickFeedAdapter = () => {
@@ -134,8 +135,10 @@ ${FEED_ITEM_HELPERS_SOURCE}
 
         const collectVisibleItems = () => {
           let added = 0;
+          throwIfPageCancelled(operationId);
 
           for (const node of deepQuerySelectorAll(document, selector)) {
+            throwIfPageCancelled(operationId);
             if (items.length >= limit) {
               break;
             }
@@ -225,9 +228,11 @@ ${FEED_ITEM_HELPERS_SOURCE}
         };
 
         const scrollAndWait = async () => {
+          throwIfPageCancelled(operationId);
           const beforeScrollY = window.scrollY || 0;
           window.scrollBy(0, Math.max(200, Math.floor((window.innerHeight || 0) * 0.9)));
-          await sleep(pauseMs);
+          await sleepWithPageCancellation(operationId, pauseMs);
+          throwIfPageCancelled(operationId);
           return (window.scrollY || 0) !== beforeScrollY;
         };
 
@@ -235,6 +240,7 @@ ${FEED_ITEM_HELPERS_SOURCE}
         let stalledRounds = 0;
 
         while (items.length < limit && scrolls < maxScrolls) {
+          throwIfPageCancelled(operationId);
           const added = collectVisibleItems();
           if (items.length >= limit) {
             stopReason = 'limit';
@@ -316,24 +322,26 @@ export function createFeedFeature({
 
     // 适配器序列化在扩展侧完成，页面脚本只接收注入后的源码字符串。
     const serializedFeedAdapters = serializeFeedAdapters(adapterCandidates)
-    const { value } = await evaluateInTabContext<FeedCollectionResult>(
-      tab.id,
-      buildFeedCollectionExpression({
-        selector,
-        limit,
-        maxScrolls,
-        pauseMs,
-        stallRounds,
-        dedupe,
-        pageEpoch,
-        serializedFeedAdapters,
-      }),
+    const { value } = await evaluateWithPageCancellation<FeedCollectionResult>({
+      evaluateInTabContext,
+      tabId: tab.id,
+      frameSelector,
+      ...(context ? { context } : {}),
+      buildExpression: (operationId) =>
+        buildFeedCollectionExpression({
+          operationId,
+          selector,
+          limit,
+          maxScrolls,
+          pauseMs,
+          stallRounds,
+          dedupe,
+          pageEpoch,
+          serializedFeedAdapters,
+        }),
       // 滚动采集可能远超默认 60s（maxScrolls * pauseMs），显式放宽 evaluate 上限避免被掐断
-      withFrameSelectorOptions(frameSelector, {
-        timeoutMs: maxScrolls * pauseMs + 60_000,
-        ...(context ? { commandContext: context } : {}),
-      }),
-    )
+      options: { timeoutMs: maxScrolls * pauseMs + 60_000 },
+    })
     context?.throwIfCancelled()
 
     // 长滚动可能跨越导航；旧 document 的卡片不能作为新 epoch 的采集结果交付。

@@ -38,7 +38,16 @@ describe('page observe waitForExpression', () => {
             return {
               tab: { id: 1 },
               response: { result: {} },
-              value: true,
+              value: {
+                outcome: {
+                  status: 'matched',
+                  value: {
+                    waited: true,
+                    condition: 'fn',
+                    expression: 'Promise.resolve(true)',
+                  },
+                },
+              },
             }
           },
         ),
@@ -58,25 +67,8 @@ describe('page observe waitForExpression', () => {
     expect(expressions[0]).toContain("await Promise.resolve(Function('return (' + ")
   })
 
-  test('checks the condition again after the final polling delay', async () => {
-    const originalNow = Date.now
-    const originalSetTimeout = globalThis.setTimeout
-    let now = 0
+  test('maps the page timeout marker to WAIT_NOT_CONFIRMED after one evaluate', async () => {
     let calls = 0
-    Date.now = () => now
-    const mockSetTimeout = (
-      callback: TimerHandler,
-      delay?: number,
-    ): ReturnType<typeof setTimeout> => {
-      now += Number(delay) || 0
-      if (typeof callback !== 'function') throw new TypeError('callback is not a function')
-      Reflect.apply(callback, undefined, [])
-      return originalSetTimeout(() => {}, 0)
-    }
-    // 合并后的 setTimeout 同时含 DOM(number) 与 Node(Timeout) 重载，直接赋值无法兼顾两种返回类型；
-    // 用 Reflect.set 写入同一属性，运行时与 globalThis.setTimeout = mockSetTimeout 等价。
-    Reflect.set(globalThis, 'setTimeout', mockSetTimeout)
-
     const pageObserve = createPageObserveDomain(
       stub<PageObserveDependencies>({
         state: stub<ExtensionState>({}),
@@ -87,30 +79,27 @@ describe('page observe waitForExpression', () => {
         resolveFrameTarget: async () => {
           throw new Error('not used')
         },
-        evaluateInTabContext: stub<EvaluateInTabContext>(async () => ({
-          tab: { id: 1 },
-          response: { result: {} },
-          value: ++calls > 1,
-        })),
+        evaluateInTabContext: stub<EvaluateInTabContext>(async () => {
+          calls += 1
+          return {
+            tab: { id: 1 },
+            response: { result: {} },
+            value: { outcome: { status: 'timeout' } },
+          }
+        }),
         sendDebuggerCommand: stubDebuggerCommand(undefined),
       }),
     )
 
-    try {
-      await expect(
-        pageObserve.waitForExpression(1, 'window.ready', 50, null),
-      ).resolves.toMatchObject({ waited: true, condition: 'fn' })
-      expect(calls).toBe(2)
-    } finally {
-      Date.now = originalNow
-      globalThis.setTimeout = originalSetTimeout
-    }
+    await expect(pageObserve.waitForExpression(1, 'window.ready', 50, null)).rejects.toMatchObject({
+      code: 'WAIT_NOT_CONFIRMED',
+    })
+    expect(calls).toBe(1)
   })
 })
 
 describe('page observe selector waits', () => {
   test('waits for a new visible selector signature', async () => {
-    const signatures = ['article-one', 'article-two']
     let callCount = 0
 
     const pageObserve = createPageObserveDomain(
@@ -126,12 +115,21 @@ describe('page observe selector waits', () => {
           throw new Error('not used')
         },
         evaluateInTabContext: stub<EvaluateInTabContext>(async (_tabId: unknown) => {
-          const signature = signatures[Math.min(callCount, signatures.length - 1)]
           callCount += 1
           return {
             tab: { id: 1 },
             response: { result: {} },
-            value: { signature },
+            value: {
+              outcome: {
+                status: 'matched',
+                value: {
+                  waited: true,
+                  condition: 'selector-new',
+                  selector: 'article',
+                  state: 'new',
+                },
+              },
+            },
           }
         }),
         sendDebuggerCommand: stubDebuggerCommand(undefined),
@@ -146,7 +144,7 @@ describe('page observe selector waits', () => {
       selector: 'article',
       state: 'new',
     })
-    expect(callCount).toBeGreaterThanOrEqual(2)
+    expect(callCount).toBe(1)
   })
 })
 
@@ -894,7 +892,12 @@ describe('page observe waitForText gone', () => {
             return {
               tab: { id: 1 },
               response: { result: {} },
-              value: true,
+              value: {
+                outcome: {
+                  status: 'matched',
+                  value: { waited: true, condition: 'text-gone', text: 'Loading' },
+                },
+              },
             }
           },
         ),
@@ -907,7 +910,7 @@ describe('page observe waitForText gone', () => {
     expect(result).toEqual({ waited: true, condition: 'text-gone', text: 'Loading' })
     expect(expressions).toHaveLength(1)
     expect(expressions[0]).toContain('deepTextIncludes(document, "Loading")')
-    expect(expressions[0]).toContain('return !found;')
+    expect(expressions[0]).toContain('return !found')
   })
 
   test('reads text inside nested open shadow roots and does not treat it as gone', async () => {
@@ -1122,12 +1125,14 @@ describe('page observe wait cancellation', () => {
       cancel()
       expect(await outcome).toMatchObject({ code: 'COMMAND_CANCELLED' })
       expect(Date.now() - cancelledAt).toBeLessThan(300)
-      expect(evaluateOptions).toHaveLength(1)
-      expect(evaluateOptions[0]?.commandContext).toBe(context)
+      expect(evaluateOptions).toHaveLength(2)
+      expect(evaluateOptions[0]?.commandContext).not.toBe(context)
+      expect(evaluateOptions[0]?.commandContext?.cancelled).toBe(true)
+      expect(evaluateOptions[1]?.commandContext).toBeUndefined()
 
-      // 超过一个轮询间隔后仍没有第二轮 evaluate，证明取消没有继续污染页面。
+      // 第二次调用是取消探针；超过一个轮询间隔后没有新的条件 evaluate。
       await Bun.sleep(120)
-      expect(evaluateOptions).toHaveLength(1)
+      expect(evaluateOptions).toHaveLength(2)
       dispose()
     })
   }

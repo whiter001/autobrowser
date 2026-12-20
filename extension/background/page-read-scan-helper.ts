@@ -46,6 +46,8 @@ export interface ReadPageScanEnvironment {
   location: { href: string }
   now: () => number
   sleep: (ms: number) => Promise<void>
+  /** 长扫描路径注入的 operationId 协作检查；独立算法测试可不提供。 */
+  throwIfCancelled?: () => void
 }
 
 export interface ReadPageScanOptions {
@@ -159,12 +161,57 @@ export function createReadPageTextCapture(): ReadPageTextCapture {
     let lead: number
     let pattern: string[]
     let parsed: boolean
-    if (screenText === previousScreenText) {
+    const previousText = previousScreenText
+    const suffix =
+      previousText && screenText.length > previousText.length && screenText.startsWith(previousText)
+        ? screenText.slice(previousText.length)
+        : null
+    if (screenText === previousText) {
       // 原始文本严格相同：复用上次 split/trim/slice 的结果，但仍按当前捕获状态补算 overlap。
       screenLines = previousScreenLines
       lead = previousScreenLead
       pattern = previousScreenPattern
       parsed = false
+    } else if (
+      previousText &&
+      suffix !== null &&
+      (previousText.endsWith('\n') || suffix.startsWith('\n'))
+    ) {
+      // 只有明确的行边界才能增量：上一屏完整行保持不变，suffix 的第一行是否表示
+      // 新行由上一屏是否已以换行结尾决定。缓存与 captured* 始终是不同数组。
+      const suffixLines = suffix.split('\n')
+      const suffixTrimmed = suffixLines.map((line) => line.trim())
+      const previousEndsWithNewline = previousText.endsWith('\n')
+      lead = previousScreenLead
+      if (previousEndsWithNewline) {
+        // split 在末尾换行后留下的空字符串，与 suffix 的第一个片段是同一行。
+        const lastLineIndex = previousScreenLines.length - 1
+        previousScreenLines[lastLineIndex] = suffixLines[0]!
+        if (previousScreenPattern.length > 0) {
+          previousScreenPattern[previousScreenPattern.length - 1] = suffixTrimmed[0]!
+        } else if (suffixTrimmed[0]) {
+          // 上一屏全空时，被替换的尾行可能成为新的首个非空行。
+          lead = lastLineIndex
+          previousScreenPattern.push(suffixTrimmed[0])
+        }
+      }
+      if (previousScreenPattern.length === 0) {
+        // 上一屏全是空行时，首个非空行可能落在 suffix 的后续空行之后。
+        for (let index = 1; index < suffixTrimmed.length; index += 1) {
+          if (suffixTrimmed[index]) break
+          lead += 1
+        }
+      }
+      for (let index = 1; index < suffixLines.length; index += 1) {
+        const absoluteLineIndex = previousScreenLines.length
+        previousScreenLines.push(suffixLines[index]!)
+        if (absoluteLineIndex >= lead) previousScreenPattern.push(suffixTrimmed[index]!)
+      }
+      previousScreenText = screenText
+      previousScreenLead = lead
+      screenLines = previousScreenLines
+      pattern = previousScreenPattern
+      parsed = true
     } else {
       screenLines = screenText.split('\n')
       const screenTrimmed = screenLines.map((line) => line.trim())
@@ -204,6 +251,7 @@ export async function scanPageText(
   env: ReadPageScanEnvironment,
   options: ReadPageScanOptions,
 ): Promise<ReadPageScanResult> {
+  env.throwIfCancelled?.()
   const doc = env.document
   const win = env.window
   const settleMs = typeof options.settleMs === 'number' ? options.settleMs : 120
@@ -214,6 +262,11 @@ export async function scanPageText(
   const deadlineAt = env.now() + options.timeoutMs
   const initialUrl = String(env.location?.href || '')
   const backgroundTab = doc?.hidden === true || doc?.visibilityState === 'hidden'
+  const sleep = async (ms: number): Promise<void> => {
+    env.throwIfCancelled?.()
+    await env.sleep(ms)
+    env.throwIfCancelled?.()
+  }
 
   const readStyle = (element: ReadPageScanElement): ReadPageScanStyle | null => {
     try {
@@ -233,6 +286,7 @@ export async function scanPageText(
     let bestScore = 0
     const candidates = doc?.querySelectorAll ? Array.from(doc.querySelectorAll('*')!) : []
     for (const element of candidates) {
+      env.throwIfCancelled?.()
       const style = readStyle(element)
       if (!style) continue
       const overflow = String(style.overflowY || style.overflow || '')
@@ -307,11 +361,12 @@ export async function scanPageText(
     let aborted = false
     if (originalScrollTop > 0) {
       setScrollTop(0)
-      await env.sleep(settleMs)
+      await sleep(settleMs)
       aborted = detectDocumentChange()
     }
 
     while (!aborted) {
+      env.throwIfCancelled?.()
       if (env.now() >= deadlineAt) {
         stopReason = 'budgetExhausted'
         break
@@ -335,7 +390,7 @@ export async function scanPageText(
 
       if (atBottom) {
         // 到底后再等一下：懒加载与无限流都会在这段间隙里继续长高。
-        await env.sleep(Math.max(settleMs, 200))
+        await sleep(Math.max(settleMs, 200))
         if (detectDocumentChange()) break
         if (getScrollHeight() > height + 1) {
           bottomGrowthStreak += 1
@@ -345,7 +400,7 @@ export async function scanPageText(
           }
           // 还有新内容：先把它读掉，再看是不是无限流。
           setScrollTop(position + step)
-          await env.sleep(settleMs)
+          await sleep(settleMs)
           if (detectDocumentChange()) break
           continue
         }
@@ -360,7 +415,7 @@ export async function scanPageText(
       }
 
       setScrollTop(position + step)
-      await env.sleep(settleMs)
+      await sleep(settleMs)
       if (detectDocumentChange()) break
 
       const nextPosition = getScrollTop()

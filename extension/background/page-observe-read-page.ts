@@ -19,6 +19,7 @@ import {
   type ReadPageStrategy,
 } from '../../src/core/read-page.js'
 import type { CommandExecutionContext } from './command-queue.js'
+import { evaluateWithPageCancellation } from './page-observe-cancellation.js'
 import { createDefaultPdfBrowserApi, createPdfFeature } from './page-observe-pdf.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
 import { createCodedError } from './errors.js'
@@ -221,26 +222,27 @@ export function createReadPageFeature(dependencies: ReadPageFeatureDependencies)
       stepRatio: READ_PAGE_SCROLL_STEP_RATIO,
       settleMs: 120,
     }
-    const { value } = await evaluateInTabContext<ReadPageScanResult>(
+    const { value } = await evaluateWithPageCancellation<ReadPageScanResult>({
+      evaluateInTabContext,
       tabId,
-      `(async () => {
+      frameSelector,
+      ...(context ? { context } : {}),
+      buildExpression: (operationId) => `(async () => {
         const env = {
           document,
           window,
           // 用 getter 实时读取：扫描途中发生跳转时必须能看到新的 location。
           location: { get href() { return (location && location.href) || '' } },
           now: () => Date.now(),
-          sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+          sleep: (ms) => sleepWithPageCancellation(${JSON.stringify(operationId)}, ms),
+          throwIfCancelled: () => throwIfPageCancelled(${JSON.stringify(operationId)})
         };
 ${READ_PAGE_SCAN_HELPERS_SOURCE}
         return await scanPageText(env, ${JSON.stringify(scanOptions)});
       })()`,
       // 页内 deadline 先到期，evaluate 留出余量把部分结果带回来。
-      withFrameSelectorOptions(frameSelector, {
-        timeoutMs: options.timeoutMs + READ_PAGE_EVALUATE_ALLOWANCE_MS,
-        ...(context ? { commandContext: context } : {}),
-      }),
-    )
+      options: { timeoutMs: options.timeoutMs + READ_PAGE_EVALUATE_ALLOWANCE_MS },
+    })
     return (
       value ?? {
         text: '',
