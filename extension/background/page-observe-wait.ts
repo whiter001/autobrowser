@@ -292,6 +292,7 @@ export function createWaitFeature({
       ...(context ? { context } : {}),
       definition: {
         observeMutations: false,
+        observeUrl: true,
         checkSource: `
           const currentUrl = window.location.href || '';
           return matchesWaitUrlPattern(currentUrl, ${JSON.stringify(urlPattern)})
@@ -347,6 +348,8 @@ export function createWaitFeature({
       timeoutMessage: `wait fn timeout: ${expression}`,
       ...(context ? { context } : {}),
       definition: {
+        // fn 无法被事件驱动；若因 DOM 变化提前唤醒会与自身修改 DOM 形成无间隔忙等，
+        // 因此保持 100ms 节拍（可见页页内 timer、隐藏页扩展侧短 evaluate）。
         observeMutations: false,
         checkSource: `
           try {

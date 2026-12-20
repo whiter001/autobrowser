@@ -19,6 +19,8 @@ export interface PageConditionWaitDefinition {
   checkSource: string
   setupSource?: string
   observeMutations: boolean
+  /** URL 等待：监听页内 URL 变化事件，变化后立即补查而不是等下一个节拍。 */
+  observeUrl?: boolean
   state?: {
     initial: Record<string, unknown>
     readSource: string
@@ -103,11 +105,25 @@ ${definition.setupSource ?? ''}
           if (typeof document.addEventListener !== 'function') return () => {};
           document.addEventListener('visibilitychange', callback);
           return () => document.removeEventListener('visibilitychange', callback);
-        }
+        },
+        observeUrlChanges: (callback) => watchPageUrlChanges({
+          global: globalThis,
+          history: typeof history === 'object' && history ? history : null,
+          eventTarget: typeof window === 'object' && window ? window : null,
+          createEvent: (type) => {
+            if (typeof Event !== 'function') return null;
+            try {
+              return new Event(type);
+            } catch (error) {
+              return null;
+            }
+          }
+        }, callback)
       }, {
         timeoutMs: ${Math.max(0, remainingMs)},
         fallbackMs: ${WAIT_FALLBACK_MS},
         observeMutations: ${definition.observeMutations},
+        observeUrl: ${definition.observeUrl === true},
         cancellation: __pageWaitCancellation.promise,
         check: async () => {
 ${definition.checkSource}
@@ -146,7 +162,7 @@ ${definition.checkSource}
   })()`
 }
 
-/** 可见页每个文档一个长 evaluate；隐藏页以短 evaluate 接管且共用总预算和条件状态。 */
+/** 页内长 evaluate + 非节流调度；仅无可调度通道的隐藏页交回扩展侧短 evaluate 兜底。 */
 export async function waitForPageCondition<TResult>({
   evaluateInTabContext,
   tabId,

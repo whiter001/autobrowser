@@ -111,7 +111,7 @@ const WRAPPED_SCRIPTS: readonly WrappedScriptSpec[] = [
   {
     constant: 'PAGE_WAIT_CONDITION_HELPER_SOURCE',
     entry: 'scripts/page-script-entries/page-wait-condition-helper.ts',
-    bindings: ['matchesWaitUrlPattern', 'waitForPageCondition'],
+    bindings: ['matchesWaitUrlPattern', 'waitForPageCondition', 'watchPageUrlChanges'],
   },
 ]
 

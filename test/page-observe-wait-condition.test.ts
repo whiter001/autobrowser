@@ -117,32 +117,122 @@ interface WaitRealm {
   document: WaitDocument
   window: {
     location: { href: string }
+    history: WaitHistory
     fnStarts: number
     ready: boolean
     fail: boolean
     fnActive: number
     maxFnActive: number
     fnResolvers: Array<(value: boolean) => void>
+    addEventListener: (type: string, listener: (event: FakeEvent) => void) => void
+    removeEventListener: (type: string, listener: (event: FakeEvent) => void) => void
+    dispatchEvent: (event: FakeEvent) => boolean
   }
+  history: WaitHistory
   observers: FakeObserver[]
   timers: Map<object, number>
+  events: EventHub
   mutate: (action: () => void) => void
   suspendTimers: () => void
+  dispatchEvent: (type: string) => void
+  setLocation: (href: string) => void
   destroy: () => void
+}
+
+interface WaitHistory {
+  pushState: (...args: unknown[]) => unknown
+  replaceState: (...args: unknown[]) => unknown
+  calls: Array<{ method: 'pushState' | 'replaceState'; thisValue: unknown; args: unknown[] }>
+}
+
+interface FakeEvent {
+  type: string
+}
+
+interface EventHub {
+  addEventListener: (type: string, listener: (event: FakeEvent) => void) => void
+  removeEventListener: (type: string, listener: (event: FakeEvent) => void) => void
+  dispatchEvent: (event: FakeEvent) => boolean
+  listenerCount: (type?: string) => number
+}
+
+function createEventHub(): EventHub {
+  const listeners = new Map<string, Set<(event: FakeEvent) => void>>()
+  return {
+    addEventListener: (type, listener) => {
+      let bucket = listeners.get(type)
+      if (!bucket) {
+        bucket = new Set()
+        listeners.set(type, bucket)
+      }
+      bucket.add(listener)
+    },
+    removeEventListener: (type, listener) => {
+      listeners.get(type)?.delete(listener)
+    },
+    dispatchEvent: (event) => {
+      for (const listener of Array.from(listeners.get(event.type) ?? [])) listener(event)
+      return true
+    },
+    listenerCount: (type) =>
+      type === undefined
+        ? Array.from(listeners.values()).reduce((total, bucket) => total + bucket.size, 0)
+        : (listeners.get(type)?.size ?? 0),
+  }
 }
 
 function createRealm(document: WaitDocument, url: string): WaitRealm {
   const observers: FakeObserver[] = []
   const timers = new Map<object, number>()
   let timersSuspended = false
+  const events = createEventHub()
+  const notifyActiveObservers = (): void => {
+    for (const observer of observers) {
+      if (observer.active) observer.callback()
+    }
+  }
+  class FakeEventClass implements FakeEvent {
+    type: string
+    constructor(type: string) {
+      this.type = type
+    }
+  }
+  const location = { href: url }
+  const updateLocationFromHistory = (nextUrl: unknown): void => {
+    if (typeof nextUrl !== 'string') return
+    try {
+      location.href = new URL(nextUrl, location.href).href
+    } catch {
+      location.href = nextUrl
+    }
+  }
+  const history: WaitHistory = {
+    calls: [],
+    pushState(...args: unknown[]) {
+      history.calls.push({ method: 'pushState', thisValue: this, args })
+      updateLocationFromHistory(args[2])
+      return undefined
+    },
+    replaceState(...args: unknown[]) {
+      history.calls.push({ method: 'replaceState', thisValue: this, args })
+      updateLocationFromHistory(args[2])
+      return undefined
+    },
+  }
   const window = {
-    location: { href: url },
+    location,
+    history,
     fnStarts: 0,
     ready: false,
     fail: true,
     fnActive: 0,
     maxFnActive: 0,
     fnResolvers: [] as Array<(value: boolean) => void>,
+    addEventListener: (type: string, listener: (event: FakeEvent) => void) =>
+      events.addEventListener(type, listener),
+    removeEventListener: (type: string, listener: (event: FakeEvent) => void) =>
+      events.removeEventListener(type, listener),
+    dispatchEvent: (event: FakeEvent) => events.dispatchEvent(event),
   }
   class FakeMutationObserver {
     callback: () => void
@@ -183,22 +273,25 @@ function createRealm(document: WaitDocument, url: string): WaitRealm {
     document,
     window,
     location: window.location,
+    history,
+    Event: FakeEventClass,
     HTMLElement: WaitElement,
     MutationObserver: FakeMutationObserver,
     setTimeout: trackedSetTimeout,
     clearTimeout: trackedClearTimeout,
+    __notifyDomMutation: notifyActiveObservers,
   })
   return {
     context,
     document,
     window,
+    history,
     observers,
     timers,
+    events,
     mutate: (action) => {
       action()
-      for (const observer of observers) {
-        if (observer.active) observer.callback()
-      }
+      notifyActiveObservers()
     },
     suspendTimers: () => {
       timersSuspended = true
@@ -207,6 +300,12 @@ function createRealm(document: WaitDocument, url: string): WaitRealm {
         if (timedHolder.native) clearTimeout(timedHolder.native)
         timedHolder.native = undefined
       }
+    },
+    dispatchEvent: (type) => {
+      events.dispatchEvent({ type })
+    },
+    setLocation: (href) => {
+      location.href = href
     },
     destroy: () => {
       for (const holder of timers.keys()) trackedClearTimeout(holder)
@@ -300,6 +399,30 @@ function registryType(realm: WaitRealm): string {
   ) as string
 }
 
+function urlBridgeType(realm: WaitRealm): string {
+  return vm.runInContext(
+    'typeof globalThis.__autobrowserPageWaitUrlBridge',
+    realm.context,
+  ) as string
+}
+
+function expectNoWaitResources(realm: WaitRealm): void {
+  expect(urlBridgeType(realm)).toBe('undefined')
+  expect(realm.events.listenerCount()).toBe(0)
+  expect(realm.timers.size).toBe(0)
+  expect(registryType(realm)).toBe('undefined')
+}
+
+async function waitForWaitResourcesClean(realm: WaitRealm): Promise<void> {
+  await waitFor(
+    () =>
+      realm.timers.size === 0 &&
+      realm.events.listenerCount() === 0 &&
+      registryType(realm) === 'undefined',
+    'wait resources cleanup',
+  )
+}
+
 describe('单文档 wait 条件状态机', () => {
   test('selector observer 先于首次检查安装，事件唤醒且只发一次 evaluate 并清理', async () => {
     const document = new WaitDocument()
@@ -345,11 +468,12 @@ describe('单文档 wait 条件状态机', () => {
     expect(h.realm.timers.size).toBe(0)
   })
 
-  test('URL 与 fn 由页内兜底成功，fn 异常按 false 且异步检查不重入', async () => {
+  test('URL 事件驱动与 fn 页内兜底成功，fn 异常按 false 且异步检查不重入', async () => {
     const h = createWaitHarness()
     const urlWait = h.domain.waitForUrl(1, '**/ready?*', 500, null)
     await Bun.sleep(20)
-    h.realm.window.location.href = 'https://new.test/ready?x=1'
+    h.realm.setLocation('https://new.test/ready?x=1')
+    h.realm.dispatchEvent('popstate')
     await expect(urlWait).resolves.toEqual({
       waited: true,
       condition: 'url',
@@ -447,25 +571,27 @@ describe('单文档 wait 条件状态机', () => {
     expect(registryType(h.realm)).toBe('undefined')
   })
 
-  test('隐藏页 URL 与 fn 由扩展短 evaluate 接管，不受页内 timer 停摆影响', async () => {
+  test('隐藏页 URL 事件驱动、fn 由扩展侧短 evaluate 接管，不受页内 timer 停摆影响', async () => {
     const document = new WaitDocument()
     document.hidden = true
     const h = createWaitHarness(document)
     h.realm.suspendTimers()
 
     const urlWait = h.domain.waitForUrl(1, '**/ready', 250, null)
-    await Bun.sleep(20)
-    h.realm.window.location.href = 'https://new.test/ready'
+    await waitFor(() => h.conditionAttempts === 1 && h.realm.events.listenerCount('popstate') > 0)
+    h.realm.setLocation('https://new.test/ready')
+    h.realm.dispatchEvent('hashchange')
     await expect(urlWait).resolves.toMatchObject({
       condition: 'url',
       url: 'https://new.test/ready',
     })
+    expect(h.conditionAttempts).toBe(1)
 
     const fnWait = h.domain.waitForExpression(1, 'window.ready', 250, null)
-    await Bun.sleep(20)
+    await waitFor(() => h.conditionAttempts >= 3)
     h.realm.window.ready = true
     await expect(fnWait).resolves.toMatchObject({ condition: 'fn' })
-    expect(h.conditionAttempts).toBe(6)
+    expect(h.conditionAttempts).toBeGreaterThan(2)
     expect(h.realm.timers.size).toBe(0)
     expect(registryType(h.realm)).toBe('undefined')
   })
@@ -725,5 +851,339 @@ describe('单文档 wait 条件状态机', () => {
     expect(h.realm.timers.size).toBe(0)
     expect(registryType(h.realm)).toBe('undefined')
     nextOperation.dispose()
+  })
+
+  test('隐藏页 URL 等待单次 evaluate 事件驱动，无轮询无页内 timer，事件后立即成功', async () => {
+    const document = new WaitDocument()
+    document.hidden = true
+    const h = createWaitHarness(document)
+    h.realm.suspendTimers()
+    const originalPush = h.realm.history.pushState
+    const originalReplace = h.realm.history.replaceState
+    const wait = h.domain.waitForUrl(1, '**/ready?*', 500, null)
+    await waitFor(
+      () =>
+        h.conditionAttempts === 1 &&
+        h.realm.events.listenerCount('popstate') === 1 &&
+        h.realm.history.pushState !== originalPush,
+    )
+    // 等待期间不得有短轮询 evaluate 或页内定时器/消息循环。
+    await Bun.sleep(160)
+    expect(h.conditionAttempts).toBe(1)
+    expect(h.evaluateCalls).toHaveLength(1)
+    expect(h.realm.timers.size).toBe(0)
+    expect(h.expressions.some((expression) => expression.includes('MessageChannel'))).toBe(false)
+    expect(vm.runInContext('typeof MessageChannel', h.realm.context)).toBe('undefined')
+
+    const invokedAt = Date.now()
+    h.realm.window.history.pushState({ spa: true }, 'title', '/ready?x=1')
+    await expect(wait).resolves.toMatchObject({
+      condition: 'url',
+      url: 'https://old.test/ready?x=1',
+      pattern: '**/ready?*',
+    })
+    expect(Date.now() - invokedAt).toBeLessThan(60)
+    expect(h.conditionAttempts).toBe(1)
+    const lastCall = h.realm.history.calls[h.realm.history.calls.length - 1]
+    expect(lastCall?.method).toBe('pushState')
+    expect(lastCall?.thisValue).toBe(h.realm.history)
+    expect(lastCall?.args).toEqual([{ spa: true }, 'title', '/ready?x=1'])
+    expect(h.realm.history.pushState).toBe(originalPush)
+    expect(h.realm.history.replaceState).toBe(originalReplace)
+    await waitForWaitResourcesClean(h.realm)
+    expectNoWaitResources(h.realm)
+  })
+
+  test('隐藏页 URL 等待超时由扩展预算结束并映射 WAIT_NOT_CONFIRMED，清理全部资源', async () => {
+    const document = new WaitDocument()
+    document.hidden = true
+    const h = createWaitHarness(document)
+    h.realm.suspendTimers()
+    const originalPush = h.realm.history.pushState
+    const originalReplace = h.realm.history.replaceState
+    const startedAt = Date.now()
+    await expect(h.domain.waitForUrl(1, '**/never', 30, null)).rejects.toMatchObject({
+      code: 'WAIT_NOT_CONFIRMED',
+    })
+    expect(Date.now() - startedAt).toBeLessThan(400)
+    expect(h.conditionAttempts).toBe(1)
+    expect(h.expressions).toHaveLength(1)
+    await waitFor(() => h.realm.history.pushState === originalPush)
+    expect(h.realm.history.replaceState).toBe(originalReplace)
+    await waitForWaitResourcesClean(h.realm)
+    expectNoWaitResources(h.realm)
+  })
+
+  test('SPA pushState/replaceState 与 popstate/hashchange 立即唤醒隐藏页 URL 等待', async () => {
+    for (const kind of ['pushState', 'replaceState', 'popstate', 'hashchange'] as const) {
+      const document = new WaitDocument()
+      document.hidden = true
+      const h = createWaitHarness(document)
+      h.realm.suspendTimers()
+      const originalPush = h.realm.history.pushState
+      const originalReplace = h.realm.history.replaceState
+      const targetUrl = 'https://old.test/ready?x=1'
+      const wait = h.domain.waitForUrl(1, '**/ready?*', 500, null)
+      await waitFor(() => h.conditionAttempts === 1 && h.realm.events.listenerCount('popstate') > 0)
+      const invokedAt = Date.now()
+      if (kind === 'pushState' || kind === 'replaceState') {
+        const args: unknown[] = [{ kind }, 'spa', '/ready?x=1']
+        h.realm.window.history[kind](...args)
+        await expect(wait).resolves.toMatchObject({
+          condition: 'url',
+          url: targetUrl,
+          pattern: '**/ready?*',
+        })
+        const lastCall = h.realm.history.calls[h.realm.history.calls.length - 1]
+        expect(lastCall?.method).toBe(kind)
+        expect(lastCall?.thisValue).toBe(h.realm.history)
+        expect(lastCall?.args).toEqual(args)
+      } else {
+        h.realm.setLocation(targetUrl)
+        h.realm.dispatchEvent(kind)
+        await expect(wait).resolves.toMatchObject({
+          condition: 'url',
+          url: targetUrl,
+          pattern: '**/ready?*',
+        })
+      }
+      expect(Date.now() - invokedAt).toBeLessThan(60)
+      expect(h.conditionAttempts).toBe(1)
+      expect(h.realm.history.pushState).toBe(originalPush)
+      expect(h.realm.history.replaceState).toBe(originalReplace)
+      await waitForWaitResourcesClean(h.realm)
+      expectNoWaitResources(h.realm)
+    }
+  })
+
+  test('history patch 保留 this/参数/返回值/异常，取消时恢复且并发等待不叠加 patch', async () => {
+    const h = createWaitHarness()
+    const basePush = h.realm.history.pushState
+    const customError = new Error('push failed')
+    const sentinel = { ok: true }
+    const seen: { thisValue?: unknown; args?: unknown[] } = {}
+    const customPush = function (this: unknown, ...args: unknown[]): unknown {
+      seen.thisValue = this
+      seen.args = args
+      if (args[0] === 'boom') throw customError
+      return sentinel
+    }
+    h.realm.history.pushState = customPush
+    const firstOperation = createOperationContext('url-patch-first', null)
+    const first = h.domain.waitForUrl(1, '**/never', 5_000, null, firstOperation.context)
+    const firstOutcome = first.catch((error: unknown) => error)
+    await waitFor(
+      () =>
+        h.conditionAttempts === 1 &&
+        h.realm.events.listenerCount('popstate') === 1 &&
+        h.realm.history.pushState !== customPush,
+    )
+    const patchedPush = h.realm.history.pushState
+    expect(patchedPush).not.toBe(customPush)
+
+    const result = h.realm.window.history.pushState('state', 'title', '/next')
+    expect(result).toBe(sentinel)
+    expect(seen.thisValue).toBe(h.realm.history)
+    expect(seen.args).toEqual(['state', 'title', '/next'])
+    let thrown: unknown
+    try {
+      h.realm.history.pushState('boom', '', '/boom')
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).toBe(customError)
+
+    const secondOperation = createOperationContext('url-patch-second', null)
+    const second = h.domain.waitForUrl(1, '**/other', 5_000, null, secondOperation.context)
+    const secondOutcome = second.catch((error: unknown) => error)
+    await waitFor(
+      () =>
+        h.conditionAttempts === 2 &&
+        h.realm.events.listenerCount('popstate') === 1 &&
+        h.realm.events.listenerCount('hashchange') === 1,
+    )
+    // 同一文档共享一份 history patch，不因并发等待再次包装。
+    expect(h.realm.history.pushState).toBe(patchedPush)
+
+    firstOperation.cancel('stop first wait')
+    await expect(firstOutcome).resolves.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    expect(h.realm.history.pushState).toBe(patchedPush)
+    expect(h.realm.events.listenerCount('popstate')).toBe(1)
+    expect(h.realm.events.listenerCount('hashchange')).toBe(1)
+
+    secondOperation.cancel('stop second wait')
+    await expect(secondOutcome).resolves.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    await waitFor(() => h.realm.history.pushState === customPush)
+    await waitForWaitResourcesClean(h.realm)
+    expectNoWaitResources(h.realm)
+    h.realm.history.pushState = basePush
+    firstOperation.dispose()
+    secondOperation.dispose()
+  })
+
+  test('等待期间页面替换 pushState wrapper：清理不覆盖且同页再次等待仍能收到 URL 事件', async () => {
+    const h = createWaitHarness()
+    const originalPush = h.realm.history.pushState
+    const originalReplace = h.realm.history.replaceState
+    const first = h.domain.waitForUrl(1, '**/ready', 500, null)
+    await waitFor(
+      () =>
+        h.conditionAttempts === 1 &&
+        h.realm.events.listenerCount('popstate') === 1 &&
+        h.realm.history.pushState !== originalPush,
+    )
+    const patchedPush = h.realm.history.pushState
+    let pageWrapperCalled = 0
+    const pageWrapper = function (this: unknown, ...args: unknown[]): unknown {
+      pageWrapperCalled += 1
+      return patchedPush.apply(this, args)
+    }
+    h.realm.history.pushState = pageWrapper
+
+    h.realm.window.history.pushState({ page: true }, 'title', '/ready')
+    await expect(first).resolves.toMatchObject({
+      condition: 'url',
+      url: 'https://old.test/ready',
+      pattern: '**/ready',
+    })
+    await waitForWaitResourcesClean(h.realm)
+    // 清理只恢复仍等于本扩展 wrapper 的 replaceState；页面的 pushState wrapper 不得被覆盖。
+    expect(h.realm.history.pushState).toBe(pageWrapper)
+    expect(h.realm.history.replaceState).toBe(originalReplace)
+    expect(pageWrapperCalled).toBe(1)
+    expectNoWaitResources(h.realm)
+
+    // 清理后页面 wrapper 仍然存活并继续生效。
+    h.realm.window.history.pushState({ page: true }, 'title', '/after')
+    expect(pageWrapperCalled).toBe(2)
+
+    // 同页再次等待，页面 wrapper 链上的旧 wrapper 不再依赖，新 bridge 仍能收到 URL 事件。
+    const second = h.domain.waitForUrl(1, '**/second', 500, null)
+    await waitFor(
+      () =>
+        h.conditionAttempts === 2 &&
+        h.realm.events.listenerCount('popstate') === 1 &&
+        h.realm.history.pushState !== pageWrapper,
+    )
+    const invokedAt = Date.now()
+    h.realm.window.history.pushState({ page: true }, 'title', '/second')
+    await expect(second).resolves.toMatchObject({
+      condition: 'url',
+      url: 'https://old.test/second',
+      pattern: '**/second',
+    })
+    expect(Date.now() - invokedAt).toBeLessThan(60)
+    expect(pageWrapperCalled).toBe(3)
+    await waitFor(() => h.realm.history.pushState === pageWrapper)
+    expect(h.realm.history.pushState).toBe(pageWrapper)
+    expect(h.realm.history.replaceState).toBe(originalReplace)
+    expect(pageWrapperCalled).toBe(3)
+    await waitForWaitResourcesClean(h.realm)
+    expectNoWaitResources(h.realm)
+  })
+
+  test('隐藏页 fn 走扩展侧 100ms 短 evaluate 多次检测，预算与清理不变', async () => {
+    const document = new WaitDocument()
+    document.hidden = true
+    const h = createWaitHarness(document)
+    h.realm.suspendTimers()
+    const wait = h.domain.waitForExpression(1, 'window.ready', 400, null)
+    await waitFor(() => h.conditionAttempts >= 3)
+    expect(h.realm.window.ready).toBe(false)
+    expect(h.expressions.some((expression) => expression.includes('MessageChannel'))).toBe(false)
+    expect(vm.runInContext('typeof MessageChannel', h.realm.context)).toBe('undefined')
+    h.realm.window.ready = true
+    const readyAt = Date.now()
+    await expect(wait).resolves.toMatchObject({ waited: true, condition: 'fn' })
+    expect(Date.now() - readyAt).toBeLessThan(200)
+    expect(h.conditionAttempts).toBeGreaterThan(2)
+    expect(h.evaluateCalls.length).toBeGreaterThan(2)
+    expect(h.realm.timers.size).toBe(0)
+    expect(registryType(h.realm)).toBe('undefined')
+  })
+
+  test('隐藏页异步 fn 不重入且取消立即返回 COMMAND_CANCELLED', async () => {
+    const document = new WaitDocument()
+    document.hidden = true
+    const h = createWaitHarness(document)
+    h.realm.suspendTimers()
+    const deferredFn = `(async () => {
+      window.fnStarts++;
+      window.fnActive++;
+      window.maxFnActive = Math.max(window.maxFnActive, window.fnActive);
+      return await new Promise((resolve) => {
+        window.fnResolvers.push((value) => {
+          window.fnActive--;
+          resolve(value);
+        });
+      });
+    })()`
+    const operation = createOperationContext('hidden-fn-async', null)
+    const pending = h.domain.waitForExpression(1, deferredFn, 5_000, null, operation.context)
+    const outcome = pending.catch((error: unknown) => error)
+    await waitFor(() => h.realm.window.fnResolvers.length === 1)
+    await Bun.sleep(150)
+    expect(h.realm.window.fnStarts).toBe(1)
+    expect(h.realm.window.fnActive).toBe(1)
+    expect(h.realm.window.maxFnActive).toBe(1)
+    expect(h.realm.window.fnResolvers).toHaveLength(1)
+    expect(h.conditionAttempts).toBe(2)
+
+    operation.cancel('stop hidden async fn')
+    await expect(outcome).resolves.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    await waitFor(() => registryType(h.realm) === 'undefined' && h.realm.timers.size === 0)
+    h.realm.window.fnResolvers[0]!(false)
+    await Bun.sleep(10)
+    expect(h.realm.window.maxFnActive).toBe(1)
+    expect(h.realm.window.fnActive).toBe(0)
+    expectNoWaitResources(h.realm)
+    operation.dispose()
+  })
+
+  test('可见页 fn 保持单次长 evaluate，回到 100ms 节拍且不被 DOM 变化提前唤醒', async () => {
+    const h = createWaitHarness()
+    const wait = h.domain.waitForExpression(
+      1,
+      '(window.fnStarts = (window.fnStarts || 0) + 1, window.ready)',
+      500,
+      null,
+    )
+    await waitFor(() => h.realm.window.fnStarts === 1)
+    expect(h.conditionAttempts).toBe(1)
+    expect(h.realm.observers).toHaveLength(0)
+    const beforeMutation = h.realm.window.fnStarts
+    h.realm.mutate(() => h.realm.document.nodes.push(new WaitElement('div')))
+    await Bun.sleep(20)
+    // DOM 变化不再立即唤醒 fn；首个 100ms 节拍尚未到达。
+    expect(h.realm.window.fnStarts).toBe(beforeMutation)
+    h.realm.window.ready = true
+    await expect(wait).resolves.toMatchObject({ waited: true, condition: 'fn' })
+    expect(h.conditionAttempts).toBe(1)
+    expect(h.evaluateCalls).toHaveLength(1)
+    expect(h.realm.window.fnStarts).toBe(2)
+    expect(h.realm.observers).toHaveLength(0)
+    await waitFor(() => h.realm.timers.size === 0)
+    expectNoWaitResources(h.realm)
+  })
+
+  test('可见页 fn 自身持续修改 DOM 时按 100ms 节拍执行，固定预算内次数有明确上限', async () => {
+    const h = createWaitHarness()
+    const startedAt = Date.now()
+    await expect(
+      h.domain.waitForExpression(
+        1,
+        '(() => { window.fnStarts += 1; document.body.innerText = "mutated-" + window.fnStarts; __notifyDomMutation(); return false; })()',
+        150,
+        null,
+      ),
+    ).rejects.toMatchObject({ code: 'WAIT_NOT_CONFIRMED' })
+    const elapsed = Date.now() - startedAt
+    expect(elapsed).toBeLessThan(500)
+    // 100ms 节拍 + 边界最终检查；固定预算内执行次数必须是可数的个位数。
+    expect(h.realm.window.fnStarts).toBeGreaterThanOrEqual(2)
+    expect(h.realm.window.fnStarts).toBeLessThanOrEqual(5)
+    expect(h.realm.observers).toHaveLength(0)
+    expect(h.realm.timers.size).toBe(0)
+    expect(registryType(h.realm)).toBe('undefined')
   })
 })
