@@ -43,7 +43,11 @@ interface CommandHandlerDependencies extends CommandDomainDependencies {
   handleBookmarksCommand: ScopeHandler
   handleReadingListCommand: ScopeHandler
   handleDownloadsCommand: ScopeHandler
-  handleBatchCommand: (args: CommandArgs, context?: CommandExecutionContext) => Promise<unknown>
+  handleBatchCommand: (
+    args: CommandArgs,
+    context?: CommandExecutionContext,
+    heldQueueKey?: string,
+  ) => Promise<unknown>
 }
 
 function readFillFormFields(args: CommandArgs): Array<{ selector: string; value: string }> {
@@ -812,7 +816,11 @@ export function createCommandHandlers({
     return await handleWait(scope.tabId, scope.args, scope.frameSelector, context)
   })
   register(['console', 'errors'], async ({ scope }) => await handleDiagnosticsCommand(scope))
-  register(['batch'], async ({ scope, context }) => await handleBatchCommand(scope.args, context))
+  register(
+    ['batch'],
+    async ({ scope, context }) =>
+      await handleBatchCommand(scope.args, context, scope.batchHeldQueueKey),
+  )
   register(['script'], async ({ scope }) => {
     const { action, args } = scope
     if (action === 'add') {

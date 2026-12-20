@@ -129,4 +129,6 @@ export interface CommandRunScope {
   limit?: number
   /** 上一次响应返回的不透明续页 token */
   cursor: string
+  /** 仅 batch：外层已占用的队列槽 key，供内部步骤避让同键重入；非 batch 省略 */
+  batchHeldQueueKey?: string
 }

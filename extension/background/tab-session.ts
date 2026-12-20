@@ -93,7 +93,19 @@ export function createTabSessionRegistry({
       }
       session.cdpAttached = true
       state.targeting.attachedTabs.add(tabId)
-      await onAttached(tabId)
+      try {
+        await onAttached(tabId)
+      } catch (error) {
+        // 仅本次尝试仍拥有会话时回滚就绪标记；已被 detachDebugger / 新尝试接管时不能碰别人的状态
+        if (session.ownerToken === token) {
+          state.targeting.attachedTabs.delete(tabId)
+          session.cdpAttached = false
+          session.ownerToken = null
+          // 不 await：detach 卡死也不能阻塞原始初始化错误抛出，也不能让下一次 ensureAttached 永久等待
+          void detach({ tabId }).catch(() => {})
+        }
+        throw error
+      }
       // 初始化期间若被外部 detach / 超时恢复作废，不能让残留的 attachedTabs 冒充已就绪
       if (session.disposed || session.ownerToken !== token) {
         return await handleStaleAttempt()

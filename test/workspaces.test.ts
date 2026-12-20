@@ -474,6 +474,73 @@ describe('workspace lease lifecycle', () => {
     releaseWrite()
   })
 
+  test('command lease timer renews attachment without rewriting workspace targetTabId', async () => {
+    const state = createExtensionState(1)
+    const targetCalls: TabInput[] = []
+    const manager = createWorkspaceManager({
+      state,
+      getTargetTab: async (input) => {
+        targetCalls.push(input)
+        return stubTab(tabIdFromInput(input))
+      },
+      listTabs: async () => [],
+      storageGet: async () => ({}),
+      storageSet: async () => {},
+    })
+    await manager.attach('ai-a', 1)
+    await manager.attach('ai-a', 2)
+    // attach(2) 把 workspace 目标切到 B；A 仍是同一 workspace 的 attachment
+    expect(state.workspaces.workspaces.get('ai-a')?.targetTabId).toBe(2)
+    const beforeLease = state.workspaces.attachments.get(1)!.leaseExpiresAt
+    const targetCallsBefore = targetCalls.length
+
+    const stop = manager.startCommandLease('ai-a', 1, 20)
+    await new Promise((resolve) => setTimeout(resolve, 70))
+    stop()
+
+    const attachment = state.workspaces.attachments.get(1)!
+    expect(Date.parse(attachment.leaseExpiresAt)).toBeGreaterThan(Date.parse(beforeLease))
+    // 核心回归：续租不能借 resolveCommandTab 把用户切到 B 的 workspace 目标改回旧 tab A
+    expect(state.workspaces.workspaces.get('ai-a')?.targetTabId).toBe(2)
+    expect(targetCalls.length).toBe(targetCallsBefore)
+
+    const leaseAfterStop = attachment.leaseExpiresAt
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(state.workspaces.attachments.get(1)?.leaseExpiresAt).toBe(leaseAfterStop)
+  })
+
+  test('command lease timer stops renewing once the attachment is removed', async () => {
+    const state = createExtensionState(1)
+    const targetCalls: TabInput[] = []
+    const manager = createWorkspaceManager({
+      state,
+      getTargetTab: async (input) => {
+        targetCalls.push(input)
+        return stubTab(tabIdFromInput(input))
+      },
+      listTabs: async () => [],
+      storageGet: async () => ({}),
+      storageSet: async () => {},
+    })
+    await manager.attach('ai-a', 1)
+    await manager.attach('ai-a', 2)
+    const workspace = state.workspaces.workspaces.get('ai-a')!
+    const targetCallsBefore = targetCalls.length
+
+    const stop = manager.startCommandLease('ai-a', 1, 20)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    const lastActiveBeforeDetach = workspace.lastActiveAt
+    state.workspaces.attachments.delete(1)
+    await new Promise((resolve) => setTimeout(resolve, 70))
+
+    // attachment 已移除：timer 直接早退，不重新 attach、不改目标、不再 touch
+    expect(workspace.lastActiveAt).toBe(lastActiveBeforeDetach)
+    expect(workspace.targetTabId).toBe(2)
+    expect(state.workspaces.attachments.has(1)).toBe(false)
+    expect(targetCalls.length).toBe(targetCallsBefore)
+    stop()
+  })
+
   test('expiry releases ownership without closing or reloading the page', async () => {
     let timestamp = 1_000
     const state = createExtensionState(1)

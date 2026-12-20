@@ -38,6 +38,8 @@ describe('error action table', () => {
   test('marks genuinely retryable failures so callers do not treat them as fatal', () => {
     expect(describeErrorCode('COMMAND_TIMEOUT')?.retryable).toBe(true)
     expect(describeErrorCode('EXTENSION_DISCONNECTED')?.retryable).toBe(true)
+    expect(describeErrorCode('DEBUGGER_DOMAIN_INIT_FAILED')?.retryable).toBe(true)
+    expect(describeErrorCode('INIT_SCRIPT_REPLAY_FAILED')?.retryable).toBe(true)
     expect(describeErrorCode('STALE_TAB_HANDLE')?.retryable).toBe(false)
     expect(describeErrorCode('COMMAND_EXECUTION_UNKNOWN')?.retryable).toBe(false)
     expect(describeErrorCode('DOWNLOAD_INVALID_STATE')?.action).toContain('canResume')

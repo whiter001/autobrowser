@@ -17,6 +17,7 @@ import { createManagedTabFactory } from './background/managed-tab.js'
 import { createCommandRouter } from './background/command-router.js'
 import { createConnectionRuntime } from './background/connection.js'
 import { createDebuggerCommandSender } from './background/debugger-command.js'
+import { enableDebuggerDomains } from './background/debugger-domains.js'
 import { createExtensionControl } from './background/extension-control.js'
 import { readExtensionBuildInfo } from './background/build-info.js'
 import { createBookmarksDomain } from './background/bookmarks.js'
@@ -63,7 +64,9 @@ const tabSessions = createTabSessionRegistry({
     ),
   clearFrameContext: (tabId) => frameContext.clearTab(tabId),
   onAttached: async (tabId) => {
-    await enableDebuggerDomains(tabId)
+    // 核心 CDP 域或 init script 重放失败必须抛错：ensureAttached 会回滚 attachedTabs 并释放调试器，
+    // 不能留下看似就绪、实际无法工作的半初始化会话。
+    await enableDebuggerDomains(tabId, (method) => sendRawDebuggerCommand(tabId, method, {}))
     // attach 已成功，route 刷新失败不反向判 attach 失败；显式 route 命令会自己感知并回滚
     await network.refreshInterceptors(tabId).catch((error: unknown) => {
       console.warn('failed to refresh network interceptors on attach', tabId, error)
@@ -318,15 +321,6 @@ async function sendRawDebuggerCommand<TResult = unknown>(
   params: Record<string, unknown> = {},
 ): Promise<TResult> {
   return await debuggerSendCommand<TResult>({ tabId }, method, params)
-}
-
-async function enableDebuggerDomains(tabId: number): Promise<void> {
-  await Promise.allSettled([
-    sendRawDebuggerCommand(tabId, 'Runtime.enable', {}),
-    sendRawDebuggerCommand(tabId, 'Console.enable', {}),
-    sendRawDebuggerCommand(tabId, 'Network.enable', {}),
-    sendRawDebuggerCommand(tabId, 'Page.enable', {}),
-  ])
 }
 
 async function listTabs() {

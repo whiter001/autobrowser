@@ -91,6 +91,8 @@ export interface CommandQueue {
       workspace?: string | null
       requestedAt?: string | null
       receivedAt?: string | null
+      /** 父命令被取消时联动取消本排队/运行项（batch 子步骤传播取消） */
+      parentSignal?: AbortSignal | undefined
     },
   ) => Promise<TResult>
   cancel: (id: string) => boolean
@@ -139,6 +141,15 @@ interface QueueItem<TResult = unknown> extends CommandQueueEntry {
 export function createCommandQueue(options: CommandQueueOptions = {}): CommandQueue {
   const queues = new Map<string, QueueItem[]>()
   const itemsById = new Map<string, QueueItem>()
+  /** 子步骤对父 AbortSignal 的清理闭包；不挂到 QueueItem 上，避免影响历史序列化/对象形态 */
+  const parentSignalCleanups = new Map<string, () => void>()
+
+  function cleanupParentSignal(id: string): void {
+    const cleanup = parentSignalCleanups.get(id)
+    if (!cleanup) return
+    parentSignalCleanups.delete(id)
+    cleanup()
+  }
   const history: CommandQueueEntry[] = []
   /** 未进入 FIFO 的失败：与命令历史分开保存，不覆盖原时间线 */
   const failures: CommandQueueEntry[] = []
@@ -373,6 +384,7 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
   function settleCancelled(item: QueueItem, reason: string): void {
     if (item.settled) return
     item.settled = true
+    cleanupParentSignal(item.id)
     item.state = 'cancelled'
     item.operation?.cancel(reason)
     itemsById.delete(item.id)
@@ -433,6 +445,7 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
       )
       .finally(() => {
         operation.dispose()
+        cleanupParentSignal(item.id)
         const current = queues.get(key)
         if (current && current[0] === item) current.shift()
         if (!current?.length) queues.delete(key)
@@ -450,9 +463,11 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
       workspace?: string | null
       requestedAt?: string | null
       receivedAt?: string | null
+      parentSignal?: AbortSignal | undefined
     } = {},
   ): Promise<TResult> {
     const id = requestOptions.id || crypto.randomUUID()
+    const parentSignal = requestOptions.parentSignal
     return new Promise<TResult>((resolve, reject) => {
       const enqueueRestored = () => {
         const item: QueueItem<TResult> = {
@@ -475,11 +490,27 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
           reject,
           settled: false,
         }
+        // 父命令已取消：不入队、不执行，直接以 COMMAND_CANCELLED 拒绝（仍记入命令历史）
+        if (parentSignal?.aborted) {
+          settleCancelled(item as QueueItem, 'parent command cancelled')
+          return
+        }
         const queue = queues.get(key) || []
         queue.push(item as QueueItem)
         queues.set(key, queue)
         itemsById.set(id, item as QueueItem)
         persist()
+        if (parentSignal) {
+          const onParentAbort = () => {
+            cancelWithReason(id, 'parent command cancelled')
+          }
+          parentSignal.addEventListener('abort', onParentAbort, { once: true })
+          parentSignalCleanups.set(id, () => {
+            parentSignal.removeEventListener('abort', onParentAbort)
+          })
+          // 注册监听后若父命令已取消则立即摘除；仍保留 pump 处理同队后续项
+          if (parentSignal.aborted) cancelWithReason(id, 'parent command cancelled')
+        }
         pump(key)
       }
       if (storage) void restoration.then(enqueueRestored)
@@ -487,14 +518,14 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
     })
   }
 
-  function cancel(id: string): boolean {
+  function cancelWithReason(id: string, reason: string): boolean {
     const item = itemsById.get(id)
     if (!item) return false
     if (item.state === 'running') {
       const queue = queues.get(item.key)
       if (queue?.[0] === item) queue.shift()
       if (!queue?.length) queues.delete(item.key)
-      settleCancelled(item, 'caller deadline elapsed while running')
+      settleCancelled(item, `${reason} while running`)
       if (queue?.length) pump(item.key)
       return true
     }
@@ -502,8 +533,12 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
     const index = queue?.indexOf(item) ?? -1
     if (index >= 0) queue?.splice(index, 1)
     if (!queue?.length) queues.delete(item.key)
-    settleCancelled(item, 'caller deadline elapsed while queued')
+    settleCancelled(item, `${reason} while queued`)
     return true
+  }
+
+  function cancel(id: string): boolean {
+    return cancelWithReason(id, 'caller deadline elapsed')
   }
 
   function reset(key: string): number {

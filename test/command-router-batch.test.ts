@@ -807,3 +807,269 @@ describe('command router batch handling', () => {
     expect(waitUrlCalls).toEqual([{ url: '#/outNet', timeout: 5000 }])
   })
 })
+
+describe('batch step queue ownership and parent cancellation', () => {
+  test('multi-target batch steps enter each target tab FIFO behind external commands', async () => {
+    const events: string[] = []
+    let releaseStep1!: () => void
+    const step1Gate = new Promise<void>((resolve) => {
+      releaseStep1 = resolve
+    })
+    let step1Started!: () => void
+    const step1Entered = new Promise<void>((resolve) => {
+      step1Started = resolve
+    })
+    const { router } = createMinimalRouter({
+      clickSelector: async (tabId, selector) => {
+        const name = String(selector)
+        events.push(`start:${name}`)
+        if (name === '#s1') {
+          step1Started()
+          await step1Gate
+        }
+        events.push(`end:${name}`)
+        return { found: true, tabId, selector }
+      },
+    })
+
+    const batch = router.handleCommand({
+      command: 'batch',
+      args: {
+        steps: [
+          { command: 'click', args: { selector: '#s1', tabId: 5 } },
+          { command: 'click', args: { selector: '#s2', tabId: 6 } },
+        ],
+      },
+    })
+    await step1Entered
+
+    const ext5 = router.handleCommand({
+      command: 'click',
+      args: { selector: '#ext5', tabId: 5 },
+    })
+    const ext6 = router.handleCommand({
+      command: 'click',
+      args: { selector: '#ext6', tabId: 6 },
+    })
+    await ext6
+    // 外部 tab5 命令排在同 tab 的步骤 1 之后；步骤 2 必须等步骤 1 完成
+    await Bun.sleep(10)
+    expect(events).toContain('end:#ext6')
+    expect(events).not.toContain('start:#ext5')
+    expect(events).not.toContain('start:#s2')
+    expect(events.indexOf('start:#s1')).toBeGreaterThanOrEqual(0)
+
+    releaseStep1()
+    await batch
+    await ext5
+
+    expect(events.indexOf('start:#s2')).toBeGreaterThan(events.indexOf('end:#s1'))
+    expect(events.indexOf('start:#ext5')).toBeGreaterThan(events.indexOf('end:#s1'))
+    expect(events.indexOf('end:#s2')).toBeGreaterThan(events.indexOf('start:#s2'))
+  })
+
+  test('cancelling a multi-target batch cancels steps still queued behind a slow tab command', async () => {
+    let releaseSlow!: () => void
+    const slowGate = new Promise<void>((resolve) => {
+      releaseSlow = resolve
+    })
+    let slowStarted!: () => void
+    const slowEntered = new Promise<void>((resolve) => {
+      slowStarted = resolve
+    })
+    const clicked: string[] = []
+    const { router } = createMinimalRouter({
+      clickSelector: async (_tabId, selector) => {
+        const name = String(selector)
+        clicked.push(name)
+        if (name === '#slow') {
+          slowStarted()
+          await slowGate
+        }
+        return { found: true, selector }
+      },
+    })
+
+    const slow = router.handleCommand({
+      command: 'click',
+      args: { selector: '#slow', tabId: 5 },
+    })
+    await slowEntered
+
+    const batch = router.handleCommand({
+      command: 'batch',
+      id: 'cancelled-multi-batch',
+      args: {
+        steps: [
+          { command: 'click', args: { selector: '#queued-step', tabId: 5 } },
+          { command: 'click', args: { selector: '#other-tab', tabId: 6 } },
+        ],
+      },
+    })
+    const batchOutcome = batch.catch((error) => error)
+    await Bun.sleep(10)
+    expect(clicked).toEqual(['#slow'])
+
+    const cancelled = await router.handleCommand({
+      command: 'command',
+      args: { action: 'cancel', commandId: 'cancelled-multi-batch' },
+    })
+    expect(cancelled).toMatchObject({ commandId: 'cancelled-multi-batch', cancelled: true })
+
+    // 慢命令仍未释放：外层 batch 与排队步骤必须已被取消传播结束，不能傻等外部命令
+    const outcome = await Promise.race([
+      batchOutcome,
+      new Promise<string>((resolve) => setTimeout(() => resolve('waiting'), 1000)),
+    ])
+    expect(outcome).toMatchObject({ code: 'COMMAND_CANCELLED' })
+    expect(clicked).toEqual(['#slow'])
+
+    releaseSlow()
+    await slow
+    await Bun.sleep(10)
+    // 被取消的排队步骤不会在慢命令释放后补跑
+    expect(clicked).toEqual(['#slow'])
+    void batch
+  })
+
+  test('a single-target batch keeps its steps atomic on the tab FIFO', async () => {
+    const order: string[] = []
+    let releaseSlow!: () => void
+    const slowGate = new Promise<void>((resolve) => {
+      releaseSlow = resolve
+    })
+    let slowStarted!: () => void
+    const slowEntered = new Promise<void>((resolve) => {
+      slowStarted = resolve
+    })
+    let releaseStep1!: () => void
+    const step1Gate = new Promise<void>((resolve) => {
+      releaseStep1 = resolve
+    })
+    let step1Started!: () => void
+    const step1Entered = new Promise<void>((resolve) => {
+      step1Started = resolve
+    })
+    const { router } = createMinimalRouter({
+      clickSelector: async (_tabId, selector) => {
+        const name = String(selector)
+        order.push(name)
+        if (name === '#slow') {
+          slowStarted()
+          await slowGate
+        }
+        if (name === '#s1') {
+          step1Started()
+          await step1Gate
+        }
+        return { found: true, selector }
+      },
+    })
+
+    const slow = router.handleCommand({
+      command: 'click',
+      args: { selector: '#slow', tabId: 5 },
+    })
+    await slowEntered
+    const batch = router.handleCommand({
+      command: 'batch',
+      args: {
+        steps: [
+          { command: 'click', args: { selector: '#s1', tabId: 5 } },
+          { command: 'click', args: { selector: '#s2', tabId: 5 } },
+        ],
+      },
+    })
+    await Bun.sleep(10)
+    expect(order).toEqual(['#slow'])
+    releaseSlow()
+    await slow
+    await step1Entered
+
+    const external = router.handleCommand({
+      command: 'click',
+      args: { selector: '#ext', tabId: 5 },
+    })
+    await Bun.sleep(10)
+    // 步骤 2 与外部命令都必须等整个 batch 原子块结束（步骤 1 仍占着 tab:5 槽）
+    expect(order).toEqual(['#slow', '#s1'])
+    releaseStep1()
+    await batch
+    await external
+    expect(order).toEqual(['#slow', '#s1', '#s2', '#ext'])
+  })
+
+  test('workspace implicit-target batch steps enter the resolved workspace tab FIFO', async () => {
+    const order: string[] = []
+    let releaseSlow!: () => void
+    const slowGate = new Promise<void>((resolve) => {
+      releaseSlow = resolve
+    })
+    let slowStarted!: () => void
+    const slowEntered = new Promise<void>((resolve) => {
+      slowStarted = resolve
+    })
+    const { router } = createMinimalRouter({
+      getTargetTab: async (input) => ({
+        id: typeof input === 'number' ? input : Number(String(input).replace(/^t/, '')) || 1,
+      }),
+      listTabs: async () => [
+        {
+          id: 1,
+          handle: 't1',
+          title: 'A',
+          url: 'https://a.example',
+          active: false,
+          pinned: false,
+          status: 'complete',
+          windowId: 1,
+        },
+        {
+          id: 2,
+          handle: 't2',
+          title: 'B',
+          url: 'https://b.example',
+          active: false,
+          pinned: false,
+          status: 'complete',
+          windowId: 1,
+        },
+      ],
+      clickSelector: async (tabId, selector) => {
+        const name = String(selector)
+        order.push(`${name}@${String(tabId)}`)
+        if (name === '#slow') {
+          slowStarted()
+          await slowGate
+        }
+        return { found: true, selector }
+      },
+    })
+    await router.handleCommand({
+      command: 'tab.attach',
+      args: { workspace: 'ai-a', handle: 't1' },
+    })
+    const slow = router.handleCommand({
+      command: 'click',
+      args: { selector: '#slow', tabId: 1 },
+    })
+    await slowEntered
+    const batch = router.handleCommand({
+      command: 'batch',
+      args: {
+        workspace: 'ai-a',
+        steps: [
+          { command: 'click', args: { selector: '#w1' } },
+          { command: 'click', args: { selector: '#w2' } },
+        ],
+      },
+    })
+    await Bun.sleep(20)
+    // 步骤按 workspace 解析出的 tab:1 进入 FIFO，必须排在占用 tab:1 的慢命令之后
+    expect(order).toEqual(['#slow@1'])
+    releaseSlow()
+    await slow
+    await batch
+    expect(order).toEqual(['#slow@1', '#w1@1', '#w2@1'])
+  })
+})

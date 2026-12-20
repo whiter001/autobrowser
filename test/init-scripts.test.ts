@@ -195,6 +195,56 @@ describe('init script domain', () => {
     ])
   })
 
+  test('replayForTab rejects with INIT_SCRIPT_REPLAY_FAILED and lists failed scripts', async () => {
+    const state = createExtensionState(57978)
+    state.targeting.attachedTabs.add(1)
+    const calls: DebuggerCall[] = []
+    let nextIdentifier = 1
+    const domain = createInitScriptDomain({
+      state,
+      sendRawDebuggerCommand: async <TResult = unknown>(
+        tabId: number,
+        method: string,
+        params: Record<string, unknown> = {},
+      ): Promise<TResult> => {
+        calls.push({ tabId, method, params })
+        if (method !== 'Page.addScriptToEvaluateOnNewDocument') return {} as TResult
+        if (params.source === 'broken = 1') throw new Error('source rejected')
+        return { identifier: `cdp-${nextIdentifier++}` } as TResult
+      },
+    })
+    await domain.addScript('good = 1', { global: true })
+    const bad = (await domain.addScript('broken = 1', { global: true })) as {
+      script: { id: string }
+    }
+    calls.length = 0
+
+    let failure: unknown
+    try {
+      await domain.replayForTab(9)
+    } catch (error) {
+      failure = error
+    }
+    expect(failure).toMatchObject({
+      code: 'INIT_SCRIPT_REPLAY_FAILED',
+      retryable: true,
+      details: {
+        tabId: 9,
+        failedScriptIds: [bad.script.id],
+        failureCount: 1,
+      },
+    })
+    expect((failure as Error).message).toContain('source rejected')
+    // 失败脚本之外的其他脚本仍被重放（全部 settle 后才汇总报错）
+    expect(calls.map((call) => call.params.source).sort()).toEqual(['broken = 1', 'good = 1'])
+  })
+
+  test('replayForTab resolves when every matching script registers cleanly', async () => {
+    const { domain } = createDomain([1])
+    await domain.addScript('ok = 1', { global: true })
+    await expect(domain.replayForTab(9)).resolves.toBeUndefined()
+  })
+
   test('list returns machine-readable summaries without full sources', async () => {
     const { domain } = createDomain()
 

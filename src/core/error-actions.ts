@@ -113,6 +113,16 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     action:
       "Chromium refused to attach the debugger because the tab's document embeds a frame from another extension. Reload the tab (or navigate it away) to leave the restricted document, then retry; or disable the extension that injects that frame. Do not replay side-effecting scripts before the debugger is attached again.",
   },
+  DEBUGGER_DOMAIN_INIT_FAILED: {
+    retryable: true,
+    action:
+      "A required CDP domain (Runtime/Console/Network/Page) failed to enable after attach; the extension rolled back the tab's ready state and issued debugger detach. Retry the command once; if it keeps failing, run 'tab detach' then 'tab attach' or reopen the tab in a clean session.",
+  },
+  INIT_SCRIPT_REPLAY_FAILED: {
+    retryable: true,
+    action:
+      "An init script failed to replay on the fresh attach; the extension rolled back the tab's ready state and issued debugger detach. Retry the command once to replay on a new attach; if it keeps failing, inspect the scripts with 'script list' and remove the broken source with 'script remove <id>'.",
+  },
   CDP_COMMAND_FAILED: {
     retryable: false,
     action:

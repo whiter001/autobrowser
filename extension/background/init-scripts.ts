@@ -1,3 +1,4 @@
+import { createCodedError } from './errors.js'
 import type { ExtensionState, InitScriptRecord } from './types.js'
 
 type SendDebuggerCommand = <TResult = unknown>(
@@ -325,7 +326,37 @@ export function createInitScriptDomain({
       return
     }
 
-    await Promise.allSettled(records.map((record) => registerOnTab(tabId, record)))
+    // 每条各自 settle 后再汇总失败：不能在第一条失败时提前抛错，让其余注册请求继续在 detach 途中飞行
+    const results = await Promise.all(
+      records.map(async (record) => {
+        try {
+          await registerOnTab(tabId, record)
+          return null
+        } catch (error) {
+          return {
+            id: record.id,
+            message: error instanceof Error ? error.message : String(error),
+          }
+        }
+      }),
+    )
+    const failures = results.filter(
+      (entry): entry is { id: string; message: string } => entry !== null,
+    )
+    if (failures.length === 0) return
+    const failedScriptIds = failures.map((entry) => entry.id)
+    throw createCodedError(
+      `failed to replay ${failures.length} init script(s) on tab ${tabId}: ${failures
+        .map((entry) => `${entry.id} (${entry.message})`)
+        .join('; ')}`,
+      'INIT_SCRIPT_REPLAY_FAILED',
+      {
+        retryable: true,
+        suggestedAction:
+          "Retry the command once so the extension replays scripts on a fresh attach; if it keeps failing, inspect the scripts with 'script list' and remove any broken source with 'script remove <id>'.",
+        details: { tabId, failedScriptIds, failureCount: failures.length },
+      },
+    )
   }
 
   /**

@@ -428,3 +428,80 @@ describe('tab session pending reconcile coordination with ensureAttached', () =>
     expect(state.targeting.attachedTabs.has(7)).toBe(true)
   })
 })
+
+describe('tab session initialization rollback', () => {
+  test('onAttached failure rolls back readiness and releases the debugger', async () => {
+    const state = createExtensionState(57978)
+    let initCalls = 0
+    let detachCalls = 0
+    const registry = createTabSessionRegistry({
+      state,
+      attach: async () => {},
+      detach: async () => {
+        detachCalls += 1
+      },
+      onAttached: async () => {
+        initCalls += 1
+        if (initCalls === 1) throw new Error('domain init failed')
+      },
+      clearFrameContext: () => {},
+    })
+
+    await expect(registry.ensureAttached(7)).rejects.toThrow('domain init failed')
+    expect(state.targeting.attachedTabs.has(7)).toBe(false)
+    expect(detachCalls).toBe(1)
+
+    // 回滚后下一次 ensureAttached 必须重新 attach 初始化，不能把半会话当已就绪直接返回
+    await registry.ensureAttached(7)
+    expect(initCalls).toBe(2)
+    expect(state.targeting.attachedTabs.has(7)).toBe(true)
+  })
+
+  test('a stale onAttached failure cannot clear or detach a newer attempt', async () => {
+    const state = createExtensionState(57978)
+    let rejectOldInit!: (error: Error) => void
+    const oldInit = new Promise<void>((_resolve, reject) => {
+      rejectOldInit = reject
+    })
+    let resolveNewInit!: () => void
+    const newInit = new Promise<void>((resolve) => {
+      resolveNewInit = resolve
+    })
+    let initCalls = 0
+    let detachCalls = 0
+    const registry = createTabSessionRegistry({
+      state,
+      attach: async () => {},
+      detach: async () => {
+        detachCalls += 1
+      },
+      onAttached: async () => {
+        initCalls += 1
+        if (initCalls === 1) return await oldInit
+        return await newInit
+      },
+      clearFrameContext: () => {},
+    })
+
+    const stale = registry.ensureAttached(7)
+    const staleOutcome = stale.catch((error) => error)
+    while (initCalls < 1) await Promise.resolve()
+    // detachDebugger 作废第一次尝试并释放调试器，新尝试接管会话并挂在 onAttached
+    await registry.detachDebugger(7)
+    expect(detachCalls).toBe(1)
+    const fresh = registry.ensureAttached(7)
+    while (initCalls < 2) await Promise.resolve()
+    expect(state.targeting.attachedTabs.has(7)).toBe(true)
+
+    // 旧 onAttached 迟到失败：token 已作废，不能删新尝试的 attachedTabs，也不能再发破坏性 detach
+    rejectOldInit(new Error('stale init failed'))
+    expect(await staleOutcome).toMatchObject({ message: 'stale init failed' })
+    expect(state.targeting.attachedTabs.has(7)).toBe(true)
+    expect(detachCalls).toBe(1)
+
+    resolveNewInit()
+    await fresh
+    expect(state.targeting.attachedTabs.has(7)).toBe(true)
+    expect(initCalls).toBe(2)
+  })
+})

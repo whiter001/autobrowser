@@ -3588,6 +3588,93 @@ describe('element ref source frame routing', () => {
 
     expect(fillFieldsCalls).toHaveLength(2)
   })
+
+  test('find routes by @e within ref source frame without an explicit --frame', async () => {
+    const frames: unknown[] = []
+    const { router, state } = createMinimalRouter({
+      findSemanticTarget: async (_tabId, _options, frame) => {
+        frames.push(frame)
+        return { found: true, match: { ref: '@e9#p1' } }
+      },
+    })
+    recordElementRefFrame(asExtensionState(state), 1, '@e1#p1', 'child-frame')
+
+    await router.handleCommand({
+      command: 'find',
+      args: {
+        tabId: 1,
+        strategy: 'role',
+        role: 'button',
+        within: '@e1#p1',
+        action: 'locate',
+      },
+    })
+    expect(frames[0]).toBe('child-frame')
+
+    await router.handleCommand({
+      command: 'find',
+      args: {
+        tabId: 1,
+        strategy: 'role',
+        role: 'button',
+        within: ['.panel', '@e1#p1'],
+        action: 'locate',
+      },
+    })
+    expect(frames[1]).toBe('child-frame')
+  })
+
+  test('conflicting @e within refs fail closed before the find handler runs', async () => {
+    let findCalls = 0
+    const { router, state } = createMinimalRouter({
+      findSemanticTarget: async () => {
+        findCalls += 1
+        return { found: true, match: { ref: '@e9#p1' } }
+      },
+    })
+    recordElementRefFrame(asExtensionState(state), 1, '@e1#p1', null)
+    recordElementRefFrame(asExtensionState(state), 1, '@e2#p1', 'child-frame')
+
+    await expect(
+      router.handleCommand({
+        command: 'find',
+        args: {
+          tabId: 1,
+          strategy: 'role',
+          role: 'button',
+          within: ['@e1#p1', '@e2#p1'],
+          action: 'locate',
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: 'INVALID_COMMAND_ARGS',
+      message: expect.stringContaining('different frames'),
+    })
+    expect(findCalls).toBe(0)
+  })
+
+  test('css-only within does not trigger ref frame routing', async () => {
+    const frames: unknown[] = []
+    const { router, state } = createMinimalRouter({
+      findSemanticTarget: async (_tabId, _options, frame) => {
+        frames.push(frame)
+        return { found: true, match: { ref: '@e9#p1' } }
+      },
+    })
+    recordElementRefFrame(asExtensionState(state), 1, '@e1#p1', 'child-frame')
+
+    await router.handleCommand({
+      command: 'find',
+      args: {
+        tabId: 1,
+        strategy: 'role',
+        role: 'button',
+        within: '.panel',
+        action: 'locate',
+      },
+    })
+    expect(frames).toEqual([null])
+  })
 })
 
 describe('command router exclusive guard fan-out and implicit target tracking', () => {

@@ -780,4 +780,120 @@ describe('command queue', () => {
       ]),
     )
   })
+
+  test('removes a queued task when its parent signal aborts before it starts', async () => {
+    const queue = createCommandQueue()
+    let releaseBlocker!: () => void
+    const blocker = queue.enqueue(
+      'tab:1',
+      () =>
+        new Promise<void>((resolve) => {
+          releaseBlocker = resolve
+        }),
+      { id: 'blocker' },
+    )
+    const parent = new AbortController()
+    let ran = false
+    const queued = queue.enqueue(
+      'tab:1',
+      async () => {
+        ran = true
+        return 'x'
+      },
+      { id: 'child', parentSignal: parent.signal },
+    )
+    parent.abort()
+    await expect(queued).rejects.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    expect(ran).toBe(false)
+    expect(queue.list().some((entry) => entry.id === 'child' && entry.state === 'queued')).toBe(
+      false,
+    )
+    expect(queue.list().find((entry) => entry.id === 'child')?.error).toBe(
+      'parent command cancelled while queued',
+    )
+    releaseBlocker()
+    await blocker
+  })
+
+  test('aborts a running task context when its parent signal aborts', async () => {
+    const queue = createCommandQueue()
+    const parent = new AbortController()
+    let context!: Parameters<Parameters<typeof queue.enqueue>[1]>[0]
+    let finish!: () => void
+    const pending = queue.enqueue(
+      'tab:1',
+      async (taskContext) => {
+        context = taskContext
+        await new Promise<void>((resolve) => {
+          finish = resolve
+        })
+      },
+      { id: 'running-child', parentSignal: parent.signal },
+    )
+    await flush(0)
+    expect(context.cancelled).toBe(false)
+    parent.abort()
+    await expect(pending).rejects.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    expect(context.cancelled).toBe(true)
+    expect(context.signal.aborted).toBe(true)
+    finish()
+  })
+
+  test('rejects without executing when the parent signal is already aborted', async () => {
+    const queue = createCommandQueue()
+    const parent = new AbortController()
+    parent.abort()
+    let ran = false
+    await expect(
+      queue.enqueue(
+        'tab:1',
+        async () => {
+          ran = true
+          return 'x'
+        },
+        { id: 'never', parentSignal: parent.signal },
+      ),
+    ).rejects.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    expect(ran).toBe(false)
+    expect(queue.list().some((entry) => entry.id === 'never' && entry.state === 'cancelled')).toBe(
+      true,
+    )
+  })
+
+  test('a later parent abort after completion does not affect other tasks or leak signal state', async () => {
+    const stored: Record<string, unknown> = {}
+    const storage = {
+      get: async () => stored,
+      set: async (items: Record<string, unknown>) => {
+        Object.assign(stored, items)
+      },
+    }
+    const queue = createCommandQueue({ storage })
+    await queue.ready()
+    const parent = new AbortController()
+    await expect(
+      queue.enqueue('tab:1', async () => 'done', {
+        id: 'finished-child',
+        parentSignal: parent.signal,
+      }),
+    ).resolves.toBe('done')
+    await flush(0)
+    const next = queue.enqueue('tab:1', async () => 'unrelated', { id: 'unrelated' })
+    parent.abort()
+    await expect(next).resolves.toBe('unrelated')
+    await flush(0)
+
+    const persisted = stored['autobrowser.command-history.v1']
+    const text = JSON.stringify(persisted)
+    expect(text).not.toContain('signal')
+    expect(text).not.toContain('parentSignal')
+    expect(text).toContain('finished-child')
+    const commands = (persisted as { commands?: unknown }).commands
+    expect(JSON.parse(JSON.stringify(commands))).toEqual(commands)
+    for (const entry of commands as Array<Record<string, unknown>>) {
+      expect(entry).not.toHaveProperty('task')
+      expect(entry).not.toHaveProperty('operation')
+      expect(entry).not.toHaveProperty('parentSignal')
+    }
+  })
 })

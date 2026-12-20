@@ -54,6 +54,10 @@ type BatchCommandExecutor = (
   args?: CommandArgs,
   options?: {
     skipQueue?: boolean
+    /** 步骤避让外层 batch 已持有的队列槽，避免同键重入自死锁 */
+    avoidQueueKey?: string
+    /** 外层 batch 已持有的队列槽 key，嵌套 batch 继续向下传递给其步骤 */
+    batchHeldQueueKey?: string
     request?: { id?: string; deadlineAt?: string }
     context?: CommandExecutionContext
   },
@@ -132,6 +136,7 @@ export function createBatchCommandHandler(executeCommand: BatchCommandExecutor) 
     index: number,
     options: BatchCommandOptions,
     context?: CommandExecutionContext,
+    heldQueueKey?: string,
   ): Promise<{
     result: BatchCommandStepResult
     failed: boolean
@@ -148,9 +153,13 @@ export function createBatchCommandHandler(executeCommand: BatchCommandExecutor) 
     while (attempt <= maxRetries) {
       context?.throwIfCancelled()
       try {
-        // batch 已在自身队列槽内执行，嵌套步骤共享取消状态，不能重新创建上下文。
+        // 嵌套 batch 容器不占新队列槽；叶子步骤交给路由决定：与外层 batch 同键时原地执行
+        // （单目标 batch 保持原子块），不同键时进入目标 tab 的 FIFO 与外部命令互斥。
         const result = await executeCommand(step.command, step.args, {
-          skipQueue: true,
+          skipQueue: step.command === 'batch',
+          ...(heldQueueKey !== undefined
+            ? { avoidQueueKey: heldQueueKey, batchHeldQueueKey: heldQueueKey }
+            : {}),
           ...(context !== undefined ? { context } : {}),
         })
         context?.throwIfCancelled()
@@ -336,6 +345,7 @@ export function createBatchCommandHandler(executeCommand: BatchCommandExecutor) 
   async function handleBatchCommand(
     args: CommandArgs,
     context?: CommandExecutionContext,
+    heldQueueKey?: string,
   ): Promise<{ steps: BatchCommandStepResult[]; summary: BatchCommandSummary }> {
     const steps = readBatchCommandSteps(args)
     const options = readBatchCommandOptions(args)
@@ -377,7 +387,7 @@ export function createBatchCommandHandler(executeCommand: BatchCommandExecutor) 
         }
       }
 
-      const stepExecution = await executeBatchStep(step, index, options, context)
+      const stepExecution = await executeBatchStep(step, index, options, context, heldQueueKey)
       results.push(stepExecution.result)
 
       if (stepExecution.failed) {

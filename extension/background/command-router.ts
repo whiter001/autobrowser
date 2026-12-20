@@ -79,6 +79,10 @@ interface CommandExecutionOptions {
   skipQueue?: boolean
   request?: { id?: string; deadlineAt?: string; requestedAt?: string; receivedAt?: string }
   context?: CommandExecutionContext
+  /** 内部步骤避让外层 batch 已持有的队列槽，避免同键重新入队自死锁 */
+  avoidQueueKey?: string
+  /** 外层 batch 已持有的队列槽 key，供嵌套 batch 继续向下传递 */
+  batchHeldQueueKey?: string
 }
 
 // 结果遍历必须有界：快照/查找正常只有数百个节点，但异常时不能因为深层结构或循环引用卡住命令。
@@ -91,6 +95,16 @@ function collectElementRefsFromArgs(args: CommandArgs): string[] {
   for (const key of ['selector', 'element', 'start', 'end']) {
     const value = args[key]
     if (typeof value === 'string') refs.push(value)
+  }
+  // find 的 --within 层也可以是 @eN 容器引用，必须和 selector 一样参与来源 frame 路由
+  const within = args.within
+  if (typeof within === 'string') {
+    refs.push(within)
+  } else if (Array.isArray(within)) {
+    // 协议已限 6 层；这里再设 10 项防御上限，避免异常负载拖慢路由扫描
+    for (const layer of within.slice(0, 10)) {
+      if (typeof layer === 'string') refs.push(layer)
+    }
   }
   if (Array.isArray(args.fields)) {
     for (const field of args.fields.slice(0, 100)) {
@@ -725,6 +739,14 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
       throw error
     }
 
+    const baseRunsInQueue = !options.skipQueue && !controlCommand && !networkControl
+    const queueKeyForRun =
+      command === 'download'
+        ? `download:${request?.id || crypto.randomUUID()}`
+        : (batchQueueKey ?? resolveCommandQueueKey(tabId))
+    // 外层 batch 已持有同一队列槽时原地执行（单目标 batch 保持原子块），杜绝同键重入自死锁
+    const runsInQueue = baseRunsInQueue && queueKeyForRun !== options.avoidQueueKey
+
     // 入队时的 raw frame 只作为缺省值；真正的来源解析推迟到 runWithMeta（队列内、执行前）。
     const scope: CommandRunScope = {
       command,
@@ -742,6 +764,13 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
       ...(pageSize !== undefined ? { pageSize } : {}),
       ...(limit !== undefined ? { limit } : {}),
       cursor,
+      ...(command === 'batch'
+        ? {
+            batchHeldQueueKey: runsInQueue
+              ? queueKeyForRun
+              : (options.batchHeldQueueKey ?? batchQueueKey ?? 'default'),
+          }
+        : {}),
     }
     // 供 actionLog 使用：记录本次实际执行解析出的 frame，中途抛错则保持 raw 值
     let executedFrameSelector: FrameSelector = frameSelector
@@ -846,7 +875,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
         }
         stopLease =
           workspace && pinnedTabId !== null
-            ? workspaceManager.startCommandLease(workspace, command, args, pinnedTabId)
+            ? workspaceManager.startCommandLease(workspace, pinnedTabId)
             : () => {}
         result = await commandHandlers.handle({
           scope: effectiveScope,
@@ -880,20 +909,19 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
       return await attachCommandMetaResult(result, routedFrameSelector)
     }
 
-    const runsInQueue = !options.skipQueue && !controlCommand && !networkControl
     const actionStartedAt = Date.now()
     try {
       const result = runsInQueue
         ? await commandQueue.enqueue(
-            command === 'download'
-              ? `download:${request?.id || crypto.randomUUID()}`
-              : (batchQueueKey ?? resolveCommandQueueKey(tabId)),
+            queueKeyForRun,
             async (queueContext) => {
               context = queueContext
               return await runWithMeta()
             },
             {
               ...request,
+              // 父命令取消/超时时联动取消仍在排队或运行中的内部步骤
+              ...(options.context ? { parentSignal: options.context.signal } : {}),
               // 只记录命令名和所属 workspace，命令参数可能含 URL/脚本/selector，不能进入历史
               command,
               workspace,

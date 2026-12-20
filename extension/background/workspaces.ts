@@ -747,16 +747,18 @@ export function createWorkspaceManager({
 
   function startCommandLease(
     workspaceId: string,
-    command: string,
-    args: CommandArgs,
     tabId: number,
+    intervalMs = Math.max(1000, Math.floor(leaseMs / 3)),
   ): () => void {
-    const timer = setInterval(
-      () => {
-        void resolveCommandTab(workspaceId, command, args, tabId).catch(() => {})
-      },
-      Math.max(1000, Math.floor(leaseMs / 3)),
-    )
+    const normalizedId = normalizeWorkspaceId(workspaceId)
+    const timer = setInterval(() => {
+      // 长命令续租只做轻量内存 touch：不能调用 resolveCommandTab，它会回写 workspace.targetTabId
+      // 并做归属/IO 检查，把用户命令执行期间切换的 workspace 目标 tab 改回旧 tab。
+      const workspace = state.workspaces.workspaces.get(normalizedId)
+      const attachment = state.workspaces.attachments.get(tabId)
+      if (!workspace || !attachment || attachment.workspaceId !== workspace.id) return
+      renewLease(workspace, tabId)
+    }, intervalMs)
     return () => clearInterval(timer)
   }
 
