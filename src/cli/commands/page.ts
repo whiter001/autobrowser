@@ -495,13 +495,11 @@ async function handleScript(rest: string[], context: CommandContext): Promise<nu
       return throwCommandError('missing script source')
     }
 
+    // 根级 --tab 由通用管线按 (command, action) 目标能力注入；--global 已在上方与 --tab 互斥
     await requestAndWrite(context, 'script', {
       action: 'add',
       source,
       ...(globalScope ? { global: true } : {}),
-      // 根级 --tab 的通用转发按命令名判断，而 script 只有 add 需要 tab 目标，
-      // 所以在这里显式补上；--global 已在上方与 --tab 互斥。
-      ...(!globalScope && context.flags.tab ? { tabId: context.flags.tab } : {}),
     })
     return 0
   }

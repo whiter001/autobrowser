@@ -2,7 +2,10 @@ import { writeFile } from 'node:fs/promises'
 import { normalizeBatchStep as normalizeSharedBatchStep } from '../../core/batch.js'
 import type { BatchStep } from '../../core/batch.js'
 import { MAX_BATCH_DEPTH } from '../../core/command-budget.js'
-import { commandSupportsFrameTarget, commandSupportsTabTarget } from '../../core/command-spec.js'
+import {
+  commandSupportsFrameTarget,
+  commandSupportsTabTargetForAction,
+} from '../../core/command-spec.js'
 import { isRecord } from '../client.js'
 import type { ScreenshotArgs } from '../parse.js'
 import { helpRequested, parseOrThrow } from './shared.js'
@@ -55,10 +58,17 @@ function normalizeBatchStepForDispatch(
     delete args.path
   }
 
+  // script add --global 与直接 CLI 的 --global/--tab 互斥一致；batch 中也跳过根级 --tab 注入，
+  // 避免把注册到所有 tab 的全局脚本步骤伪装成单 tab 目标。
+  const globalScriptAdd = step.command === 'script' && args.global === true
   // 步骤显式给了 handle 时，全局 --tab 不能覆盖它；否则 handle 与 tabId 会同时发出去。
   if (
+    !globalScriptAdd &&
     args.handle === undefined &&
-    commandSupportsTabTarget(step.command) &&
+    commandSupportsTabTargetForAction(
+      step.command,
+      typeof args.action === 'string' ? args.action : undefined,
+    ) &&
     args.tabId === undefined &&
     context.flags.tab
   ) {

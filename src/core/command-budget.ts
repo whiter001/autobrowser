@@ -1,4 +1,10 @@
 import { toTextValue } from './text.js'
+import { getCommandDescriptor } from './command-definitions.js'
+import {
+  READ_PAGE_DEFAULT_TIMEOUT_MS,
+  READ_PAGE_EVALUATE_ALLOWANCE_MS,
+  READ_PAGE_PROBE_TIMEOUT_MS,
+} from './read-page.js'
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 100_000
 export const MAX_REQUEST_TIMEOUT_MS = 30 * 60_000
@@ -52,7 +58,12 @@ export function getCommandRequestBudgetMs(
   bounded(defaultTimeoutMs, 'default request budget')
   if (defaultTimeoutMs <= 0) invalidBudget(command, 'default request budget must be positive')
 
-  function visit(name: string, input: Record<string, unknown>, depth: number): number {
+  function visit(
+    name: string,
+    input: Record<string, unknown>,
+    depth: number,
+    asBatchStep = false,
+  ): number {
     if (++nodes > MAX_BATCH_NODES || depth > MAX_BATCH_DEPTH) {
       invalidBudget(
         command,
@@ -94,7 +105,7 @@ export function getCommandRequestBudgetMs(
           record.args && typeof record.args === 'object' && !Array.isArray(record.args)
             ? (record.args as Record<string, unknown>)
             : {}
-        const budget = visit(childName, childArgs, depth + 1)
+        const budget = visit(childName, childArgs, depth + 1, true)
         const stepTotal = budget * (retries + 1) + delay * retries
         stepBudgets.push({ index: stepIndex + 1, command: childName, budgetMs: stepTotal })
         total += stepTotal
@@ -112,57 +123,76 @@ export function getCommandRequestBudgetMs(
             `(total ${total}ms across ${stepBudgets.length} steps; largest: ${top})`,
         )
       }
-      return Math.max(defaultTimeoutMs, total)
+      // 嵌套 batch 作为外层子步骤时返回实际累加预算，不再套 defaultTimeoutMs 下限
+      return asBatchStep ? total : Math.max(defaultTimeoutMs, total)
     }
 
+    const budgetSpec = getCommandDescriptor(name)?.budget
     let explicit: number | undefined
-    // 这些命令的预算就是「timeoutMs × 倍率 + 传输余量」，触顶时能从用户输入反推真实上限。
-    // media/feed 的预算还含固定加成，套用同一句提示会给出错误数字，保持通用报错。
+    // read_page 除页内扫描预算外还需覆盖 probe 独立超时与 evaluate 收尾余量；其它命令保持 0
+    let extraAllowanceMs = 0
+    // timeout 类命令的预算为「timeoutMs × 倍率 + 传输余量」，由 CommandDescriptor.budget 声明触发条件与倍率。
     let explainTimeoutLimit = false
     let timeoutMultiplier = 1
-    if (['eval', 'run', 'goto', 'open', 'click', 'reload', 'network', 'download'].includes(name)) {
-      explicit = duration('timeoutMs')
-      explainTimeoutLimit = true
-      if (name === 'goto' || name === 'open') {
-        duration('settleTimeoutMs')
-        duration('domQuietMs')
-      }
-      // 导航的附加等待在导航后运行，两段都必须纳入预算。
-      if (['reload', 'goto', 'open'].includes(name) && input.waitFor) {
-        explicit = (explicit ?? defaultTimeoutMs) * 2
-        timeoutMultiplier = 2
-      }
-    } else if (name === 'media' && input.waitFor) {
-      explicit = (duration('timeoutMs') ?? defaultTimeoutMs) + defaultTimeoutMs
-    } else if (name === 'wait') {
-      const timeout = duration('timeout')
-      const ms = duration('ms')
-      explicit = ms !== undefined && ms > 0 ? ms : timeout
-    } else if (name === 'read_page') {
-      // 页内扫描有自己的 deadline；relay 必须等得比它久，
-      // 否则扩展还在滚动时 relay 先取消，代理只会看到超时而不是部分结果。
-      // 未显式指定时沿用默认预算，不额外加传输余量。
-      explicit = duration('timeoutMs')
-    } else if (name === 'feed') {
-      // 先按 collectFeed 归一化，时间上限只约束最终预算，不约束计数。
-      const count = (key: string, fallback: number): number => {
-        const value = input[key] ?? fallback
-        if (typeof value !== 'number' || !Number.isFinite(value)) {
-          invalidBudget(name, `${key} must be a finite number`)
+    switch (budgetSpec?.kind) {
+      case 'timeout': {
+        explicit = duration('timeoutMs')
+        explainTimeoutLimit = budgetSpec.explainLimit === true
+        if (budgetSpec.validateNavDurations) {
+          duration('settleTimeoutMs')
+          duration('domQuietMs')
         }
-        if (value < 0) invalidBudget(name, `${key} must be a non-negative number`)
-        return Math.floor(value)
+        // 导航的附加等待在导航后运行，两段都必须纳入预算。
+        const multiplier = budgetSpec.waitForMultiplier ?? 1
+        if (multiplier !== 1 && input.waitFor) {
+          explicit = (explicit ?? defaultTimeoutMs) * multiplier
+          timeoutMultiplier = multiplier
+        }
+        break
       }
-      const maxScrolls = Math.min(FEED_MAX_SCROLLS, count('maxScrolls', FEED_DEFAULT_MAX_SCROLLS))
-      const pauseMs = count('pauseMs', FEED_DEFAULT_PAUSE_MS)
-      count('stallRounds', 3)
-      explicit = maxScrolls * pauseMs + FEED_EXECUTION_ALLOWANCE_MS
+      case 'media':
+        if (input.waitFor) {
+          explicit = (duration('timeoutMs') ?? defaultTimeoutMs) + defaultTimeoutMs
+        }
+        break
+      case 'wait': {
+        const timeout = duration('timeout')
+        const ms = duration('ms')
+        explicit = ms !== undefined && ms > 0 ? ms : timeout
+        break
+      }
+      case 'readPage':
+        // 缺省与显式都按真实页内扫描预算算，再加 probe 超时 + evaluate 收尾余量，
+        // 否则请求预算可能早于扩展最坏耗时到期（probe 在扫描前独立跑一次 evaluate）
+        explicit = duration('timeoutMs') ?? READ_PAGE_DEFAULT_TIMEOUT_MS
+        extraAllowanceMs = READ_PAGE_PROBE_TIMEOUT_MS + READ_PAGE_EVALUATE_ALLOWANCE_MS
+        break
+      case 'feed': {
+        // 先按 collectFeed 归一化，时间上限只约束最终预算，不约束计数。
+        const count = (key: string, fallback: number): number => {
+          const value = input[key] ?? fallback
+          if (typeof value !== 'number' || !Number.isFinite(value)) {
+            invalidBudget(name, `${key} must be a finite number`)
+          }
+          if (value < 0) invalidBudget(name, `${key} must be a non-negative number`)
+          return Math.floor(value)
+        }
+        const maxScrolls = Math.min(FEED_MAX_SCROLLS, count('maxScrolls', FEED_DEFAULT_MAX_SCROLLS))
+        const pauseMs = count('pauseMs', FEED_DEFAULT_PAUSE_MS)
+        count('stallRounds', 3)
+        explicit = maxScrolls * pauseMs + FEED_EXECUTION_ALLOWANCE_MS
+        break
+      }
     }
     if (explicit === undefined) {
       return defaultTimeoutMs
     }
-    const budget = Math.max(defaultTimeoutMs, explicit + COMMAND_TRANSPORT_ALLOWANCE_MS)
-    if (budget > MAX_REQUEST_TIMEOUT_MS) {
+    // 顶层请求保留下限 defaultTimeoutMs 的既有契约；batch 子步骤按自身显式时长 + 传输余量计入，
+    // 避免短超时步骤（如 timeoutMs:500）被放大成 100s 再乘 retries 误拒整批。
+    const budget = asBatchStep
+      ? explicit + extraAllowanceMs + COMMAND_TRANSPORT_ALLOWANCE_MS
+      : Math.max(defaultTimeoutMs, explicit + extraAllowanceMs + COMMAND_TRANSPORT_ALLOWANCE_MS)
+    if (!asBatchStep && budget > MAX_REQUEST_TIMEOUT_MS) {
       if (explainTimeoutLimit) {
         // 与其只说总预算超限，不如反推出真正能填的 timeoutMs：总量先扣掉固定的传输余量，
         // 再按 waitFor 之类的倍率折算。否则用户会把 1800000 当成可填值反复撞同一句报错。

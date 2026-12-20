@@ -12,33 +12,20 @@ import {
 } from './read-page.js'
 
 import {
-  commandSupportsTabTarget as catalogCommandSupportsTabTarget,
-  commandSupportsTabTargetAction as catalogCommandSupportsTabTargetAction,
-} from './command-catalog.js'
-import {
   COMMAND_ACTIONS,
   COMMAND_CATALOG,
   CONSOLE_ACTIONS,
   FIND_ACTIONS,
   FIND_STRATEGIES,
+  getCommandDescriptor,
 } from './command-definitions.js'
 
-export { commandSupportsFrameTarget } from './command-catalog.js'
-
-/** run 在 relay 本地执行，但与其他页面命令一样接受根级 --tab。 */
-export function commandSupportsTabTarget(command: string): boolean {
-  return command === 'run' || catalogCommandSupportsTabTarget(command)
-}
-
-/**
- * 解析出 action 之后必须用这个版本判定 tab 目标。
- *
- * script 同时有 add（绑定具体 tab）和 list/remove（无目标控制面），只看命令名会把
- * script add 当成控制面命令，从而跳过目标解析并注册到全部已附加 tab。
- */
-export function commandSupportsTabTargetForAction(command: string, action?: string): boolean {
-  return command === 'run' || catalogCommandSupportsTabTargetAction(command, action)
-}
+export {
+  commandSupportsFrameTarget,
+  commandSupportsTabTarget,
+  commandSupportsTabTargetAction,
+  commandSupportsTabTargetAction as commandSupportsTabTargetForAction,
+} from './command-catalog.js'
 
 /**
  * diagnose 允许的参数：命令 id 加上控制面内部字段。
@@ -91,45 +78,43 @@ function commandActionValues(path: string): readonly string[] {
 }
 
 interface ProtocolActionRule {
-  field: 'action' | 'type'
   required: boolean
   values: readonly string[]
 }
 
 /**
- * 协议 action 枚举声明：只声明字段位置、是否必填与白名单来源，action 值统一引用 COMMAND_ACTIONS 或共享常量。
+ * 协议 action 枚举声明：只声明是否必填与白名单来源；action 字段位置由 CommandDescriptor.actionField 统一声明，
+ * action 值统一引用 COMMAND_ACTIONS 或共享常量。
  * 未列入的命令分两类：extension/downloads/bookmark/reading-list 在各自 case 内按 action 做字段联动校验（含默认 action），
  * snapshot 等不接收协议 action 字段（export/extract 是 CLI 本地子命令而非 wire action）。
  */
 const PROTOCOL_ACTION_RULES: Record<string, ProtocolActionRule> = {
   // extension 在自身 case 中校验 action 与 extensionId 联动，不在此重复
-  keyboard: { field: 'action', required: true, values: commandActionValues('keyboard') },
-  window: { field: 'action', required: true, values: commandActionValues('window') },
-  webmcp: { field: 'action', required: true, values: commandActionValues('webmcp') },
-  script: { field: 'action', required: true, values: commandActionValues('script') },
-  tracing: { field: 'action', required: true, values: commandActionValues('tracing') },
-  video: { field: 'action', required: true, values: commandActionValues('video') },
-  cookies: { field: 'action', required: true, values: commandActionValues('cookies') },
-  storage: { field: 'action', required: true, values: commandActionValues('storage') },
-  clipboard: { field: 'action', required: true, values: commandActionValues('clipboard') },
-  state: { field: 'action', required: true, values: commandActionValues('state') },
-  set: { field: 'type', required: true, values: commandActionValues('set') },
-  dialog: { field: 'action', required: false, values: commandActionValues('dialog') },
-  find: { field: 'action', required: false, values: FIND_ACTIONS },
+  keyboard: { required: true, values: commandActionValues('keyboard') },
+  window: { required: true, values: commandActionValues('window') },
+  webmcp: { required: true, values: commandActionValues('webmcp') },
+  script: { required: true, values: commandActionValues('script') },
+  tracing: { required: true, values: commandActionValues('tracing') },
+  video: { required: true, values: commandActionValues('video') },
+  cookies: { required: true, values: commandActionValues('cookies') },
+  storage: { required: true, values: commandActionValues('storage') },
+  clipboard: { required: true, values: commandActionValues('clipboard') },
+  state: { required: true, values: commandActionValues('state') },
+  set: { required: true, values: commandActionValues('set') },
+  dialog: { required: false, values: commandActionValues('dialog') },
+  find: { required: false, values: FIND_ACTIONS },
   workspace: {
-    field: 'action',
     required: true,
     // assert 是 relay 为 run 做工作区目标断言的内部 action，不暴露在用户帮助树中
     values: [...commandActionValues('workspace'), 'assert'],
   },
-  target: { field: 'action', required: true, values: commandActionValues('target') },
-  command: { field: 'action', required: true, values: commandActionValues('command') },
-  actions: { field: 'action', required: false, values: commandActionValues('actions') },
-  console: { field: 'action', required: false, values: CONSOLE_ACTIONS },
-  errors: { field: 'action', required: false, values: CONSOLE_ACTIONS },
-  media: { field: 'action', required: true, values: commandActionValues('media') },
+  target: { required: true, values: commandActionValues('target') },
+  command: { required: true, values: commandActionValues('command') },
+  actions: { required: false, values: commandActionValues('actions') },
+  console: { required: false, values: CONSOLE_ACTIONS },
+  errors: { required: false, values: CONSOLE_ACTIONS },
+  media: { required: true, values: commandActionValues('media') },
   network: {
-    field: 'action',
     required: true,
     // export 由 CLI 本地拉 requests/request 组装 jsonl，扩展 wire handler 没有 export 分支
     values: commandActionValues('network').filter((action) => action !== 'export'),
@@ -139,14 +124,15 @@ const PROTOCOL_ACTION_RULES: Record<string, ProtocolActionRule> = {
 function validateProtocolActionArgs(command: string, args: Record<string, unknown>): void {
   const rule = PROTOCOL_ACTION_RULES[command]
   if (rule) {
-    const value = readStringField(args, rule.field, command, { required: rule.required })
+    const field = getCommandDescriptor(command)?.actionField ?? 'action'
+    const value = readStringField(args, field, command, { required: rule.required })
     if (value !== undefined && !rule.values.includes(value)) {
-      const label = rule.field === 'type' ? 'unsupported set type' : 'unsupported action'
+      const label = field === 'type' ? 'unsupported set type' : 'unsupported action'
       throw createCommandArgsValidationError(
         command,
         `${label}: ${value} (expected ${rule.values.join(', ')})`,
-        { field: rule.field, value, allowedValues: [...rule.values] },
-        argCliHint(command, rule.field),
+        { field, value, allowedValues: [...rule.values] },
+        argCliHint(command, field),
       )
     }
   }

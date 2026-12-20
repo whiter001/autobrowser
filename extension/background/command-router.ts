@@ -24,11 +24,7 @@ import { createNetworkCommandHandler } from './command-router-network.js'
 import { createSessionCommandHandler } from './command-router-session.js'
 import { createTabsCommandHandler } from './command-router-tabs.js'
 import { createWorkspaceManager } from './workspaces.js'
-import {
-  applyBatchStepOverrides,
-  isWorkspaceGlobalCommand,
-  isWorkspaceTargetCommand,
-} from './command-router-args.js'
+import { applyBatchStepOverrides, isWorkspaceTargetCommand } from './command-router-args.js'
 import {
   readNumberArg,
   readOptionalNumberArg,
@@ -607,11 +603,8 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
       validateCommandArgs(command, args)
 
       if (workspace) {
-        if (
-          !isWorkspaceGlobalCommand(command) &&
-          isWorkspaceTargetCommand(command, action, tabTargetable) &&
-          !(command === 'window' && action === 'new')
-        ) {
+        // global / target / 排除 action（如 window new）均由 CommandDescriptor 统一派生
+        if (isWorkspaceTargetCommand(command, action, tabTargetable)) {
           pinnedTabId = await resolveWorkspaceTargetTabId(workspace)
         }
       } else {

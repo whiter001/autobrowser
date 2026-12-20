@@ -4,7 +4,7 @@ import { DEFAULT_RELAY_PORT, getTokenPath, writeJsonFile } from '../node/protoco
 import { BrowserProfileLockError, openUrl } from './browser-launch.js'
 import {
   commandSupportsFrameTarget,
-  commandSupportsTabTarget,
+  commandSupportsTabTargetForAction,
   validateCommandArgs,
 } from '../core/command-spec.js'
 import {
@@ -429,7 +429,13 @@ export function createConnectionFlow(options: ConnectionFlowOptions): Connection
     if (command === 'tab.list' && flags.responseFormatExplicitlySet) {
       requestArgs.responseFormat = flags.responseFormat
     }
-    if (commandSupportsTabTarget(command) && requestArgs.tabId === undefined && flags.tab) {
+    // 按 action 粒度判定 tab 目标：script add 也吃通用根级 --tab，无需 handler 内补丁
+    const requestAction = typeof requestArgs.action === 'string' ? requestArgs.action : undefined
+    if (
+      commandSupportsTabTargetForAction(command, requestAction) &&
+      requestArgs.tabId === undefined &&
+      flags.tab
+    ) {
       requestArgs.tabId = flags.tab
     }
     if (commandSupportsFrameTarget(command) && requestArgs.frame === undefined && flags.frame) {

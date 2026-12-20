@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { createCommandRouter } from '../extension/background/command-router.js'
+import { isRecord } from '../src/core/record.js'
 import type { PageObserveDependencies } from '../extension/background/page-observe-context.js'
 import { createWaitFeature } from '../extension/background/page-observe-wait.js'
 import {
@@ -1122,21 +1123,31 @@ describe('command router script management', () => {
       args: { action: 'add', source: 'window.__injected = true' },
     })
 
-    expect(result).toEqual({
+    // script add 绑定具体目标 tab，meta 与其它 tab 命令一样携带真实 tabId/tabHandle
+    expect(result).toMatchObject({
       script: { id: 'script_1', preview: 'window.__injected = true' },
       scripts: [{ id: 'script_1', preview: 'window.__injected = true' }],
-      meta: EMPTY_META,
+      meta: { tabId: 1, tabHandle: 't1' },
     })
+    const resultMeta = isRecord(result) && isRecord(result.meta) ? result.meta : {}
+    expect(resultMeta.tabId).toBe(1)
+    expect(typeof resultMeta.tabHandle).toBe('string')
+    expect(resultMeta.tabHandle).not.toBe('')
+    // createMinimalRouter 的 targetTabId 初值为 null，未显式指定目标会记录兜底解析：
+    // 解析出的 tab 1 与命令前目标不同，因此确定性地出现 targetFallback
+    expect(isRecord(result) ? result.targetFallback : undefined).toBe(
+      'fell back to last non-active tab',
+    )
     // 默认作用域是命令解析后的当前 tab，不是全部已附加 tab
     expect(addScriptCalls).toEqual([
       { source: 'window.__injected = true', options: { targetTabId: 1 } },
     ])
   })
 
-  test('routes script add --global without resolving a tab target', async () => {
+  test('routes script add --global with target-less meta', async () => {
     const { router, addScriptCalls } = createMinimalRouter()
 
-    await router.handleCommand({
+    const result = await router.handleCommand({
       command: 'script',
       args: { action: 'add', source: 'window.__injected = true', global: true },
     })
@@ -1144,6 +1155,13 @@ describe('command router script management', () => {
     expect(addScriptCalls).toEqual([
       { source: 'window.__injected = true', options: { global: true } },
     ])
+    expect(result).toEqual({
+      script: { id: 'script_1', preview: 'window.__injected = true' },
+      scripts: [{ id: 'script_1', preview: 'window.__injected = true' }],
+      meta: EMPTY_META,
+    })
+    expect(isRecord(result)).toBe(true)
+    expect(isRecord(result) && 'targetFallback' in result).toBe(false)
   })
 
   test('resolves the explicit tab before registering a scoped script', async () => {
@@ -1160,8 +1178,8 @@ describe('command router script management', () => {
       args: { action: 'add', source: 'window.__injected = true', handle: 't9' },
     })
 
-    // tN 句柄先被解析成 tabId（9），再由 getTargetTab 拿真实 tab（mock 返回 7）
-    expect(resolved).toEqual([9])
+    // tN 句柄解析为 tabId（9）：第一次 getTargetTab 是注册脚本查目标 tab，第二次是构建 meta 读 tab 摘要（与其它 tab 命令一致）
+    expect(resolved).toEqual([9, 9])
     expect(addScriptCalls[0]!.options).toEqual({ targetTabId: 7 })
   })
 

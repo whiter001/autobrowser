@@ -1,7 +1,7 @@
 /**
- * 命令面的单一事实来源：帮助文档树、action 表、目标能力与实现组。
+ * 命令面的单一事实来源：帮助文档树、action 表、协议命令 descriptor（目标/对话框/队列/预算等能力）与实现组。
  *
- * CLI 与扩展共享这里的结构数据；help 渲染、命令加载、参数校验和扩展分发都从这里派生。
+ * CLI 与扩展共享这里的结构数据；help 渲染、命令加载、参数校验、预算计算和扩展分发都从这里派生。
  */
 
 export interface HelpNode {
@@ -1583,8 +1583,29 @@ function buildCommandActions(): Record<string, CommandActionSpec> {
 
 export const COMMAND_ACTIONS: Record<string, CommandActionSpec> = buildCommandActions()
 
+export type CommandBudgetSpec =
+  | {
+      kind: 'timeout'
+      /** timeoutMs 超上限时反推出可填值提示 */
+      explainLimit?: boolean
+      /** 带 waitFor 附加等待时按 timeoutMs 乘的倍率 */
+      waitForMultiplier?: number
+      /** 同时校验 settleTimeoutMs / domQuietMs 为有限非负时长 */
+      validateNavDurations?: boolean
+    }
+  | { kind: 'wait' }
+  | { kind: 'media' }
+  | { kind: 'readPage' }
+  | { kind: 'feed' }
+
+/**
+ * 命令能力的单一描述记录：CLI、relay 与扩展共享。
+ * 未开启的可选布尔字段在构建时省略（保持 undefined），方便区分「未声明」与显式开启。
+ */
 export interface CommandDescriptor {
   name: string
+  /** 执行端：缺省为扩展 wire 命令；'relay' 表示由 relay 本地执行（如 run），不进 COMMAND_CATALOG 与扩展 handler 表 */
+  origin?: 'relay'
   supportsTabTarget?: boolean
   supportsFrameTarget?: boolean
   /**
@@ -1604,281 +1625,228 @@ export interface CommandDescriptor {
   skipsTabQueue?: boolean
   /** 成功后可按 auto-snapshot 设置自动附加页面快照的命令。 */
   autoSnapshot?: boolean
+  /** 除 supportsTabTarget 外，relay TabRunLock 也按目标 tab 追踪的特例（如 tab.close） */
+  runLockTarget?: boolean
+  /** 协议 action 所在 args 字段名，缺省为 'action'（set 用 'type'） */
+  actionField?: 'action' | 'type'
+  /** workspace 下的全局命令：不绑定具体 workspace 目标 tab */
+  workspaceGlobal?: boolean
+  /** 除 tabTargetable 外，workspace 下也按目标 tab 绑定的命令 */
+  workspaceTarget?: boolean
+  /** workspace 下仅在指定 action 上按目标 tab 绑定的命令 */
+  workspaceTargetActions?: readonly string[]
+  /** 即使 tabTargetable 也不在 workspace 下提前 pin 目标的 action（如 window new 新建窗口后才 attach） */
+  workspaceExcludeActions?: readonly string[]
+  /** 可附加到 workspace readonly attachment 的命令；具体参数级例外见 isWorkspaceReadonlyCommand */
+  readonlyAllowed?: boolean
+  budget?: CommandBudgetSpec
 }
 
-const TAB_TARGET_COMMANDS = [
-  'actions',
-  'back',
-  'check',
-  'click',
-  'clipboard',
-  'close',
-  'cdp',
-  'console',
-  'cookies',
-  'dblclick',
-  'dialog',
-  'download',
-  'drag',
-  'drop',
-  'errors',
-  'eval',
-  'fill',
-  'fillform',
-  'feed',
-  'find',
-  'focus',
-  'forward',
-  'frame',
-  'get',
-  'goto',
-  'highlight',
-  'hover',
-  'is',
-  'keyboard',
-  'locator',
-  'media',
-  'mousemove',
-  'mousedown',
-  'mouseup',
-  'mousewheel',
-  'network',
-  'pdf',
-  'press',
-  'read_page',
-  'reload',
-  'screenshot',
-  'scroll',
-  'scrollintoview',
-  'search',
-  'select',
-  'set',
-  'snapshot',
-  'state',
-  'storage',
-  'tracing',
-  'type',
-  'uncheck',
-  'video',
-  'upload',
-  'wait',
-  'webmcp',
-  'window',
-] as const
+/** 紧凑输入种子：布尔项省略即视为未开启，经 buildCommandDescriptor 转成条件展开的标准描述 */
+interface CommandDescriptorSeed {
+  name: string
+  origin?: 'relay'
+  tab?: boolean
+  frame?: boolean
+  tabActions?: readonly string[]
+  dialog?: boolean
+  skipQueue?: boolean
+  autoSnapshot?: boolean
+  runLock?: boolean
+  actionField?: 'action' | 'type'
+  wsGlobal?: boolean
+  wsTarget?: boolean
+  wsTargetActions?: readonly string[]
+  wsExcludeActions?: readonly string[]
+  readonly?: boolean
+  budget?: CommandBudgetSpec
+}
 
-const FRAME_TARGET_COMMANDS = [
-  'check',
-  'click',
-  'dblclick',
-  'drag',
-  'drop',
-  'eval',
-  'fill',
-  'fillform',
-  'feed',
-  'find',
-  'focus',
-  'get',
-  'highlight',
-  'hover',
-  'is',
-  'locator',
-  'media',
-  'goto',
-  'read_page',
-  'reload',
-  'screenshot',
-  'scroll',
-  'scrollintoview',
-  'search',
-  'select',
-  'snapshot',
-  'storage',
-  'type',
-  'uncheck',
-  'upload',
-  'wait',
-  'webmcp',
-] as const
-
-const CONTROL_COMMANDS = [
-  'batch',
-  'bookmark',
-  'command',
-  'diagnose',
-  'downloads',
-  'extension',
-  'open',
-  'reading-list',
-  'script',
-  'status',
-  'workspace',
-  'tab.attach',
-  'tab.close',
-  'tab.detach',
-  'tab.list',
-  'tab.mark',
-  'tab.new',
-  'tab.select',
-  'tab.unmark',
-  'target',
-] as const
-
-const FRAME_TARGET_COMMAND_SET = new Set<string>(FRAME_TARGET_COMMANDS)
-
-/**
- * 按 action 限定 tab 目标的命令。
- *
- * script add 默认只注册到命令解析出的当前 tab，因此必须参与正常的目标解析；
- * list/remove 不需要页面上下文，留在控制面避免被强制 attach。
- */
-const TAB_TARGET_ACTIONS: Record<string, readonly string[]> = {
-  script: ['add'],
+function buildCommandDescriptor(seed: CommandDescriptorSeed): CommandDescriptor {
+  return {
+    name: seed.name,
+    ...(seed.origin ? { origin: seed.origin } : {}),
+    ...(seed.tab ? { supportsTabTarget: true } : {}),
+    ...(seed.frame ? { supportsFrameTarget: true } : {}),
+    ...(seed.tabActions ? { tabTargetActions: seed.tabActions } : {}),
+    ...(seed.dialog ? { blockedByDialog: true } : {}),
+    ...(seed.skipQueue ? { skipsTabQueue: true } : {}),
+    ...(seed.autoSnapshot ? { autoSnapshot: true } : {}),
+    ...(seed.runLock ? { runLockTarget: true } : {}),
+    ...(seed.actionField ? { actionField: seed.actionField } : {}),
+    ...(seed.wsGlobal ? { workspaceGlobal: true } : {}),
+    ...(seed.wsTarget ? { workspaceTarget: true } : {}),
+    ...(seed.wsTargetActions ? { workspaceTargetActions: seed.wsTargetActions } : {}),
+    ...(seed.wsExcludeActions ? { workspaceExcludeActions: seed.wsExcludeActions } : {}),
+    ...(seed.readonly ? { readonlyAllowed: true } : {}),
+    ...(seed.budget ? { budget: seed.budget } : {}),
+  }
 }
 
 /**
- * 目标 tab 存在未处理 JS 对话框时必须拒绝的命令。
- *
- * 未处理的 confirm/prompt 会冻结该 tab 的页面主线程：页面里的 DOM 遍历、脚本求值、
- * CDP attach 都拿不到回执，命令只会一直挂到预算耗尽。所以凡是会在目标页面里执行
- * 脚本或依赖该页面渲染结果的命令，都要在执行前用 MODAL_OPEN 明确拒绝。
- *
- * 只有 alert/beforeunload 会被自动 accept（见 connection-debugger-events.ts），
- * confirm/prompt 始终留到 agent 显式处理为止。
- *
- * 不在此列表的命令分两类：
- * - 纯内存/纯 CDP 事件的读取类（console、actions、network requests、video status 等），
- *   不碰页面主线程，对话框打开时照常可用；
- * - 自带降级路径的读取类（snapshot、search）：页面被冻结时它们返回
- *   readyState:'blocked' 与 modal 描述，agent 能看到「被对话框挡住」而不是挂死。
+ * 全部协议命令的一条一记录描述（含 relay 本地执行的 run）。
+ * 对话框守卫的业务取舍：confirm/prompt 会冻结页面主线程，依赖页面脚本/渲染的命令必须 MODAL_OPEN 拒绝；
+ * 纯内存/CDP 事件读取与自带降级路径的 snapshot、search 不拦。
+ * autoSnapshot 仅用于会改变页面或导航的可观察命令。
  */
-const DIALOG_BLOCKED_COMMANDS = [
-  'goto',
-  'open',
-  'eval',
-  'feed',
-  'screenshot',
-  'click',
-  'dblclick',
-  'fill',
-  'fillform',
-  'find',
-  'type',
-  'highlight',
-  'hover',
-  'locator',
-  'press',
-  'keyboard',
-  'focus',
-  'select',
-  'check',
-  'uncheck',
-  'scroll',
-  'scrollintoview',
-  'drag',
-  'drop',
-  'mousemove',
-  'mousedown',
-  'mouseup',
-  'mousewheel',
-  'upload',
-  'back',
-  'forward',
-  'reload',
-  'frame',
-  'is',
-  'get',
-  'media',
-  'wait',
-  // 会写页面或读页面存储/剪贴板的命令：页面主线程被冻结时一律挂死，没有降级路径
-  'read_page',
-  'storage',
-  'clipboard',
-  'state',
-  'pdf',
-  'set',
-] as const
+const COMMAND_DESCRIPTOR_SEEDS: readonly CommandDescriptorSeed[] = [
+  { name: 'actions', tab: true, readonly: true },
+  { name: 'back', tab: true, dialog: true, autoSnapshot: true },
+  { name: 'batch' },
+  { name: 'bookmark', skipQueue: true },
+  { name: 'cdp', tab: true },
+  { name: 'check', tab: true, frame: true, dialog: true, autoSnapshot: true },
+  {
+    name: 'click',
+    tab: true,
+    frame: true,
+    dialog: true,
+    autoSnapshot: true,
+    budget: { kind: 'timeout', explainLimit: true },
+  },
+  { name: 'clipboard', tab: true, dialog: true },
+  { name: 'close', tab: true },
+  { name: 'command', skipQueue: true, wsTargetActions: ['reset'] },
+  { name: 'console', tab: true, readonly: true },
+  { name: 'cookies', tab: true },
+  { name: 'dblclick', tab: true, frame: true, dialog: true, autoSnapshot: true },
+  { name: 'diagnose', skipQueue: true },
+  { name: 'dialog', tab: true },
+  { name: 'download', tab: true, budget: { kind: 'timeout', explainLimit: true } },
+  { name: 'downloads' },
+  { name: 'drag', tab: true, frame: true, dialog: true, autoSnapshot: true },
+  { name: 'drop', tab: true, frame: true, dialog: true, autoSnapshot: true },
+  { name: 'errors', tab: true, readonly: true },
+  {
+    name: 'eval',
+    tab: true,
+    frame: true,
+    dialog: true,
+    budget: { kind: 'timeout', explainLimit: true },
+  },
+  { name: 'extension', skipQueue: true, wsGlobal: true },
+  { name: 'feed', tab: true, frame: true, dialog: true, budget: { kind: 'feed' } },
+  { name: 'fill', tab: true, frame: true, dialog: true, autoSnapshot: true },
+  { name: 'fillform', tab: true, frame: true, dialog: true, autoSnapshot: true },
+  { name: 'find', tab: true, frame: true, dialog: true },
+  { name: 'focus', tab: true, frame: true, dialog: true },
+  { name: 'forward', tab: true, dialog: true, autoSnapshot: true },
+  { name: 'frame', tab: true, dialog: true },
+  { name: 'get', tab: true, frame: true, dialog: true, readonly: true },
+  {
+    name: 'goto',
+    tab: true,
+    frame: true,
+    dialog: true,
+    autoSnapshot: true,
+    budget: {
+      kind: 'timeout',
+      explainLimit: true,
+      waitForMultiplier: 2,
+      validateNavDurations: true,
+    },
+  },
+  { name: 'highlight', tab: true, frame: true, dialog: true },
+  { name: 'hover', tab: true, frame: true, dialog: true },
+  { name: 'is', tab: true, frame: true, dialog: true, readonly: true },
+  { name: 'keyboard', tab: true, dialog: true, autoSnapshot: true },
+  { name: 'locator', tab: true, frame: true, dialog: true },
+  {
+    name: 'media',
+    tab: true,
+    frame: true,
+    dialog: true,
+    readonly: true,
+    budget: { kind: 'media' },
+  },
+  { name: 'mousedown', tab: true, dialog: true, autoSnapshot: true },
+  { name: 'mousemove', tab: true, dialog: true, autoSnapshot: true },
+  { name: 'mouseup', tab: true, dialog: true, autoSnapshot: true },
+  { name: 'mousewheel', tab: true, dialog: true, autoSnapshot: true },
+  { name: 'network', tab: true, budget: { kind: 'timeout', explainLimit: true } },
+  {
+    name: 'open',
+    dialog: true,
+    autoSnapshot: true,
+    wsTarget: true,
+    budget: {
+      kind: 'timeout',
+      explainLimit: true,
+      waitForMultiplier: 2,
+      validateNavDurations: true,
+    },
+  },
+  { name: 'pdf', tab: true, dialog: true },
+  { name: 'press', tab: true, dialog: true, autoSnapshot: true },
+  {
+    name: 'read_page',
+    tab: true,
+    frame: true,
+    dialog: true,
+    readonly: true,
+    budget: { kind: 'readPage' },
+  },
+  { name: 'reading-list', skipQueue: true },
+  {
+    name: 'reload',
+    tab: true,
+    frame: true,
+    dialog: true,
+    autoSnapshot: true,
+    budget: { kind: 'timeout', explainLimit: true, waitForMultiplier: 2 },
+  },
+  {
+    name: 'run',
+    origin: 'relay',
+    tab: true,
+    budget: { kind: 'timeout', explainLimit: true },
+  },
+  { name: 'screenshot', tab: true, frame: true, dialog: true },
+  { name: 'script', tabActions: ['add'] },
+  { name: 'scroll', tab: true, frame: true, dialog: true },
+  { name: 'scrollintoview', tab: true, frame: true, dialog: true },
+  { name: 'search', tab: true, frame: true, readonly: true },
+  { name: 'select', tab: true, frame: true, dialog: true, autoSnapshot: true },
+  { name: 'set', tab: true, dialog: true, actionField: 'type' },
+  { name: 'snapshot', tab: true, frame: true, readonly: true },
+  { name: 'state', tab: true, dialog: true },
+  { name: 'status', skipQueue: true, wsGlobal: true },
+  { name: 'storage', tab: true, frame: true, dialog: true },
+  { name: 'tab.attach', skipQueue: true, wsGlobal: true },
+  { name: 'tab.close', skipQueue: true, wsTarget: true, runLock: true },
+  { name: 'tab.detach', skipQueue: true, wsGlobal: true },
+  { name: 'tab.list', skipQueue: true, wsGlobal: true },
+  { name: 'tab.mark', skipQueue: true },
+  { name: 'tab.new', skipQueue: true, wsGlobal: true },
+  { name: 'tab.select', skipQueue: true, wsTarget: true },
+  { name: 'tab.unmark', skipQueue: true },
+  { name: 'target', skipQueue: true, wsTargetActions: ['set'] },
+  { name: 'tracing', tab: true },
+  { name: 'type', tab: true, frame: true, dialog: true, autoSnapshot: true },
+  { name: 'uncheck', tab: true, frame: true, dialog: true, autoSnapshot: true },
+  { name: 'upload', tab: true, frame: true, dialog: true, autoSnapshot: true },
+  { name: 'video', tab: true },
+  { name: 'wait', tab: true, frame: true, dialog: true, readonly: true, budget: { kind: 'wait' } },
+  { name: 'webmcp', tab: true, frame: true },
+  { name: 'window', tab: true, wsExcludeActions: ['new'] },
+  { name: 'workspace', skipQueue: true, wsGlobal: true },
+]
 
-const DIALOG_BLOCKED_COMMAND_SET = new Set<string>(DIALOG_BLOCKED_COMMANDS)
+/** 全部命令描述（含 relay 本地命令 run），每条记录一个命令的全部能力/策略。 */
+export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] =
+  COMMAND_DESCRIPTOR_SEEDS.map(buildCommandDescriptor)
 
-/**
- * 不进 tab 页面 FIFO 队列的控制面命令。
- *
- * batch/downloads/open/script 虽然同属 CONTROL_COMMANDS（不需要页面上下文），
- * 但仍要经过原有排队路径，不能因为名字像控制面就跳过 FIFO。
- */
-const SKIPS_TAB_QUEUE_COMMANDS = [
-  'extension',
-  'status',
-  'workspace',
-  'tab.list',
-  'tab.attach',
-  'tab.detach',
-  'tab.mark',
-  'tab.unmark',
-  'tab.select',
-  'tab.new',
-  'tab.close',
-  'target',
-  'command',
-  // 收藏夹是 profile 级数据，不读写任何页面。
-  'bookmark',
-  // 阅读清单同样是 profile 级数据，不读写任何页面。
-  'reading-list',
-  // diagnose 是只读控制面：不进页面 FIFO，也不绑定/自动认领任何标签页。
-  'diagnose',
-] as const
+const COMMAND_DESCRIPTOR_BY_NAME = new Map(
+  COMMAND_DESCRIPTORS.map((descriptor) => [descriptor.name, descriptor]),
+)
 
-const SKIPS_TAB_QUEUE_COMMAND_SET = new Set<string>(SKIPS_TAB_QUEUE_COMMANDS)
-
-/** 成功结果可自动附加快照的命令；由扩展在 auto-snapshot 开启时按此集合追加。 */
-const AUTO_SNAPSHOT_COMMANDS = [
-  'goto',
-  'open',
-  'back',
-  'forward',
-  'reload',
-  'click',
-  'dblclick',
-  'fill',
-  'fillform',
-  'type',
-  'press',
-  'keyboard',
-  'check',
-  'uncheck',
-  'select',
-  'drag',
-  'drop',
-  'mousemove',
-  'mousedown',
-  'mouseup',
-  'mousewheel',
-  'upload',
-] as const
-
-const AUTO_SNAPSHOT_COMMAND_SET = new Set<string>(AUTO_SNAPSHOT_COMMANDS)
-
-/** CLI、relay 与扩展共享的命令目录；各接口仍可保留自己的语法和说明文案。 */
-export const COMMAND_CATALOG: CommandDescriptor[] = [
-  ...CONTROL_COMMANDS,
-  ...TAB_TARGET_COMMANDS,
-].map((name) => ({
-  name,
-  ...(TAB_TARGET_COMMANDS.includes(name as (typeof TAB_TARGET_COMMANDS)[number])
-    ? { supportsTabTarget: true }
-    : {}),
-  ...(FRAME_TARGET_COMMAND_SET.has(name) ? { supportsFrameTarget: true } : {}),
-  ...(TAB_TARGET_ACTIONS[name] ? { tabTargetActions: TAB_TARGET_ACTIONS[name] } : {}),
-  ...(DIALOG_BLOCKED_COMMAND_SET.has(name) ? { blockedByDialog: true } : {}),
-  ...(SKIPS_TAB_QUEUE_COMMAND_SET.has(name) ? { skipsTabQueue: true } : {}),
-  ...(AUTO_SNAPSHOT_COMMAND_SET.has(name) ? { autoSnapshot: true } : {}),
-}))
-
-const COMMAND_CATALOG_BY_NAME = new Map(COMMAND_CATALOG.map((spec) => [spec.name, spec]))
+/** 扩展 wire 命令目录（不含 relay 本地执行的 run），与扩展 handler 注册表一一对应 */
+export const COMMAND_CATALOG: CommandDescriptor[] = COMMAND_DESCRIPTORS.filter(
+  (descriptor) => descriptor.origin !== 'relay',
+)
 
 export function getCommandDescriptor(command: string): CommandDescriptor | undefined {
-  return COMMAND_CATALOG_BY_NAME.get(command)
+  return COMMAND_DESCRIPTOR_BY_NAME.get(command)
 }
 
 export function commandSupportsTabTarget(command: string): boolean {
@@ -1897,11 +1865,6 @@ export function commandSupportsFrameTarget(command: string): boolean {
   return getCommandDescriptor(command)?.supportsFrameTarget === true
 }
 
-/**
- * 该命令是否必须被「目标 tab 有未处理对话框」的守卫拦下。
- *
- * 扩展侧用它派生 MODAL_OPEN 拒绝逻辑，避免在 extension/ 里另抄一份命令名清单。
- */
 export function commandBlockedByDialog(command: string): boolean {
   return getCommandDescriptor(command)?.blockedByDialog === true
 }
@@ -1912,4 +1875,33 @@ export function commandSkipsTabQueue(command: string): boolean {
 
 export function commandAutoSnapshots(command: string): boolean {
   return getCommandDescriptor(command)?.autoSnapshot === true
+}
+
+/** relay TabRunLock 是否按 tab 追踪该命令：tab 目标命令加上 runLockTarget（如 tab.close） */
+export function commandTracksRunLock(command: string): boolean {
+  return commandSupportsTabTarget(command) || getCommandDescriptor(command)?.runLockTarget === true
+}
+
+export function commandWorkspaceGlobal(command: string): boolean {
+  return getCommandDescriptor(command)?.workspaceGlobal === true
+}
+
+/** workspace 下该 (command, action) 是否绑定 workspace 目标 tab（含 window new 等排除项，单一出处） */
+export function commandWorkspaceTarget(
+  command: string,
+  action: string | undefined,
+  tabTargetable: boolean,
+): boolean {
+  const descriptor = getCommandDescriptor(command)
+  if (!descriptor || descriptor.workspaceGlobal) return false
+  if (action && descriptor.workspaceExcludeActions?.includes(action)) return false
+  return Boolean(
+    tabTargetable ||
+    descriptor.workspaceTarget ||
+    (action && descriptor.workspaceTargetActions?.includes(action)),
+  )
+}
+
+export function commandReadonlyAllowed(command: string): boolean {
+  return getCommandDescriptor(command)?.readonlyAllowed === true
 }

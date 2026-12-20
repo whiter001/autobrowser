@@ -1,5 +1,5 @@
 import { getOrCreateTabHandle, getPageEpoch, resolveEffectiveFrameSelector } from './targeting.js'
-import { commandSupportsTabTarget } from '../../src/core/command-spec.js'
+import { commandSupportsTabTargetAction } from '../../src/core/command-definitions.js'
 import { isRecord } from '../../src/core/record.js'
 import { readTabInputArg } from './command-router-context.js'
 import type {
@@ -21,7 +21,7 @@ interface CommandMetaDependencies {
  * 状态与目标 tab 查询由调用方注入，避免反向依赖路由器。
  */
 export function createCommandMetaBuilder({ state, getTargetTab }: CommandMetaDependencies) {
-  /** 无页面上下文的命令（status/tab.list/script/batch 等）返回的元数据全为 null */
+  /** 无页面上下文目标的命令（status/tab.list/script list/script add --global/batch 等）返回的元数据全为 null */
   function emptyCommandMeta(): CommandMeta {
     return {
       tabHandle: null,
@@ -45,7 +45,13 @@ export function createCommandMetaBuilder({ state, getTargetTab }: CommandMetaDep
       autoAttached?: boolean
     },
   ): Promise<CommandMeta> {
-    if (!commandSupportsTabTarget(command)) {
+    // 按 action 粒度判定：script add 有真实目标 tab，script list/remove 才是控制面（无 tab meta）
+    const action = typeof args.action === 'string' ? args.action : undefined
+    // --global 注册到所有 tab，不属于单一目标 tab；避免把兜底解析到的 tab 当成脚本目标并误报 targetFallback
+    if (command === 'script' && action === 'add' && args.global === true) {
+      return emptyCommandMeta()
+    }
+    if (!commandSupportsTabTargetAction(command, action)) {
       return emptyCommandMeta()
     }
 

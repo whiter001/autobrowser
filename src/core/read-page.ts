@@ -18,7 +18,7 @@ const READ_PAGE_DEFAULT_MAX_SCREENS = READ_PAGE_MAX_SCREENS_LIMIT
 /** 单次扫描的页内预算（毫秒）。 */
 export const READ_PAGE_MIN_TIMEOUT_MS = 100
 export const READ_PAGE_MAX_TIMEOUT_MS = 120_000
-const READ_PAGE_DEFAULT_TIMEOUT_MS = 60_000
+export const READ_PAGE_DEFAULT_TIMEOUT_MS = 60_000
 
 /**
  * 单次扫描捕获的字符上限。
@@ -37,6 +37,9 @@ export const READ_PAGE_CURSOR_TTL_MS = 5 * 60 * 1000
 
 /** 页内 deadline 到期后留给 evaluate 收尾的余量，保证扩展能带着部分结果返回。 */
 export const READ_PAGE_EVALUATE_ALLOWANCE_MS = 3_000
+
+/** probePage 探测 PDF/隐藏状态的独立 evaluate 超时；请求预算需与扫描余量一起覆盖。 */
+export const READ_PAGE_PROBE_TIMEOUT_MS = 3_000
 
 /** PDF 页数硬上限：超过即判 too_large，不再逐页解析。 */
 export const READ_PAGE_PDF_MAX_PAGES = 5_000

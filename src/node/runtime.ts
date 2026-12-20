@@ -11,7 +11,8 @@ import {
   readJsonFile,
   writeJsonFile,
 } from './protocol.js'
-import { commandSupportsTabTarget, validateCommandArgs } from '../core/command-spec.js'
+import { validateCommandArgs } from '../core/command-spec.js'
+import { commandTracksRunLock } from '../core/command-definitions.js'
 import { withDiagnosePointer } from '../core/diagnose.js'
 import { isRecord } from '../core/record.js'
 import { describeErrorCode } from '../core/error-actions.js'
@@ -804,7 +805,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
     args: Record<string, unknown> = {},
   ): Promise<unknown> {
     if (command === 'run') return await dispatchPlaywrightRun(args)
-    const tracksTab = commandSupportsTabTarget(command) || command === 'tab.close'
+    const tracksTab = commandTracksRunLock(command)
     // workspace 隐式目标由扩展 resolveCommandTab 决定，relay 只能用全局 targetTabId 猜：
     // 猜错会误挡或漏挡；交给扩展在 pin 到真实 tab 后按 PAGE_SCRIPT_ACTIVE 拦截。
     const workspaceImplicitTarget =

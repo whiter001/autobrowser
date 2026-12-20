@@ -6,6 +6,7 @@ import {
   READ_PAGE_CURSOR_TTL_MS,
   READ_PAGE_EVALUATE_ALLOWANCE_MS,
   READ_PAGE_PDF_MAX_PAGES,
+  READ_PAGE_PROBE_TIMEOUT_MS,
   READ_PAGE_SCROLL_STEP_RATIO,
   READ_PAGE_STALE_CURSOR_CODE,
   normalizeReadPageMaxChars,
@@ -196,7 +197,7 @@ export function createReadPageFeature(dependencies: ReadPageFeatureDependencies)
         };
       })()`,
       withFrameSelectorOptions(frameSelector, {
-        timeoutMs: 3_000,
+        timeoutMs: READ_PAGE_PROBE_TIMEOUT_MS,
         ...(context ? { commandContext: context } : {}),
       }),
     )

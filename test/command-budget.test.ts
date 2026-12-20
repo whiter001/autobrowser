@@ -6,6 +6,11 @@ import {
   getCommandRequestBudgetMs,
   MAX_REQUEST_TIMEOUT_MS,
 } from '../src/core/command-budget.js'
+import {
+  READ_PAGE_DEFAULT_TIMEOUT_MS,
+  READ_PAGE_EVALUATE_ALLOWANCE_MS,
+  READ_PAGE_PROBE_TIMEOUT_MS,
+} from '../src/core/read-page.js'
 import { validateCommandArgs } from '../src/core/command-spec.js'
 
 describe('bounded command budgets', () => {
@@ -97,7 +102,10 @@ describe('bounded command budgets', () => {
         },
       ],
     }
-    expect(getCommandRequestBudgetMs('batch', args)).toBe(800_400)
+    // snapshot 未指定超时按默认 100s 名义预算计 → (100s*2 + 100ms)；
+    // 内层 wait ms:40s 按 40s + 5s 传输余量 = 45s 计（不套 100s 下限）→ (45s*3 + 50ms*2) = 135.1s；
+    // 外层对 135.1s 再乘 retries+1 并加 delay → 200.1s + 270.3s = 470.4s
+    expect(getCommandRequestBudgetMs('batch', args)).toBe(470_400)
   })
 
   test('accepts exact ceiling including allowance and rejects rather than clamps', () => {
@@ -205,19 +213,79 @@ describe('bounded command budgets', () => {
     }
   })
 
-  test('gives nested feed steps the same budget inside a batch', () => {
-    // 默认 feed 预算被 100 秒下限抬高到 100000，嵌套时按该值累加
-    const feedBudget = 100_000
+  test('read_page budget covers probe timeout and evaluate allowance for default and explicit scans', () => {
+    expect(READ_PAGE_DEFAULT_TIMEOUT_MS).toBe(60_000)
+    expect(READ_PAGE_PROBE_TIMEOUT_MS).toBe(3_000)
+    expect(READ_PAGE_EVALUATE_ALLOWANCE_MS).toBe(3_000)
+    const pageExtra = READ_PAGE_PROBE_TIMEOUT_MS + READ_PAGE_EVALUATE_ALLOWANCE_MS
+    expect(pageExtra).toBe(6_000)
+
+    // 顶层默认预算仍取 100s 下限（页内默认 60s + 6s 余量 + 5s 传输）
+    expect(getCommandRequestBudgetMs('read_page')).toBe(100_000)
+    expect(getCommandRequestBudgetMs('read_page', {})).toBe(100_000)
+    expect(getCommandRequestBudgetMs('read_page', { timeoutMs: 1_000 })).toBe(100_000)
+    // 显式 100s 页内预算：扩展最坏 106s，旧的 105s 请求预算会早于扩展超时
+    expect(getCommandRequestBudgetMs('read_page', { timeoutMs: 100_000 })).toBe(111_000)
+    expect(getCommandRequestBudgetMs('read_page', { timeoutMs: 120_000 })).toBe(131_000)
+
+    // batch 子步骤按真实页内预算计，不套 100s 下限：默认每步 60s+6s+5s=71s
+    expect(
+      getCommandRequestBudgetMs('batch', {
+        steps: [
+          { command: 'read_page', args: {} },
+          { command: 'read_page', args: {} },
+        ],
+      }),
+    ).toBe(2 * 71_000)
+    expect(
+      getCommandRequestBudgetMs('batch', {
+        steps: [{ command: 'read_page', args: { timeoutMs: 100_000 } }],
+      }),
+    ).toBe(111_000)
+    // 嵌套 batch 同样按每步子预算累加，不把 read_page 压回默认下限
+    expect(
+      getCommandRequestBudgetMs('batch', {
+        steps: [
+          {
+            command: 'batch',
+            args: {
+              steps: [
+                { command: 'read_page', args: {} },
+                { command: 'read_page', args: {} },
+              ],
+            },
+          },
+        ],
+      }),
+    ).toBe(2 * 71_000)
+
+    // 非 read_page 命令不受页内余量影响：batch 子步骤 click 仍为 500+5000=5500，顶层仍取 100s 下限
+    expect(
+      getCommandRequestBudgetMs('batch', {
+        steps: Array.from({ length: 20 }, () => ({
+          command: 'click',
+          args: { timeoutMs: 500 },
+        })),
+      }),
+    ).toBe(20 * 5_500)
+    expect(getCommandRequestBudgetMs('click', { timeoutMs: 500 })).toBe(100_000)
+    expect(getCommandRequestBudgetMs('feed', { maxScrolls: 40, pauseMs: 1_000 })).toBe(105_000)
+  })
+
+  test('gives nested feed steps sufficient budget without inflating with the default floor', () => {
+    // 整批自身仍有 100s 默认下限
     expect(
       getCommandRequestBudgetMs('batch', {
         steps: [{ command: 'feed', args: { maxScrolls: 5, pauseMs: 1_000 } }],
       }),
     ).toBe(100_000)
+    // 嵌套内层 feed 默认 maxScrolls* pauseMs + 60s 页内预算 = 78s，加 5s 传输余量 = 83s；
+    // 两个 feed 步骤在嵌套 batch 内累加为 166s，不再被 100s 下限各自抬成 100s
     expect(
       getCommandRequestBudgetMs('batch', {
         steps: [{ command: 'batch', args: { steps: ['feed', { command: 'feed', args: {} }] } }],
       }),
-    ).toBe(2 * feedBudget)
+    ).toBe(2 * (20 * 900 + 60_000 + 5_000))
   })
 
   test('validates bounded search continuation arguments', () => {

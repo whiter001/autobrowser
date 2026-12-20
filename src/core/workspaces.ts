@@ -1,3 +1,5 @@
+import { commandReadonlyAllowed } from './command-definitions.js'
+
 export type WorkspaceAttachmentMode = 'owned' | 'readonly'
 
 /** created 只由 workspaceManager.createWorkspaceTab 产生；attach/自动认领/click 跟随一律是 attached */
@@ -47,25 +49,12 @@ export function normalizeWorkspaceId(value: string): string {
   return id
 }
 
-const READONLY_COMMANDS = new Set([
-  'actions',
-  'console',
-  'errors',
-  'get',
-  'is',
-  'media',
-  'read_page',
-  'search',
-  'snapshot',
-  'wait',
-])
-
 /** readonly attachment 只允许明确的页面观察命令；eval/CDP 等可写能力不能借只读名称绕过。 */
 export function isWorkspaceReadonlyCommand(
   command: string,
   args: Record<string, unknown>,
 ): boolean {
-  if (!READONLY_COMMANDS.has(command)) return false
+  if (!commandReadonlyAllowed(command)) return false
   if (command === 'actions') return args.action !== 'clear'
   if (command === 'media') return args.resolve !== true
   // wait --fn 在页面里用 Function(...) 求值任意表达式，等价于 eval，不能借只读名称执行脚本

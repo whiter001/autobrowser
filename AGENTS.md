@@ -22,7 +22,7 @@ autobrowser的提示宗旨,为了让AI更好的了解和使用autobrowser的操�
 
 - `src/core/` 只放 CLI、relay 与浏览器扩展共享的同构模块，禁止导入 `node:`/`bun` 或反向依赖 `src/node`；仅 CLI/relay 使用的 Node 运行时模块放 `src/node/`。
 - 扩展代码只能依赖 `extension/` 与 `src/core/`，边界由 `test/module-boundaries.test.ts` 校验。
-- 命令面（帮助树、action、默认 action、tab/frame 目标能力、实现组）统一维护在 `src/core/command-definitions.ts`，不要在别处重复维护命令名或 action 列表；`help.ts`、`commands/index.ts`、`command-catalog.ts`、`commands/actions.ts` 只做渲染、加载或转发。
+- 命令面（帮助树、action、默认 action、实现组，以及协议命令的 `CommandDescriptor` 记录：tab/frame 目标、对话框守卫、队列跳过、workspace 分类、readonly 与超时预算策略）统一维护在 `src/core/command-definitions.ts`，不要在别处重复维护命令名、action 列表或能力名单；`help.ts`、`commands/index.ts`、`command-catalog.ts`、`commands/actions.ts` 只做渲染、加载或转发。
 
 ## 代码校验与 lint
 
