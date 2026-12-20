@@ -155,7 +155,17 @@ export function presentCommandResult(
     return concisePagination({
       ...value,
       downloads: value.downloads.map((download) =>
-        pickFields(download, ['id', 'filename', 'state', 'bytesReceived', 'totalBytes', 'error']),
+        pickFields(download, [
+          'id',
+          'filename',
+          'state',
+          'paused',
+          'canResume',
+          'exists',
+          'bytesReceived',
+          'totalBytes',
+          'error',
+        ]),
       ),
     })
   }

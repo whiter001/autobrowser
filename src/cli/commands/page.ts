@@ -6,12 +6,14 @@ import { stripBom } from '../../core/text.js'
 import {
   parseConsoleArgs,
   parseNumberArg,
+  parseOptionalNumberArg,
   parseScreenshotArgs,
   parseSearchArgs,
   parseSnapshotArgs,
   parseWaitArgs,
   isValidWaitUntil,
 } from '../parse.js'
+import { CliUsageError } from '../cli-error.js'
 import { buildSnapshotJsonl } from '../snapshot-export.js'
 import { buildSnapshotFieldJsonl, type SnapshotFieldSelection } from '../snapshot-structure.js'
 import { resolveEvalOutputPath, writeEvalResultToFile } from '../eval-output.js'
@@ -24,6 +26,7 @@ import {
   parseOrThrow,
   readAllowedArg,
   requestAndWrite,
+  resolveCommandAction,
   runActionCommand,
   throwCommandError,
   writeFailedResult,
@@ -856,25 +859,132 @@ const handleDialog = createActionCommand({
   },
 })
 
+/** downloads 的用法错误统一带 path 与 help downloads 建议，避免落到泛化提示。 */
+function downloadsUsageError(message: string): CliUsageError {
+  return new CliUsageError(message, {
+    details: { path: 'downloads' },
+    suggestedAction: "Run 'autobrowser help downloads' to see the supported actions and options.",
+  })
+}
+
+/** 省略 action 时直接跟这些分页选项或 `--` 分隔符仍走默认 list（保持旧调用兼容）。 */
+const DOWNLOADS_LIST_OPTION_TOKENS = new Set([
+  '--',
+  '--limit',
+  '--cursor',
+  '--page-size',
+  '--page-idx',
+  '--page',
+])
+
+/** 剥掉第一个 `--` 分隔符：之前是选项，之后一律按位置参数处理。 */
+function splitDownloadsSeparator(tokens: string[]): { before: string[]; after: string[] } {
+  const separatorIndex = tokens.indexOf('--')
+  if (separatorIndex === -1) return { before: tokens, after: [] }
+  return { before: tokens.slice(0, separatorIndex), after: tokens.slice(separatorIndex + 1) }
+}
+
+/** 控制类 action 恰好接受一个正整数下载 id；未知选项与多余位置参数一律不发请求。 */
+function parseDownloadsControlId(action: string, tokens: string[]): number {
+  const { before, after } = splitDownloadsSeparator(tokens)
+  // 先报 `--` 之前的未知选项，避免把 `--bogus 42` 误报成 42 多余；`-1` 交给数字解析器报 min:1
+  for (const token of before) {
+    if (token.startsWith('--') || (token.startsWith('-') && !/^-\d/.test(token))) {
+      throw downloadsUsageError(`unsupported downloads ${action} option: ${token}`)
+    }
+  }
+  const positionals = [...before, ...after]
+  if (positionals.length === 0) {
+    throw downloadsUsageError(`downloads ${action} requires a download id`)
+  }
+  if (positionals.length > 1) {
+    throw downloadsUsageError(
+      `downloads ${action} expects exactly one download id argument (unexpected: ${positionals[1] ?? ''})`,
+    )
+  }
+  const token = positionals[0]!
+  try {
+    return parseOptionalNumberArg(token, 'download id', Number.NaN, { min: 1, integer: true })
+  } catch (error) {
+    throw downloadsUsageError(error instanceof Error ? error.message : String(error))
+  }
+}
+
+/** `downloads <action> --help` 在参数校验前打印该 action 的帮助；`--` 之后不触发。 */
+function downloadsActionHelpRequested(
+  tokens: string[],
+  context: CommandContext,
+  action: string,
+): boolean {
+  const separatorIndex = tokens.indexOf('--')
+  const limit = separatorIndex === -1 ? tokens.length : separatorIndex
+  for (let index = 0; index < limit; index += 1) {
+    const token = tokens[index]
+    if (token === '--help' || token === '-h') {
+      context.writeHelp(['downloads', action])
+      return true
+    }
+  }
+  return false
+}
+
 const handleDownloads: CommandHandler = async (rest, context) => {
-  const subcommand = rest[0]
-  if (helpRequested(subcommand, context, ['downloads'])) {
+  const first = rest[0]
+  // 省略 action 或直接跟分页选项（如 downloads --limit 5）都走默认 list；
+  // 未知位置 token 不再被静默当成 list 参数解析，而是由 resolveCommandAction 明确报错。
+  const omittedAction = first === undefined || DOWNLOADS_LIST_OPTION_TOKENS.has(first)
+  const resolution = resolveCommandAction(omittedAction ? undefined : first, 'downloads', context, [
+    'downloads',
+  ])
+  if (resolution.kind === 'help') {
+    return 0
+  }
+  if (resolution.kind === 'missing') {
+    return context.writeHelp(['downloads'])
+  }
+  if (resolution.kind === 'unsupported') {
+    throw downloadsUsageError(
+      `unsupported downloads action: ${resolution.token} (expected ${getCommandActions('downloads').join('|')})`,
+    )
+  }
+
+  const action = resolution.action
+  const actionTokens = omittedAction ? rest : rest.slice(1)
+  if (downloadsActionHelpRequested(actionTokens, context, action)) {
     return 0
   }
 
-  // list 是默认 subaction（不带子命令时直接列出），分页参数复用 console/errors 的解析
-  const action = isCommandAction('downloads', subcommand) ? subcommand : 'list'
-  const argRest = subcommand === 'clear' || subcommand === 'list' ? rest.slice(1) : rest
-
   if (action === 'clear') {
-    if (argRest.length > 0) {
-      return throwCommandError(`unexpected downloads clear argument: ${argRest[0]}`)
+    const { before, after } = splitDownloadsSeparator(actionTokens)
+    const extras = [...before, ...after]
+    if (extras.length > 0) {
+      throw downloadsUsageError(`unexpected downloads clear argument: ${extras[0] ?? ''}`)
     }
     await requestAndWrite(context, 'downloads', { action: 'clear' })
     return 0
   }
 
-  const listArgs = parseOrThrow(() => parseConsoleArgs(argRest))
+  if (
+    action === 'pause' ||
+    action === 'resume' ||
+    action === 'cancel' ||
+    action === 'remove-file'
+  ) {
+    const id = parseDownloadsControlId(action, actionTokens)
+    await requestAndWrite(context, 'downloads', { action, id })
+    return 0
+  }
+
+  // list：保持原有分页参数解析；`--` 之后不再接受位置参数
+  const { before, after } = splitDownloadsSeparator(actionTokens)
+  if (after.length > 0) {
+    throw downloadsUsageError(`unexpected downloads list argument: ${after[0] ?? ''}`)
+  }
+  const listArgs = parseOrThrow(() => parseConsoleArgs(before))
+  if (listArgs.action !== undefined) {
+    // parseConsoleArgs 会把首 token 的 list/clear 当 action；downloads list 后跟这些词属于多余参数
+    throw downloadsUsageError(`unexpected downloads list argument: ${listArgs.action}`)
+  }
   await requestAndWrite(context, 'downloads', {
     action: 'list',
     ...(listArgs.pageIdx !== undefined ? { pageIdx: listArgs.pageIdx } : {}),

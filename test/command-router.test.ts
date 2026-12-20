@@ -486,6 +486,22 @@ export function createMinimalRouter(overrides?: {
           downloadsCalls.push({ method: 'clear', args: [] })
           return { cleared: 0 }
         },
+        pause: async (id: number) => {
+          downloadsCalls.push({ method: 'pause', args: [id] })
+          return { id, action: 'pause', download: null }
+        },
+        resume: async (id: number) => {
+          downloadsCalls.push({ method: 'resume', args: [id] })
+          return { id, action: 'resume', download: null }
+        },
+        cancel: async (id: number) => {
+          downloadsCalls.push({ method: 'cancel', args: [id] })
+          return { id, action: 'cancel', download: null }
+        },
+        removeFile: async (id: number) => {
+          downloadsCalls.push({ method: 'remove-file', args: [id] })
+          return { id, action: 'remove-file', download: null, fileRemoved: true }
+        },
       }),
       mediaDomain: {
         list: stub<MediaDomain['list']>(overrides?.mediaList ?? (async () => ({ media: [] }))),
@@ -2096,6 +2112,42 @@ describe('command router window/downloads/dialog-auto routing', () => {
 
     expect(result).toMatchObject({ cleared: 0 })
     expect(downloadsCalls).toContainEqual({ method: 'clear', args: [] })
+  })
+
+  test('downloads control actions forward the positive integer id to the domain', async () => {
+    const { router, downloadsCalls } = createMinimalRouter()
+
+    for (const action of ['pause', 'resume', 'cancel', 'remove-file']) {
+      const result = (await router.handleCommand({
+        command: 'downloads',
+        args: { action, id: 7 },
+      })) as { id: number; action: string }
+      expect(result).toMatchObject({ id: 7, action })
+    }
+
+    expect(downloadsCalls).toEqual([
+      { method: 'pause', args: [7] },
+      { method: 'resume', args: [7] },
+      { method: 'cancel', args: [7] },
+      { method: 'remove-file', args: [7] },
+    ])
+  })
+
+  test('downloads control actions reject missing or invalid ids before reaching the domain', async () => {
+    const { router, downloadsCalls } = createMinimalRouter()
+
+    for (const args of [
+      { action: 'pause' },
+      { action: 'resume', id: 0 },
+      { action: 'cancel', id: -1 },
+      { action: 'remove-file', id: 1.5 },
+    ]) {
+      await expect(router.handleCommand({ command: 'downloads', args })).rejects.toMatchObject({
+        code: 'INVALID_COMMAND_ARGS',
+      })
+    }
+
+    expect(downloadsCalls).toHaveLength(0)
   })
 
   test('dialog auto without enabled queries the current flag', async () => {

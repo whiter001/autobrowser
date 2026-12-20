@@ -49,6 +49,10 @@ const READING_LIST_TITLE_ACTIONS: readonly string[] = ['add', 'update']
 const READING_LIST_HAS_BEEN_READ_ACTIONS: readonly string[] = ['list', 'search', 'add', 'update']
 const READING_LIST_PAGINATION_ACTIONS: readonly string[] = ['list', 'search']
 const READING_LIST_PAGINATION_FIELDS = ['pageIdx', 'pageSize', 'limit', 'cursor'] as const
+// downloads 的控制类 action 只接受单个下载数字 id；分页字段仅 list 可用。
+const DOWNLOAD_ID_ACTIONS: readonly string[] = ['pause', 'resume', 'cancel', 'remove-file']
+const DOWNLOAD_PAGINATION_ACTIONS: readonly string[] = ['list']
+const DOWNLOAD_PAGINATION_FIELDS = ['pageIdx', 'pageSize', 'limit', 'cursor'] as const
 
 interface CommandArgsValidationError extends Error {
   code?: string
@@ -108,7 +112,7 @@ function createCommandArgsValidationError(
   return error
 }
 
-/** reading-list 某字段只属于指定 action：其它 action 显式带上该字段就直接拒绝，不静默忽略。 */
+/** 某字段只属于指定 action：其它 action 显式带上该字段就直接拒绝，不静默忽略。 */
 function rejectActionScopedField(
   args: Record<string, unknown>,
   command: string,
@@ -121,7 +125,7 @@ function rejectActionScopedField(
   if (value === undefined || value === null) return
   throw createCommandArgsValidationError(
     command,
-    `${key} is not allowed for reading-list action ${action}`,
+    `${key} is not allowed for ${command} action ${action}`,
     { field: key, value, action, allowedActions: [...allowedActions] },
   )
 }
@@ -1229,11 +1233,44 @@ function validateCommandArgsShape(command: string, args: unknown): void {
         })
       return
     }
-    case 'downloads':
-      readStringField(normalizedArgs, 'action', command, { required: false })
-      readOptionalNonNegativeIntegerField(normalizedArgs, 'pageIdx', command)
-      readOptionalNonNegativeIntegerField(normalizedArgs, 'pageSize', command)
+    case 'downloads': {
+      // action 白名单从命令定义派生，省略/空串沿用默认 action（list）以兼容旧 agent 调用。
+      const downloadsActions = COMMAND_ACTIONS.downloads?.actions ?? []
+      const rawAction = readStringField(normalizedArgs, 'action', command, {
+        required: false,
+        allowEmpty: true,
+      })
+      const action = rawAction || COMMAND_ACTIONS.downloads?.defaultAction || 'list'
+      if (!downloadsActions.includes(action)) {
+        throw createCommandArgsValidationError(command, 'unsupported action', {
+          field: 'action',
+          value: action,
+          expected: downloadsActions.join('|'),
+        })
+      }
+      if (DOWNLOAD_ID_ACTIONS.includes(action)) {
+        const id = readNumberField(normalizedArgs, 'id', command, { required: false })
+        if (id === undefined || !Number.isInteger(id) || id < 1) {
+          throw createCommandArgsValidationError(command, 'id must be a positive integer', {
+            field: 'id',
+            value: normalizedArgs.id,
+          })
+        }
+      } else {
+        rejectActionScopedField(normalizedArgs, command, action, 'id', DOWNLOAD_ID_ACTIONS)
+      }
+      if (DOWNLOAD_PAGINATION_ACTIONS.includes(action)) {
+        readOptionalNonNegativeIntegerField(normalizedArgs, 'pageIdx', command)
+        readOptionalNonNegativeIntegerField(normalizedArgs, 'pageSize', command)
+        readOptionalNonNegativeIntegerField(normalizedArgs, 'limit', command)
+        readStringField(normalizedArgs, 'cursor', command, { required: false })
+      } else {
+        for (const key of DOWNLOAD_PAGINATION_FIELDS) {
+          rejectActionScopedField(normalizedArgs, command, action, key, DOWNLOAD_PAGINATION_ACTIONS)
+        }
+      }
       return
+    }
     case 'download': {
       const url = readStringField(normalizedArgs, 'url', command)
       // 只允许 http/https，避免把 file:// 之类的本地协议当成远程资源去取

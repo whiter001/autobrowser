@@ -84,6 +84,49 @@ describe('response format', () => {
     expect(result).not.toHaveProperty('harEntry')
   })
 
+  test('concise downloads list keeps paused, canResume and exists', () => {
+    const result = presentCommandResult(
+      'downloads',
+      {
+        total: 1,
+        downloads: [
+          {
+            id: 7,
+            url: 'https://example.com/a.zip',
+            filename: '/tmp/a.zip',
+            state: 'in_progress',
+            paused: true,
+            canResume: true,
+            exists: true,
+            bytesReceived: 40,
+            totalBytes: 100,
+            danger: 'safe',
+            startTime: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+        pagination: { hasNextPage: false },
+      },
+      'concise',
+    )
+
+    expect(result).toEqual({
+      total: 1,
+      downloads: [
+        {
+          id: 7,
+          filename: '/tmp/a.zip',
+          state: 'in_progress',
+          paused: true,
+          canResume: true,
+          exists: true,
+          bytesReceived: 40,
+          totalBytes: 100,
+        },
+      ],
+      pagination: { hasMore: false },
+    })
+  })
+
   test('concise tab list preserves explicit null workspace ownership', () => {
     const result = presentCommandResult(
       'tab.list',

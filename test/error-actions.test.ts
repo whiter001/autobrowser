@@ -40,5 +40,7 @@ describe('error action table', () => {
     expect(describeErrorCode('EXTENSION_DISCONNECTED')?.retryable).toBe(true)
     expect(describeErrorCode('STALE_TAB_HANDLE')?.retryable).toBe(false)
     expect(describeErrorCode('COMMAND_EXECUTION_UNKNOWN')?.retryable).toBe(false)
+    expect(describeErrorCode('DOWNLOAD_INVALID_STATE')?.action).toContain('canResume')
+    expect(describeErrorCode('DOWNLOAD_FILE_ERROR')?.action).toContain('exists')
   })
 })

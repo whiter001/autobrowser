@@ -226,6 +226,12 @@ export interface DownloadRecord {
   filename: string
   /** in_progress / complete / interrupted，与 DownloadItem.state 一致 */
   state: string
+  /** 暂停中的下载 state 仍为 in_progress，必须同时看 paused 才能区分 */
+  paused: boolean
+  /** 与 DownloadItem.canResume 一致：interrupted 时是否能续传；未知时省略，不能当 false */
+  canResume?: boolean
+  /** 与 DownloadItem.exists 一致：文件是否仍在磁盘；remove-file 成功后本地置 false */
+  exists?: boolean
   bytesReceived: number
   totalBytes: number
   danger: string

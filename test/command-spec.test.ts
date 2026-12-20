@@ -469,6 +469,54 @@ describe('command specs', () => {
     ).not.toThrow()
   })
 
+  test('validates downloads actions and action-scoped fields', () => {
+    expect(() => validateCommandArgs('downloads', {})).not.toThrow()
+    expect(() =>
+      validateCommandArgs('downloads', { action: 'list', limit: 5, cursor: 'abc' }),
+    ).not.toThrow()
+    expect(() =>
+      validateCommandArgs('downloads', { action: 'list', pageIdx: 0, pageSize: 10 }),
+    ).not.toThrow()
+    expect(() => validateCommandArgs('downloads', { action: 'list', id: 1 })).toThrow(
+      'id is not allowed for downloads action list',
+    )
+    expect(() => validateCommandArgs('downloads', { action: 'destroy' })).toThrow(
+      'invalid command arguments for downloads: unsupported action',
+    )
+
+    for (const action of ['pause', 'resume', 'cancel', 'remove-file']) {
+      expect(() => validateCommandArgs('downloads', { action, id: 3 })).not.toThrow()
+      expect(() => validateCommandArgs('downloads', { action })).toThrow(
+        'invalid command arguments for downloads: id must be a positive integer',
+      )
+      for (const badId of [0, -1, 1.5, '3', Number.NaN, Number.POSITIVE_INFINITY, null]) {
+        expect(() => validateCommandArgs('downloads', { action, id: badId })).toThrow()
+      }
+      for (const field of ['pageIdx', 'pageSize', 'limit', 'cursor']) {
+        const value = field === 'cursor' ? 'abc' : 1
+        expect(() => validateCommandArgs('downloads', { action, id: 3, [field]: value })).toThrow(
+          `${field} is not allowed for downloads action ${action}`,
+        )
+      }
+    }
+
+    expect(() => validateCommandArgs('downloads', { action: 'clear', id: 1 })).toThrow(
+      'id is not allowed for downloads action clear',
+    )
+    for (const field of ['pageIdx', 'pageSize', 'limit', 'cursor']) {
+      const value = field === 'cursor' ? 'abc' : 1
+      expect(() => validateCommandArgs('downloads', { action: 'clear', [field]: value })).toThrow(
+        `${field} is not allowed for downloads action clear`,
+      )
+    }
+    expect(() => validateCommandArgs('downloads', { action: 'list', pageIdx: -1 })).toThrow(
+      'invalid command arguments for downloads: pageIdx must be a non-negative integer',
+    )
+    expect(() => validateCommandArgs('downloads', { action: 'list', pageSize: -1 })).toThrow(
+      'invalid command arguments for downloads: pageSize must be a non-negative integer',
+    )
+  })
+
   test('accepts empty content values while keeping locators required', () => {
     // 清空字段/剪贴板/存储是合法语义：空串与纯空白都必须能通过参数校验
     expect(() => validateCommandArgs('fill', { selector: '#a', value: '' })).not.toThrow()

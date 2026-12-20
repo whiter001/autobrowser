@@ -41,6 +41,7 @@ interface CommandHandlerDependencies extends CommandDomainDependencies {
   handleSessionCommand: ScopeHandler
   handleBookmarksCommand: ScopeHandler
   handleReadingListCommand: ScopeHandler
+  handleDownloadsCommand: ScopeHandler
   handleBatchCommand: (args: CommandArgs, context?: CommandExecutionContext) => Promise<unknown>
 }
 
@@ -72,7 +73,6 @@ export function createCommandHandlers({
   pageInput,
   pageObserve,
   webmcp,
-  downloads,
   fileTransfer,
   mediaDomain,
   initScripts,
@@ -84,6 +84,7 @@ export function createCommandHandlers({
   handleSessionCommand,
   handleBookmarksCommand,
   handleReadingListCommand,
+  handleDownloadsCommand,
   handleBatchCommand,
 }: CommandHandlerDependencies) {
   const handlers = new Map<string, CommandHandler>()
@@ -760,12 +761,7 @@ export function createCommandHandlers({
       return await handleSessionCommand(scope)
     },
   )
-  register(['downloads'], async ({ scope }) => {
-    if (scope.action === 'clear') return downloads.clearDownloads()
-    return scope.limit === undefined && !scope.cursor
-      ? downloads.listDownloads(scope.pageIdx, scope.pageSize)
-      : downloads.listDownloads(scope.pageIdx, scope.pageSize, scope.limit, scope.cursor)
-  })
+  register(['downloads'], async ({ scope }) => await handleDownloadsCommand(scope))
   register(['download'], async ({ scope, context, request }) => {
     const retries = readOptionalNumberArg(scope.args, 'retries')
     const retryDelayMs = readOptionalNumberArg(scope.args, 'retryDelayMs')

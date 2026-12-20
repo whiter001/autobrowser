@@ -783,17 +783,59 @@ export const HELP_ROOT: HelpNode = helpNode(
     ),
     helpNode(
       'downloads',
-      '列出已跟踪的下载，或清空下载缓冲区。',
-      'autobrowser downloads <list|clear>',
+      '列出已跟踪的下载，或清空缓冲区、暂停/恢复/取消下载及删除已保存文件。',
+      'autobrowser downloads <list|clear|pause|resume|cancel|remove-file> [--]',
       ['--limit <n>', '--cursor <token>', '--page-idx <n>', '--page-size <n>'],
       [
         helpNode(
           'list',
           '分页列出已跟踪的下载（默认子动作）。',
           'autobrowser downloads list [--limit <n>] [--cursor <token>] [--page-idx <n>] [--page-size <n>]',
-          ['--limit <n>', '--cursor <token>', '--page-idx <n>', '--page-size <n>'],
+          [
+            '--limit <n>',
+            '--cursor <token>',
+            '--page-idx <n>',
+            '--page-size <n>',
+            '记录字段 paused:true 表示下载进行中但已暂停（此时 state 仍为 in_progress）；canResume 表示 interrupted 是否能续传；exists 表示文件是否仍在磁盘（remove-file 成功后为 false）。',
+          ],
         ),
-        helpNode('clear', '清空已跟踪的下载缓冲区。', 'autobrowser downloads clear'),
+        helpNode(
+          'clear',
+          '清空已跟踪的下载缓冲区（不影响 Chrome 下载记录与磁盘文件）。',
+          'autobrowser downloads clear',
+        ),
+        helpNode(
+          'pause',
+          '暂停进行中的下载（paused 变为 true，state 仍为 in_progress）。',
+          'autobrowser downloads pause <id>',
+          ['id 是 Chrome 下载的数字 id，先用 downloads list 确认。'],
+        ),
+        helpNode(
+          'resume',
+          '恢复已暂停或可续传的下载（成功后 paused 变为 false）。',
+          'autobrowser downloads resume <id>',
+          [
+            'id 是 Chrome 下载的数字 id；要求 state=in_progress 且 paused=true，或 state=interrupted 且 canResume=true。',
+          ],
+        ),
+        helpNode(
+          'cancel',
+          '取消进行中的下载（不删除已完成文件，未完成的临时文件由 Chrome 自行清理）。',
+          'autobrowser downloads cancel <id>',
+          [
+            'id 是 Chrome 下载的数字 id；只取消下载，磁盘文件不会被删除，浏览器下载历史仍保留为 interrupted。',
+            '取消后的 interrupted 记录不能用 remove-file 删除；要删除已完成下载的磁盘文件请用 downloads remove-file <id>。',
+          ],
+        ),
+        helpNode(
+          'remove-file',
+          '删除已完成下载在磁盘上的文件（保留浏览器下载历史记录）。',
+          'autobrowser downloads remove-file <id>',
+          [
+            'id 是 Chrome 下载的数字 id；仅对 state=complete 且文件仍存在的下载有效。',
+            '仅删除磁盘文件，不删除浏览器下载历史记录，也不清除 downloads list 中的条目（成功后记录 exists=false）。',
+          ],
+        ),
       ],
     ),
     helpNode(

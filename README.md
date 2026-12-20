@@ -199,6 +199,8 @@ autobrowser --engine firefox open https://example.com
 
 阅读清单管理（Chromium 扩展，Chrome 120+）用 `reading-list` 命令组：`reading-list list` / `reading-list search <keyword>` 查看与搜索、`reading-list get <url>` 查看单条、`reading-list add` / `reading-list update` / `reading-list remove` 增改删，`--read` / `--unread` 过滤或设置已读状态（两者互斥）。阅读清单是浏览器 profile 级数据，不依赖标签页；条目以完整 URL（含 query 与 hash）唯一标识，没有数字 id。该能力需要扩展的 readingList 权限，升级后第一次用要在 chrome://extensions 重载扩展并接受新权限。
 
+下载管理（Chromium 扩展）用 `downloads` 命令组：`downloads list` 分页列出已跟踪的 Chrome 下载，`downloads clear` 清空跟踪缓冲区，`downloads pause <id>` / `downloads resume <id>` / `downloads cancel <id>` 暂停、恢复或取消下载，`downloads remove-file <id>` 删除已完成下载在磁盘上的文件。`id` 是 Chrome 下载的数字 id，先用 `downloads list` 确认；记录里的 `paused:true` 表示下载进行中但已暂停（此时 `state` 仍为 `in_progress`）。`resume` 可恢复暂停的进行中下载，或 state=interrupted 且 canResume=true 的下载；`cancel` 只取消下载、不删除已完成文件（记录变为 interrupted，未完成的临时文件由 Chrome 自行清理，不能用 remove-file 删除）；`remove-file` 仅对 state=complete 且文件仍存在的下载有效，只删除磁盘文件、不会清除浏览器下载历史记录（成功后记录里的 exists 变为 false）。该能力需要扩展的 downloads 权限。
+
 ## 开发与验证
 
 ```bash

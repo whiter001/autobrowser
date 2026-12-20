@@ -58,6 +58,26 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     action:
       "Run 'reading-list get <url>' to check the actual stored entry before deciding whether to retry; do not blindly repeat the write.",
   },
+  DOWNLOADS_UNAVAILABLE: {
+    retryable: false,
+    action:
+      'The extension does not hold the "downloads" permission yet. Reload it from chrome://extensions and accept the new permission in the prompt, then retry the downloads command.',
+  },
+  DOWNLOAD_NOT_FOUND: {
+    retryable: false,
+    action:
+      "Run 'downloads list' to confirm the Chrome download id; the id does not exist in the browser's download history.",
+  },
+  DOWNLOAD_INVALID_STATE: {
+    retryable: false,
+    action:
+      "Run 'downloads list' to check the download's state, paused and canResume flags before retrying: pause needs state=in_progress with paused=false, resume needs a paused in_progress download or an interrupted download with canResume=true, cancel needs in_progress, and remove-file needs state=complete with the file still on disk (exists).",
+  },
+  DOWNLOAD_FILE_ERROR: {
+    retryable: false,
+    action:
+      "Run 'downloads list' to check the download's state and exists flag: remove-file only works for state=complete downloads whose saved file still exists on disk; an already-deleted or interrupted download cannot be removed again.",
+  },
   CLICK_NOT_READY: {
     retryable: true,
     action:

@@ -2139,6 +2139,7 @@ describe('page input click CDP-first priority', () => {
               url: 'https://example.com/book.epub',
               filename: '/tmp/book.epub',
               state: 'complete',
+              paused: false,
               bytesReceived: 100,
               totalBytes: 100,
               danger: '',
