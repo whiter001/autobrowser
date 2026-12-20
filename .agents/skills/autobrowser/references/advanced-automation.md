@@ -18,7 +18,7 @@
 - 输出末尾若残留上次崩溃留下的半行 JSON，resume 只截掉这段残片、保留有效前缀，并在结果与 checkpoint 的 `warnings` 里说明；最后一行是合法 JSON 但缺换行时，追加前会先补换行，不会把两条记录粘连。
 - 中间出现损坏的 JSON 记录会报 `COLLECT_OUTPUT_CORRUPT` 且不推进 checkpoint；输出文件缺失但 checkpoint 已记录条目时报 `COLLECT_OUTPUT_MISSING`，不要从零重跑，先把输出文件找回来。
 - 旧的 version 1 checkpoint 在 resume 时会一次性迁移成 version 2（以 `checkpoint.items` 为权威重写输出，`_meta` 与 `failures` 原样保留），之后只追加。
-- `feed` 模式的 `nextSelector` 翻页：点击前先捕获列表签名（可见节点数 + 前几个节点的文本/href/几何），点击后等待签名变化；同步替换整列表也能立刻判定成功，不要依赖 `wait new`（它的基线建立得太晚，同步替换会永远等不到变化）。签名读不到（选择器没匹配到可见卡片）会报错并停在当前页，resume 后重试。
+- `feed` 模式的 `nextSelector` 翻页：点击前先捕获列表签名（可见节点数 + 前几个节点的文本/href/几何），点击后等待签名变化；同步替换整列表也能立刻判定成功，不要依赖 `wait new`（它的基线建立得太晚，同步替换会永远等不到变化）。签名读不到（选择器没匹配到可见卡片）会报错并停在当前页，resume 后重试。点击并等到签名变化后直接在当前页采集下一页、不再重复 `goto` 重载（`run` 首次与 `resume` 仍按 URL 导航恢复；checkpoint 的 `nextUrl` 记录点击后的当前页面地址，读取不到时沿用原地址）。
 - 失败根据提示运行 `collect resume <checkpoint.json>`。结果可能含敏感页面数据，妥善保管输出文件，checkpoint 不保存 cookie/token。
 
 ## 静态结构化提取（extract）

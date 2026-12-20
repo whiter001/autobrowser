@@ -425,7 +425,7 @@ describe('collect orchestration', () => {
           if (signature === baseline) throw new Error('signature did not change after the click')
           return { waited: true, condition: 'fn' }
         }
-        if (command === 'get') return currentUrl
+        if (command === 'get') return { found: true, value: currentUrl }
         throw new Error(`unexpected ${command}`)
       }, written)
 
@@ -446,16 +446,90 @@ describe('collect orchestration', () => {
       expect(waitCall.args.timeout).toBe(100000)
       // 不再使用 wait new
       expect(calls.some((call) => call.command === 'wait' && call.args.state === 'new')).toBe(false)
+      // 只在最初页 goto 一次；第 2 页由点击后直接在当前页采集
+      expect(calls.filter((call) => call.command === 'goto')).toHaveLength(1)
 
       const output = (await readFile(path.join(directory, 'paging.jsonl'), 'utf8'))
         .trim()
         .split('\n')
       expect(output).toHaveLength(2)
+      expect(
+        output.map(
+          (line) => (JSON.parse(line) as { _meta?: { sourceUrl?: string } })._meta?.sourceUrl,
+        ),
+      ).toEqual(['https://example.com/page/1', 'https://example.com/page/2'])
       expect(JSON.parse(await readFile(checkpointPath, 'utf8'))).toMatchObject({
         version: 2,
         status: 'completed',
         itemCount: 2,
         nextPage: 3,
+        nextUrl: 'https://example.com/page/2',
+      })
+    })
+  })
+
+  test('feed pagination stays on the page after an in-place list swap without navigating again', async () => {
+    await withTempDir(async (directory) => {
+      const checkpointPath = path.join(directory, 'inplace.json')
+      await writeFile(
+        checkpointPath,
+        JSON.stringify({
+          name: 'inplace',
+          mode: 'feed',
+          startUrl: 'https://example.com/feed',
+          output: 'inplace.jsonl',
+          maxPages: 2,
+          feed: { selector: '.card', nextSelector: '.next' },
+        }),
+      )
+      const written: CommandResponse[] = []
+      const calls: Array<{ command: string; args: Record<string, unknown> }> = []
+      const feedReads: string[][] = []
+      let currentUrl = 'https://example.com/feed'
+      let feedItems: Array<Record<string, unknown>> = [
+        { text: 'p1', url: 'https://example.com/i/1' },
+      ]
+      let signature = '1:p1~https://example.com/i/1~0~0~100~50'
+      const context = createContext((command, args) => {
+        calls.push({ command, args })
+        if (command === 'goto') {
+          currentUrl = String(args.url)
+          return { url: currentUrl }
+        }
+        if (command === 'feed') {
+          feedReads.push(feedItems.map((item) => String(item.text)))
+          return { items: feedItems }
+        }
+        if (command === 'eval') return { signature }
+        if (command === 'click') {
+          // 纯前端换列表：URL 不变，只替换 DOM 内容与签名
+          feedItems = [{ text: 'p2', url: 'https://example.com/i/2' }]
+          signature = '1:p2~https://example.com/i/2~0~0~100~50'
+          return { ok: true }
+        }
+        if (command === 'wait') return { ok: true }
+        if (command === 'get') return { found: true, value: currentUrl }
+        throw new Error(`unexpected ${command}`)
+      }, written)
+
+      expect(await collectCommandRegistry.collect!(['run', checkpointPath], context)).toBe(0)
+
+      // 只在最初页 goto 一次：第 2 页由点击后直接在当前页采，不会重载重置列表
+      expect(calls.filter((call) => call.command === 'goto')).toHaveLength(1)
+      expect(feedReads).toEqual([['p1'], ['p2']])
+      const output = (await readFile(path.join(directory, 'inplace.jsonl'), 'utf8'))
+        .trim()
+        .split('\n')
+      expect(output).toHaveLength(2)
+      expect(output.map((line) => (JSON.parse(line) as { text?: string }).text)).toEqual([
+        'p1',
+        'p2',
+      ])
+      expect(JSON.parse(await readFile(checkpointPath, 'utf8'))).toMatchObject({
+        version: 2,
+        status: 'completed',
+        nextPage: 3,
+        nextUrl: 'https://example.com/feed',
       })
     })
   })
@@ -532,7 +606,7 @@ describe('collect orchestration', () => {
           return { ok: true }
         }
         if (command === 'wait') return { ok: true }
-        if (command === 'get') return currentUrl
+        if (command === 'get') return { found: true, value: currentUrl }
         throw new Error(`unexpected ${command}`)
       }, written)
 

@@ -100,6 +100,8 @@ interface CollectSession {
   keys: Set<string>
   /** 输出文件当前是否以换行结尾，追加前据此决定要不要先补一个换行 */
   outputEndsWithNewline: boolean
+  /** 上一轮 feed 翻页已点击并等到签名变化，当前就是下一页 DOM；仅内存态，不写入 checkpoint */
+  afterClickContinuation: boolean
 }
 
 async function fileExists(filePath: string): Promise<boolean> {
@@ -428,7 +430,12 @@ function assertPageQuality(session: CollectSession, candidates: unknown[]): void
 
 async function collectFeedPage(context: CommandContext, session: CollectSession): Promise<void> {
   const sourceUrl = session.nextUrl
-  if (sourceUrl) await request(context, 'goto', { url: sourceUrl })
+  // 上一轮已点击翻页并等到列表签名变化，当前就在下一页 DOM 上，再 goto 会重载重置列表；
+  // 首次进入与 resume（新会话该字段为 false）仍按 nextUrl 导航恢复。
+  if (sourceUrl && !session.afterClickContinuation) {
+    await request(context, 'goto', { url: sourceUrl })
+  }
+  session.afterClickContinuation = false
   const feed = session.spec.feed || {}
   const result = await request(context, 'feed', {
     selector: feed.selector || 'article',
@@ -460,8 +467,13 @@ async function collectFeedPage(context: CommandContext, session: CollectSession)
       fn: feedSignatureWaitExpression(feedSelector, baseline),
       timeout: feed.waitTimeoutMs ?? 100_000,
     })
-    const current = await requestValue(context, 'get', { attr: 'url' })
-    nextUrl = typeof current === 'string' ? current : sourceUrl
+    // 扩展 get attr=url 返回 { found, value }，不是裸字符串；只在拿到非空字符串时更新 nextUrl。
+    const currentResult = await request(context, 'get', { attr: 'url' })
+    const currentUrl = currentResult.value
+    if (typeof currentUrl === 'string' && currentUrl) nextUrl = currentUrl
+    // click 与签名 wait 都成功后才标记，下一轮跳过 goto 直接在当前页采；
+    // 中途失败时字段保持 false，resume 会用 checkpoint 的 nextUrl 重新 goto 恢复。
+    session.afterClickContinuation = true
   }
   session.nextPage += 1
   session.nextUrl = nextUrl
@@ -760,6 +772,7 @@ async function migrateV1Checkpoint(
     ],
     keys: new Set(items.map((item) => collectItemHash(item))),
     outputEndsWithNewline: true,
+    afterClickContinuation: false,
   }
 }
 
@@ -892,6 +905,7 @@ async function resumeCollect(
     warnings,
     keys: scan.keys,
     outputEndsWithNewline: scan.endsWithNewline,
+    afterClickContinuation: false,
   }
   const payload = await executeCollect(context, session)
   context.writeResult(payload)
@@ -944,6 +958,7 @@ async function handleCollect(rest: string[], context: CommandContext): Promise<n
     warnings: [],
     keys: new Set(),
     outputEndsWithNewline: true,
+    afterClickContinuation: false,
   }
   await writeCollectCheckpoint(session)
   const payload = await executeCollect(context, session)
