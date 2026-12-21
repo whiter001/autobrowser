@@ -1,4 +1,4 @@
-import { FIND_MAX_WITHIN_LAYERS } from '../../src/core/command-definitions.js'
+import { FIND_MAX_WITHIN_LAYERS } from '../../src/core/commands/schema.js'
 import { createToolError } from '../../src/core/tool-error.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
 import { buildSemanticFindExpression } from './page-observe-find-script.js'

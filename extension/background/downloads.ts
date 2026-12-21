@@ -1,6 +1,9 @@
 import type { DownloadRecord, ErrorWithCode, ExtensionState } from './types.js'
+import type { DownloadControlAction } from '../../src/core/commands/schema.js'
 import { createCodedError } from './errors.js'
 import { paginateList } from './pagination.js'
+
+export type { DownloadControlAction } from '../../src/core/commands/schema.js'
 
 /** downloads 缓冲的绝对上限（FIFO 淘汰），避免长时间运行内存无界增长 */
 const DOWNLOADS_BUFFER_MAX = 200
@@ -55,8 +58,6 @@ interface DownloadsDomainOptions {
   /** 可注入的 chrome.downloads 替身；缺失的方法按权限/API 不可用处理 */
   downloadsApi?: Partial<DownloadsApi>
 }
-
-export type DownloadControlAction = 'pause' | 'resume' | 'cancel' | 'remove-file'
 
 export interface DownloadControlResult {
   id: number

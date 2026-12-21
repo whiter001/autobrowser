@@ -8,6 +8,7 @@ import {
   readJsonFile,
 } from '../node/protocol.js'
 import { getStatus } from './client.js'
+import { SERVER_CONTROL_DEFAULT_TIMEOUT_MS } from '../core/timeouts.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -100,7 +101,7 @@ function killProcessByPid(pid: number, signal?: NodeJS.Signals | number): boolea
  */
 export async function waitForPortsToClose(
   ports: number[],
-  timeoutMs: number = 5000,
+  timeoutMs: number = SERVER_CONTROL_DEFAULT_TIMEOUT_MS,
   intervalMs: number = 100,
 ): Promise<boolean> {
   const uniquePorts = [...new Set(ports.filter((port) => Number.isInteger(port) && port > 0))]
@@ -264,7 +265,7 @@ export async function waitForServerStatus(
   baseUrl: string,
   relayPort: number,
   ipcPort: number,
-  timeoutMs: number = 5000,
+  timeoutMs: number = SERVER_CONTROL_DEFAULT_TIMEOUT_MS,
   intervalMs: number = 100,
   signal?: AbortSignal,
 ): Promise<ServerSnapshotStatus | null> {

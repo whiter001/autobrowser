@@ -1,4 +1,5 @@
 import { createToolError } from '../../src/core/tool-error.js'
+import { WAIT_CONDITION_EVALUATE_ALLOWANCE_MS } from '../../src/core/timeouts.js'
 import type { CommandExecutionContext } from './command-queue.js'
 import { evaluateWithPageCancellation } from './page-observe-cancellation.js'
 import { waitForDelay } from './page-input-navigation-helpers.js'
@@ -225,7 +226,7 @@ export async function waitForPageCondition<TResult>({
             cancellationContext,
             buildExpression: (operationId) =>
               buildShortCheckExpression(definition, operationId, conditionState),
-            options: { timeoutMs: remainingMs + 5_000 },
+            options: { timeoutMs: remainingMs + WAIT_CONDITION_EVALUATE_ALLOWANCE_MS },
           })
           conditionState = outcome?.state
           context?.throwIfCancelled()
@@ -261,7 +262,7 @@ export async function waitForPageCondition<TResult>({
           cancellationContext,
           buildExpression: (operationId) =>
             buildWaitAttemptExpression(definition, operationId, remainingMs, conditionState),
-          options: { timeoutMs: remainingMs + 5_000 },
+          options: { timeoutMs: remainingMs + WAIT_CONDITION_EVALUATE_ALLOWANCE_MS },
         })
         conditionState = attempt?.state
         context?.throwIfCancelled()

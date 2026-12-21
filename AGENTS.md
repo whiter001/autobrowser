@@ -21,8 +21,13 @@ autobrowser的提示宗旨,为了让AI更好的了解和使用autobrowser的操�
 ## 模块边界
 
 - `src/core/` 只放 CLI、relay 与浏览器扩展共享的同构模块，禁止导入 `node:`/`bun` 或反向依赖 `src/node`；仅 CLI/relay 使用的 Node 运行时模块放 `src/node/`。
-- 扩展代码只能依赖 `extension/` 与 `src/core/`，边界由 `test/module-boundaries.test.ts` 校验。
-- 命令面（帮助树、action、默认 action、实现组，以及协议命令的 `CommandDescriptor` 记录：tab/frame 目标、对话框守卫、队列跳过、workspace 分类、readonly 与超时预算策略）统一维护在 `src/core/command-definitions.ts`，不要在别处重复维护命令名、action 列表或能力名单；`help.ts`、`commands/index.ts`、`command-catalog.ts`、`commands/actions.ts` 只做渲染、加载或转发。
+- 扩展代码只能依赖 `extension/` 与 `src/core/`，边界由 `test/module-boundaries.test.ts` 校验；其中源码级 import 图守卫断言扩展依赖链不得到达 `commands/help-tree.ts`、`commands/help-flags.ts`、`cli-flags.ts`、`command-definitions.ts`（不依赖 `chrome/` 构建产物，CI 必跑）。
+- 命令面按依赖侧拆分，`src/core/command-definitions.ts` 仍是唯一兼容入口门面（只 re-export，不放实现）：
+  - `src/core/commands/schema.ts`：CLI 与扩展共享的结构与能力（命令结构树 `COMMAND_TREE`、action 表、默认 action、实现组、协议命令的 `CommandDescriptor` 记录：tab/frame 目标、对话框守卫、队列跳过、workspace 分类、readonly 与超时预算策略，以及能力判定函数），**不得引入任何帮助文案**；
+  - `src/core/commands/help-tree.ts`：仅 CLI 依赖的帮助树（`HelpNode`/`HELP_ROOT` 全部文案，结构来自 `COMMAND_TREE`）；
+  - `src/core/commands/help-flags.ts`：全局 flag 的帮助文案（CLI 侧）；flag 名称/解析元数据在 `src/core/commands/flag-specs.ts`，**当前只锁契约**（`test/command-metadata.test.ts` 逐项校验 `takesValue`/`onlyBeforeCommand` 与真实 `parseCli` 行为一致），`src/cli/flags.ts` 解析器仍逐条硬编码、尚未由元数据驱动；`src/core/cli-flags.ts` 只是兼容门面；
+  - `src/core/command-spec.ts`：参数校验兼容门面，各命令域校验拆在 `src/core/command-spec/*.ts`。
+  扩展实际只依赖 `extension/` 自身、`commands/schema.ts`（及其派生的 `commands/descriptor-seeds.ts`）、`command-spec/index.ts` 与 `command-spec/protocol-actions.ts` 等 `command-spec/` 域模块，以及 `command-budget.ts`、`feed.ts`、`wait.ts`、`har.ts`、`snapshot.ts`、`timeouts.ts` 等 `src/core/` 共享模块；不得 import `commands/help-tree.ts`、`commands/help-flags.ts`、`cli-flags.ts`、`command-definitions.ts` 或帮助文案模块。源码级守卫在 `test/module-boundaries.test.ts`（无构建产物也执行，CI 必跑）；产物级断言 `test/extension-bundle.test.ts` 检查 `chrome/background.js` 不含帮助文案，仅在产物存在时执行，CI 已调整为先 `bun run build` 再 `bun test` 以真正跑到它（干净 checkout 单独 `bun test` 时该断言会 skip）。不要在别处重复维护命令名、action 列表或能力名单；`help.ts`、`commands/index.ts`、`command-catalog.ts`、`commands/actions.ts` 只做渲染、加载或转发。
 
 ## 代码校验与 lint
 

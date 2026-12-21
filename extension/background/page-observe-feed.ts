@@ -11,6 +11,7 @@ import {
   FEED_DEFAULT_LIMIT,
   FEED_DEFAULT_MAX_SCROLLS,
   FEED_DEFAULT_PAUSE_MS,
+  FEED_DEFAULT_SELECTOR,
   FEED_DEFAULT_STALL_ROUNDS,
   FEED_MAX_ITEMS,
   FEED_MAX_SCROLLS,
@@ -317,7 +318,7 @@ export function createFeedFeature({
     const tab = await getTargetTab(tabId)
     context?.throwIfCancelled()
     const pageEpoch = getPageEpoch(state, tab.id)
-    const selector = String(options.selector || '').trim() || 'article'
+    const selector = String(options.selector || '').trim() || FEED_DEFAULT_SELECTOR
     const limit = Math.min(FEED_MAX_ITEMS, normalizeFeedCount(options.limit, FEED_DEFAULT_LIMIT))
     const maxScrolls = Math.min(
       FEED_MAX_SCROLLS,

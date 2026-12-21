@@ -1,4 +1,5 @@
 import { toTextValue } from '../../src/core/text.js'
+import { RECONNECT_MAX_DELAY_MS } from '../../src/core/timeouts.js'
 import { RELAY_PORT_STORAGE_KEY, STORAGE_KEY, normalizeRelayPort } from '../shared.js'
 import type {
   CommandMessage,
@@ -68,7 +69,6 @@ export function createConnectionRuntime({
   getDialogStatus,
 }: ConnectionRuntimeDependencies) {
   const RECONNECT_BASE_DELAY_MS = 1_000
-  const RECONNECT_MAX_DELAY_MS = 60_000
   const RECONNECT_MAX_EXPONENT = 6
 
   const debuggerEvents = createDebuggerEventBridge({

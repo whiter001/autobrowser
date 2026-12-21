@@ -1,10 +1,11 @@
 // 此模块同时由扩展和 relay 使用，不能引入 Node/Bun 专属 API。
+import { RESPONSE_SEND_TIMEOUT_MS } from './timeouts.js'
+
 export const MAX_RESPONSE_BYTES = 512 * 1024 * 1024
 export const RESPONSE_CHUNK_CHARS = 64 * 1024
 export const RESPONSE_INLINE_BYTES = 256 * 1024
 export const RESPONSE_BUFFER_BYTES = 1024 * 1024
 const MAX_TRANSFERS = 128
-const SEND_TIMEOUT_MS = 100_000
 const encoder = new TextEncoder()
 
 export class ResponseTransferError extends Error {
@@ -309,7 +310,7 @@ export function createResponseSender(socket: ResponseSocket) {
       const requestedDeadline = Date.parse(deadlineAt || '')
       const deadline = Math.min(
         Number.isFinite(requestedDeadline) ? requestedDeadline : Infinity,
-        Date.now() + SEND_TIMEOUT_MS,
+        Date.now() + RESPONSE_SEND_TIMEOUT_MS,
       )
       if (deadline <= Date.now())
         return Promise.reject(

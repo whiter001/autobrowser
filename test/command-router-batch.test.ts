@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
+import { MAX_BATCH_NODES, resolveCommandExecutionPlan } from '../src/core/command-budget.js'
 import { serializeCommandFailure } from '../extension/background/errors.js'
+import type { CommandExecutionContext } from '../extension/background/command-queue.js'
 import {
   createMinimalRouter,
   EMPTY_META,
@@ -1071,5 +1073,148 @@ describe('batch step queue ownership and parent cancellation', () => {
     await slow
     await batch
     expect(order).toEqual(['#slow@1', '#w1@1', '#w2@1'])
+  })
+
+  test('cancelling a parent batch cascades to nested running child steps', async () => {
+    let childContext: CommandExecutionContext | undefined
+    let childStarted!: () => void
+    const childStartedPromise = new Promise<void>((resolve) => {
+      childStarted = resolve
+    })
+    let releaseChild!: () => void
+    const childGate = new Promise<void>((resolve) => {
+      releaseChild = resolve
+    })
+    const { router, waitSelectorCalls, navigateCalls } = createMinimalRouter({
+      waitSelector: async (_tabId, _frame, context) => {
+        childContext = context
+        childStarted()
+        await childGate
+      },
+    })
+
+    const parent = router.handleCommand({
+      id: 'parent-nested-batch',
+      command: 'batch',
+      args: {
+        steps: [
+          {
+            command: 'batch',
+            args: {
+              steps: [
+                { command: 'wait', args: { selector: '#nested', state: 'stable', timeout: 1000 } },
+              ],
+            },
+          },
+          { command: 'goto', args: { url: 'https://after.example' } },
+        ],
+      },
+    })
+    const outcome = parent.catch((error: unknown) => error)
+    await childStartedPromise
+
+    expect(router.cancelCommand('parent-nested-batch')).toBe(true)
+    expect(await outcome).toMatchObject({ code: 'COMMAND_CANCELLED' })
+    expect(childContext?.cancelled).toBe(true)
+    expect(waitSelectorCalls.map((call) => call.selector)).toEqual(['#nested'])
+    expect(navigateCalls).toHaveLength(0)
+
+    releaseChild()
+    await Bun.sleep(10)
+    expect(navigateCalls).toHaveLength(0)
+  })
+})
+
+describe('batch queue ownership scan bounds', () => {
+  test('oversized batch short-circuits the queue scan before rejecting', async () => {
+    const { router } = createMinimalRouter()
+    let commandReads = 0
+    const steps = Array.from({ length: 50_000 }, () => ({
+      get command() {
+        commandReads += 1
+        return 'snapshot'
+      },
+    }))
+
+    await expect(router.handleCommand({ command: 'batch', args: { steps } })).rejects.toMatchObject(
+      {
+        code: 'INVALID_COMMAND_ARGS',
+        message: expect.stringContaining('too many batch steps'),
+      },
+    )
+
+    // 扫描在 MAX_BATCH_NODES 处短路（每步最多读取两次 command）；旧实现会先无上限扫完 50k 步。
+    expect(commandReads).toBeLessThanOrEqual(MAX_BATCH_NODES * 2)
+  })
+
+  test('queue scan and budget plan agree at the MAX_BATCH_NODES boundary', async () => {
+    // 根 batch 记 1 个节点；每步记 1 个节点。空嵌套 batch 自身预算为 0，避免总预算先于节点上限触发。
+    const boundaryArgs = (stepCount: number) => ({
+      steps: [
+        { command: 'goto', args: { url: 'chrome://settings', tabId: 1 } },
+        ...Array.from({ length: stepCount - 1 }, () => ({ command: 'batch', args: { steps: [] } })),
+      ],
+    })
+
+    const acceptedArgs = boundaryArgs(MAX_BATCH_NODES - 1)
+    expect(resolveCommandExecutionPlan('batch', acceptedArgs).budgetMs).toBe(100_000)
+    const acceptedId = 'batch-scan-9999'
+    const accepted = createMinimalRouter()
+    await expect(
+      accepted.router.handleCommand({ id: acceptedId, command: 'batch', args: acceptedArgs }),
+    ).rejects.toMatchObject({ code: 'BATCH_STEP_FAILED' })
+    const acceptedStatus = (await accepted.router.handleCommand({
+      command: 'command',
+      args: { action: 'status', commandId: acceptedId },
+    })) as { commands: Array<{ id?: string; key?: string; state?: string }> }
+    // 扫描完整走完 10000 节点并归入 tab:1；若扫描提前短路会把失败记到 default。
+    expect(acceptedStatus.commands).toContainEqual(
+      expect.objectContaining({ id: acceptedId, key: 'tab:1', state: 'failed' }),
+    )
+
+    const rejectedArgs = boundaryArgs(MAX_BATCH_NODES)
+    let budgetError: { code?: unknown; message?: string } = {}
+    try {
+      resolveCommandExecutionPlan('batch', rejectedArgs)
+    } catch (caught) {
+      budgetError = caught as { code?: unknown; message?: string }
+    }
+    expect(budgetError.code).toBe('INVALID_COMMAND_ARGS')
+    expect(budgetError.message).toBe(
+      'invalid command arguments for batch: batch exceeds 16 nesting levels or 10000 commands',
+    )
+
+    let persistedFailures: Array<Record<string, unknown>> = []
+    const rejected = createMinimalRouter({
+      commandQueueStorage: {
+        get: async () => ({}),
+        set: async (items) => {
+          const snapshot = items['autobrowser.command-history.v1'] as
+            | { failures?: Array<Record<string, unknown>> }
+            | undefined
+          if (snapshot?.failures) persistedFailures = snapshot.failures
+        },
+      },
+    })
+    const rejectedId = 'batch-scan-10000'
+    const routerError = await rejected.router
+      .handleCommand({ id: rejectedId, command: 'batch', args: rejectedArgs })
+      .then(
+        () => null,
+        (error: unknown) => error,
+      )
+    // 预算拒绝与路由拒绝同码同文案；失败记录落在 default key 证明扫描也在同一节点越界短路。
+    expect(routerError).toMatchObject({
+      code: budgetError.code,
+      message: budgetError.message,
+    })
+    await Bun.sleep(0)
+    expect(persistedFailures).toContainEqual(
+      expect.objectContaining({
+        id: rejectedId,
+        key: 'default',
+        errorCode: budgetError.code,
+      }),
+    )
   })
 })

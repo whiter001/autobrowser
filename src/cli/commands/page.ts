@@ -3,6 +3,17 @@ import os from 'node:os'
 import path from 'node:path'
 import { isRecord } from '../client.js'
 import { stripBom } from '../../core/text.js'
+import { DEFAULT_WAIT_STATE } from '../../core/wait.js'
+import {
+  FEED_DEDUPE_OPTIONS,
+  FEED_DEFAULT_DEDUPE,
+  FEED_DEFAULT_LIMIT,
+  FEED_DEFAULT_MAX_SCROLLS,
+  FEED_DEFAULT_PAUSE_MS,
+  FEED_DEFAULT_SELECTOR,
+  FEED_DEFAULT_STALL_ROUNDS,
+  type FeedDedupeStrategy,
+} from '../../core/feed.js'
 import {
   parseConsoleArgs,
   parseNumberArg,
@@ -35,8 +46,6 @@ import {
 } from './shared.js'
 import type { CommandContext, CommandHandler, CommandRegistry } from './types.js'
 
-const FEED_DEDUPE_OPTIONS = ['url', 'text', 'none'] as const
-
 function commandNeedsSelector(attr: string): boolean {
   return !['title', 'url', 'cdp-url'].includes(attr)
 }
@@ -44,17 +53,17 @@ function commandNeedsSelector(attr: string): boolean {
 function parseFeedArgs(rest: string[]): {
   selector: string
   limit: number
-  dedupe: (typeof FEED_DEDUPE_OPTIONS)[number]
+  dedupe: FeedDedupeStrategy
   maxScrolls: number
   pauseMs: number
   stallRounds: number
 } {
-  let selector = 'article'
-  let limit = 30
-  let dedupe: (typeof FEED_DEDUPE_OPTIONS)[number] = 'url'
-  let maxScrolls = 20
-  let pauseMs = 900
-  let stallRounds = 3
+  let selector = FEED_DEFAULT_SELECTOR
+  let limit = FEED_DEFAULT_LIMIT
+  let dedupe: FeedDedupeStrategy = FEED_DEFAULT_DEDUPE
+  let maxScrolls = FEED_DEFAULT_MAX_SCROLLS
+  let pauseMs = FEED_DEFAULT_PAUSE_MS
+  let stallRounds = FEED_DEFAULT_STALL_ROUNDS
 
   for (let index = 0; index < rest.length; index += 1) {
     const value = rest[index]!
@@ -65,7 +74,7 @@ function parseFeedArgs(rest: string[]): {
         throw new Error('missing selector value')
       }
 
-      selector = rawSelector.trim() || 'article'
+      selector = rawSelector.trim() || FEED_DEFAULT_SELECTOR
       index += 1
       continue
     }
@@ -92,11 +101,11 @@ function parseFeedArgs(rest: string[]): {
         throw new Error('missing dedupe value')
       }
 
-      if (!FEED_DEDUPE_OPTIONS.includes(rawDedupe as (typeof FEED_DEDUPE_OPTIONS)[number])) {
+      if (!FEED_DEDUPE_OPTIONS.includes(rawDedupe as FeedDedupeStrategy)) {
         throw new Error('dedupe must be url, text, or none')
       }
 
-      dedupe = rawDedupe as (typeof FEED_DEDUPE_OPTIONS)[number]
+      dedupe = rawDedupe as FeedDedupeStrategy
       index += 1
       continue
     }
@@ -153,7 +162,7 @@ function parseFeedArgs(rest: string[]): {
       throw new Error(`unsupported feed option: ${value}`)
     }
 
-    if (selector === 'article') {
+    if (selector === FEED_DEFAULT_SELECTOR) {
       selector = value
       continue
     }
@@ -783,7 +792,7 @@ const handleFrame = createSingleArgRequestCommand({
 })
 
 async function handleIs(rest: string[], context: CommandContext): Promise<number | void> {
-  const state = rest[0] || 'visible'
+  const state = rest[0] || DEFAULT_WAIT_STATE
   const selector = rest[1]
   if (helpRequested(rest[0], context, ['is']) || helpRequested(selector, context, ['is'])) {
     return 0

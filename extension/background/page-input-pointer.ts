@@ -1,4 +1,5 @@
 import { resolveAgentFrameSelector } from '../../src/core/agent-handles.js'
+import { CLICK_DEFAULT_TIMEOUT_MS } from '../../src/core/timeouts.js'
 import {
   assertFreshFrameRef,
   getOrCreateTabHandle,
@@ -782,7 +783,7 @@ export function createPointerCommands(
     tabId: TabInput,
     selector: string,
     frameSelector: FrameSelector,
-    timeoutMs = 30000,
+    timeoutMs = CLICK_DEFAULT_TIMEOUT_MS,
     context?: CommandExecutionContext,
     followNewTab = false,
     verifyDelivery = false,

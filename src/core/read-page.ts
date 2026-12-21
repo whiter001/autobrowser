@@ -5,6 +5,10 @@
  * “CLI 放行、协议拒绝”这类漂移；也避免代理侧把分片、游标语义各理解一次。
  */
 
+import { READ_PAGE_DEFAULT_TIMEOUT_MS, READ_PAGE_MAX_TIMEOUT_MS } from './timeouts.js'
+
+export { READ_PAGE_DEFAULT_TIMEOUT_MS, READ_PAGE_MAX_TIMEOUT_MS }
+
 /** 单次响应最多返回的字符数（协议硬上限）。 */
 export const READ_PAGE_MAX_CHARS_LIMIT = 60_000
 export const READ_PAGE_MIN_CHARS = 1
@@ -17,8 +21,6 @@ const READ_PAGE_DEFAULT_MAX_SCREENS = READ_PAGE_MAX_SCREENS_LIMIT
 
 /** 单次扫描的页内预算（毫秒）。 */
 export const READ_PAGE_MIN_TIMEOUT_MS = 100
-export const READ_PAGE_MAX_TIMEOUT_MS = 120_000
-export const READ_PAGE_DEFAULT_TIMEOUT_MS = 60_000
 
 /**
  * 单次扫描捕获的字符上限。

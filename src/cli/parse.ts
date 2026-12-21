@@ -1,5 +1,13 @@
 import { parseSearchQueryRegex } from '../core/search.js'
 import { stripBom } from '../core/text.js'
+import { DEFAULT_HAR_MAX_BODY_BYTES, DEFAULT_HAR_MAX_REQUESTS } from '../core/har.js'
+import { AGENT_SNAPSHOT_MAX_ELEMENTS } from '../core/snapshot.js'
+import {
+  DEFAULT_WAIT_STATE,
+  DEFAULT_WAIT_TIMEOUT_MS,
+  DEFAULT_WAIT_TYPE,
+  type WaitType,
+} from '../core/wait.js'
 import {
   CONSOLE_ACTIONS,
   FIND_ACTIONS,
@@ -34,7 +42,7 @@ const CONSOLE_OPTIONS = [
 
 interface WaitArgs {
   timeout: number
-  type?: string
+  type?: WaitType
   selector?: string
   url?: string
   text?: string
@@ -103,9 +111,6 @@ interface NetworkHarStartArgs {
   includePattern?: string
   excludePattern?: string
 }
-
-const DEFAULT_HAR_MAX_REQUESTS = 1000
-const DEFAULT_HAR_MAX_BODY_BYTES = 256 * 1024
 
 interface NumberArgOptions {
   min?: number
@@ -723,14 +728,14 @@ export function parseCommandListArgs(rest: string[]): CommandListArgs {
 
 export function parseWaitArgs(rest: string[]): WaitArgs {
   const waitArgs: WaitArgs = {
-    timeout: 100000,
-    state: 'visible',
+    timeout: DEFAULT_WAIT_TIMEOUT_MS,
+    state: DEFAULT_WAIT_STATE,
   }
 
   const positionals: string[] = []
-  // waitArgs.timeout 自带默认 100000，单独记录显式值才能识别重复的 --timeout-ms/--timeout。
+  // waitArgs.timeout 自带默认超时，单独记录显式值才能识别重复的 --timeout-ms/--timeout。
   let explicitTimeout: number | undefined
-  const setType = (type: string): void => {
+  const setType = (type: WaitType): void => {
     if (waitArgs.type && waitArgs.type !== type) {
       throw new Error(`wait modes cannot be combined: ${waitArgs.type} and ${type}`)
     }
@@ -802,7 +807,7 @@ export function parseWaitArgs(rest: string[]): WaitArgs {
     if (value === '--load') {
       const rawLoadState = rest[index + 1]
       if (rawLoadState && !rawLoadState.startsWith('--')) {
-        if (rawLoadState !== 'load' && rawLoadState !== 'networkidle') {
+        if (rawLoadState !== 'load' && rawLoadState !== DEFAULT_WAIT_TYPE) {
           throw new Error(
             `unsupported --load value: ${rawLoadState} (expected load or networkidle)`,
           )
@@ -810,7 +815,7 @@ export function parseWaitArgs(rest: string[]): WaitArgs {
         setType(rawLoadState)
         index += 1
       } else {
-        setType('networkidle')
+        setType(DEFAULT_WAIT_TYPE)
       }
       continue
     }
@@ -857,9 +862,9 @@ export function parseWaitArgs(rest: string[]): WaitArgs {
       waitArgs.type = 'time'
       waitArgs.ms = parseNumberArg(second, 'wait time', { min: 0, integer: true })
     } else if (first === 'load') {
-      waitArgs.type = second === 'networkidle' ? 'networkidle' : 'load'
-    } else if (first === 'networkidle') {
-      waitArgs.type = 'networkidle'
+      waitArgs.type = second === DEFAULT_WAIT_TYPE ? DEFAULT_WAIT_TYPE : 'load'
+    } else if (first === DEFAULT_WAIT_TYPE) {
+      waitArgs.type = DEFAULT_WAIT_TYPE
     } else if (!isNaN(Number(first)) && positionals.length === 1) {
       waitArgs.type = 'time'
       waitArgs.ms = parseNumberArg(first, 'wait time', { min: 0, integer: true })
@@ -872,7 +877,7 @@ export function parseWaitArgs(rest: string[]): WaitArgs {
   }
 
   if (!waitArgs.type) {
-    waitArgs.type = 'networkidle'
+    waitArgs.type = DEFAULT_WAIT_TYPE
   }
 
   if (waitArgs.type === 'selector' && !waitArgs.selector && positionals.length > 0) {
@@ -1150,8 +1155,12 @@ export function parseSnapshotArgs(rest: string[]): SnapshotArgs {
     const value = rest[index]!
 
     if (value === '--limit') {
-      // 上限与扩展侧 AGENT_SNAPSHOT_MAX_ELEMENTS 对齐，避免 CLI 先接受再被扩展静默收缩
-      limit = parseNumberArg(rest[index + 1], 'limit', { min: 1, max: 200, integer: true })
+      // 与扩展侧共享同一硬上限，避免 CLI 先接受再被扩展静默收缩
+      limit = parseNumberArg(rest[index + 1], 'limit', {
+        min: 1,
+        max: AGENT_SNAPSHOT_MAX_ELEMENTS,
+        integer: true,
+      })
       index += 1
       continue
     }

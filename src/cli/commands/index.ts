@@ -12,7 +12,7 @@ import {
  * 下载链路等与本次无关的模块。实测整张注册表约 225ms。改成动态 import 后，
  * 只有真正执行的那个命令才付出加载成本。
  *
- * 命令名、别名与实现组统一由 src/core/command-definitions.ts 声明；
+ * 命令名、别名与实现组统一由 src/core/commands/schema.ts 声明（兼容门面为 src/core/command-definitions.ts）；
  * 本文件只负责「实现组 → 动态 import」，test/command-registry.test.ts 会校验注册表键完全一致。
  */
 type CommandLoader = () => Promise<CommandHandler>

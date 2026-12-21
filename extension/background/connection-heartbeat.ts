@@ -1,8 +1,9 @@
 import type { ConnectionStatus } from '../shared.js'
+import {
+  EXTENSION_HEARTBEAT_INTERVAL_MS,
+  EXTENSION_HEARTBEAT_TIMEOUT_MS,
+} from '../../src/core/timeouts.js'
 import type { ExtensionState } from './types.js'
-
-const HEARTBEAT_INTERVAL_MS = 30_000
-const HEARTBEAT_TIMEOUT_MS = 10_000
 
 export interface ConnectionHeartbeatDependencies {
   state: ExtensionState
@@ -96,10 +97,10 @@ export function createConnectionHeartbeat({
         } catch (closeError) {
           console.warn('failed to close relay socket after heartbeat timeout', closeError)
         }
-      }, HEARTBEAT_TIMEOUT_MS)
+      }, EXTENSION_HEARTBEAT_TIMEOUT_MS)
     }
 
-    state.connection.heartbeatTimer = setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS)
+    state.connection.heartbeatTimer = setInterval(sendHeartbeat, EXTENSION_HEARTBEAT_INTERVAL_MS)
   }
 
   return { clearHeartbeatTimers, isCurrentSocket, startHeartbeat }

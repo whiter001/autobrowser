@@ -1,4 +1,11 @@
 import type { CommandExecutionContext } from './command-queue.js'
+import {
+  NAVIGATION_DEFAULT_TIMEOUT_MS,
+  NAVIGATION_DISPATCH_TIMEOUT_MS,
+  NAVIGATION_SETTLE_DEFAULT_TIMEOUT_MS,
+} from '../../src/core/timeouts.js'
+
+export { NAVIGATION_DISPATCH_TIMEOUT_MS }
 
 // 导航类命令（goto/open/back/forward/reload）的等待分两段，各自独立计时：
 //   commit —— 等导航真正发生（pageEpoch 递增）
@@ -7,12 +14,11 @@ import type { CommandExecutionContext } from './command-queue.js'
 // 若用"总预算 - 已耗时"去 clamp settle，就会立刻得到 0，把成功的刷新报成
 // settleReason: 'timeout after 0ms'。默认各 30s，加上 prepare 10s、探测余量 4s 与响应预留 1s，
 // 最坏 10+30+30+4+1=75s，仍落在 relay 默认 100s 请求预算之内。
-const DEFAULT_NAVIGATION_COMMIT_TIMEOUT_MS = 30000
-export const DEFAULT_NAVIGATION_SETTLE_TIMEOUT_MS = 30000
+const DEFAULT_NAVIGATION_COMMIT_TIMEOUT_MS = NAVIGATION_DEFAULT_TIMEOUT_MS
+export const DEFAULT_NAVIGATION_SETTLE_TIMEOUT_MS = NAVIGATION_SETTLE_DEFAULT_TIMEOUT_MS
 // 导航指令本身（Page.reload / Page.navigate / navigateToHistoryEntry）的回执上界。
 // 导航会销毁旧 renderer，chrome.debugger 的回调在目标上下文消失后可能永远不触发；
 // 不设上界时扩展侧会一直挂着，relay 只能报 COMMAND_TIMEOUT，页面"其实已刷新"的事实被丢掉。
-export const NAVIGATION_DISPATCH_TIMEOUT_MS = 5000
 // dispatchWithTabsApiFallback 里 Page.enable 与真正的导航指令是串行两段，各吃一份
 // budgetMs；计算总开销时必须按两份算，否则默认 100s 预算会被 5s 的低估吃掉余量。
 export const NAVIGATION_PREPARE_TIMEOUT_MS = NAVIGATION_DISPATCH_TIMEOUT_MS * 2

@@ -3,10 +3,10 @@ import { createNetworkRequestKey, evictedRequests } from './network-records.js'
 import { DEFAULT_HAR_MAX_BODY_BYTES } from './network-capture-types.js'
 import type { HarCapture } from './network-capture-types.js'
 import { utf8ByteLength } from '../../src/core/text.js'
+import { NETWORK_BODY_FETCH_TIMEOUT_MS } from '../../src/core/timeouts.js'
 
 const BODY_FETCH_CONCURRENCY = 4
 const BODY_FETCH_QUEUE_LIMIT = 1000
-const BODY_FETCH_TIMEOUT_MS = 30_000
 
 function truncateTextByBytes(text: string, maxBytes: number): string {
   if (maxBytes <= 0 || !text) return ''
@@ -269,7 +269,7 @@ export function createBodyFetcher({
       // 底层 CDP 可能仍挂起，但本地槽必须归还，排队工作才能继续；底层 finally 只会释放一次。
       releaseBodySlot(task)
       pumpBodyQueue()
-    }, BODY_FETCH_TIMEOUT_MS)
+    }, NETWORK_BODY_FETCH_TIMEOUT_MS)
     bodyTasks.set(record, task)
     session?.pending.add(done)
     state.network.pendingBodyFetches.add(done)

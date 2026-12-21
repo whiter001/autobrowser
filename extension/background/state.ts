@@ -1,4 +1,5 @@
 import type { DialogState, EmulationOverrides, ExtensionState } from './types.js'
+import { DEFAULT_HAR_MAX_BODY_BYTES, DEFAULT_HAR_MAX_REQUESTS } from '../../src/core/har.js'
 import { createWorkspaceState } from '../../src/core/workspaces.js'
 
 /**
@@ -60,8 +61,8 @@ export function createExtensionState(defaultRelayPort: number): ExtensionState {
       lastActivityByTab: new Map(),
       harRecording: false,
       harStartedAt: null,
-      harMaxRequests: 1000,
-      harMaxBodyBytes: 256 * 1024,
+      harMaxRequests: DEFAULT_HAR_MAX_REQUESTS,
+      harMaxBodyBytes: DEFAULT_HAR_MAX_BODY_BYTES,
     },
     initScripts: [],
     workspaces: createWorkspaceState(),

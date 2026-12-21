@@ -1,8 +1,8 @@
 import type { GetTargetTab, SendDebuggerCommand, TabInput } from './types.js'
+import { TRACING_COMPLETION_TIMEOUT_MS } from '../../src/core/timeouts.js'
 import { createCodedError } from './errors.js'
 
 const TRACING_MAX_BYTES = 32 * 1024 * 1024
-const TRACING_COMPLETION_TIMEOUT_MS = 30_000
 const encoder = new TextEncoder()
 
 interface TracingDependencies {

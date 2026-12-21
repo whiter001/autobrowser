@@ -1,4 +1,5 @@
 import type { CommandExecutionContext } from './command-queue.js'
+import { WEBMCP_EVALUATE_TIMEOUT_MS } from '../../src/core/timeouts.js'
 import { createCodedError } from './errors.js'
 import type {
   ErrorWithCode,
@@ -9,8 +10,6 @@ import type {
   TabInput,
   TabWithId,
 } from './types.js'
-
-const WEBMCP_EVALUATE_TIMEOUT_MS = 100_000
 
 interface WebMcpDependencies {
   getTargetTab: GetTargetTab

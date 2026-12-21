@@ -1,4 +1,5 @@
 import { getDevicePreset } from '../../src/core/devices.js'
+import { DIALOG_HANDLE_TIMEOUT_MS } from '../../src/core/timeouts.js'
 import { toTextValue } from '../../src/core/text.js'
 import { withFrameSelectorOptions } from './targeting.js'
 import { createCodedError } from './errors.js'
@@ -18,7 +19,6 @@ import type {
 const SAVED_STATES_STORAGE_KEY = 'autobrowserSavedStates'
 // 模态框打开时禁止重发 Page.enable（Chromium 可能不回执，卡满默认 60s）：Page 域在 attach 时已启用。
 // handleJavaScriptDialog 走 10s 短超时，且失败绝不能触发 recoverDebugger detach 会话，否则弹窗没关还会把调试器弄掉。
-const DIALOG_HANDLE_TIMEOUT_MS = 10_000
 
 interface SessionDomainDependencies {
   state: ExtensionState

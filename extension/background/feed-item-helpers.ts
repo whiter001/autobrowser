@@ -1,7 +1,7 @@
 import type { FeedDomNode, FeedDomQueryNode, FeedDomSelectorNode } from './feed-types.js'
 
-/** feed 条目去重策略：url 缺失时回落到作者+正文，none 不去重。 */
-export type FeedDedupeStrategy = 'url' | 'text' | 'none'
+import type { FeedDedupeStrategy } from '../../src/core/feed.js'
+export type { FeedDedupeStrategy } from '../../src/core/feed.js'
 
 /**
  * 按策略生成 feed 条目去重键：none 不去重，url 缺失时回落到作者+正文。

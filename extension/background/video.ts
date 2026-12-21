@@ -1,9 +1,9 @@
 import { resolveAgentSelector } from '../../src/core/agent-selectors.js'
+import { VIDEO_DEFAULT_MAX_DURATION_MS } from '../../src/core/timeouts.js'
 import { createCodedError } from './errors.js'
 import type { EvaluateInTabContextOptions, FrameSelector, GetTargetTab, TabInput } from './types.js'
 
 const VIDEO_MAX_BYTES = 64 * 1024 * 1024
-const VIDEO_DEFAULT_MAX_DURATION_MS = 10 * 60_000
 
 interface VideoChapter {
   title: string

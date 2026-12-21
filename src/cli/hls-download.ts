@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { HLS_DEFAULT_TIMEOUT_MS } from '../core/timeouts.js'
 import {
   getCommandTimeoutLimitMessage,
   MAX_SINGLE_STAGE_TIMEOUT_MS,
@@ -88,7 +89,7 @@ interface HlsDownloadOptions {
 
 const DEFAULT_HLS_CONCURRENCY = 4
 const MAX_HLS_CONCURRENCY = 16
-const DEFAULT_HLS_TIMEOUT_MS = 120_000
+const DEFAULT_HLS_TIMEOUT_MS = HLS_DEFAULT_TIMEOUT_MS
 /** 允许下载的最大分片数量 */
 export const MAX_HLS_SEGMENTS = 2048
 /** 任务总字节上限（2GiB） */

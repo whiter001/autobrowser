@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { promisify } from 'node:util'
+import { IDENTITY_POSIX_TIMEOUT_MS, IDENTITY_WINDOWS_TIMEOUT_MS } from '../core/timeouts.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -75,12 +76,9 @@ const NODE_NAMES = new Set(['node', 'bun'])
 const LAUNCHER_NAME_PATTERN = /^autobrowser(-[a-z0-9]+)*$/
 
 // Windows 枚举 Win32_Process 冷启动常超过 5s，默认预算需要覆盖这段固定成本。
-const POSIX_DEFAULT_TIMEOUT_MS = 5000
-const WINDOWS_DEFAULT_TIMEOUT_MS = 30_000
-
 /** 自动身份解析的默认预算；显式 options.timeoutMs 仍优先。 */
 export function defaultIdentityTimeoutMs(platform: NodeJS.Platform = process.platform): number {
-  return platform === 'win32' ? WINDOWS_DEFAULT_TIMEOUT_MS : POSIX_DEFAULT_TIMEOUT_MS
+  return platform === 'win32' ? IDENTITY_WINDOWS_TIMEOUT_MS : IDENTITY_POSIX_TIMEOUT_MS
 }
 
 function normalizeName(name: string): string {

@@ -2,6 +2,7 @@ import { chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'no
 import { createConnection } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { STALE_TEMP_FILE_MAX_AGE_MS } from '../core/timeouts.js'
 import { stripBom } from '../core/text.js'
 
 export const DEFAULT_RELAY_PORT = 57978
@@ -85,7 +86,6 @@ export function isValidPort(port: number): boolean {
 /** 状态文件临时文件命名：<basename>.<pid>.<uuid>.tmp */
 const TEMP_FILE_NAME_PATTERN = /^(state\.json|token|config\.json)\.[^/]+\.tmp$/
 /** 启动清理时仅删除明显是上一次崩溃残留的临时文件（默认老于 5s），避免误删并发写入中的临时文件 */
-const STALE_TEMP_FILE_MAX_AGE_MS = 5_000
 
 /**
  * 清理状态目录中由崩溃中断（如 SIGKILL）残留的临时文件。

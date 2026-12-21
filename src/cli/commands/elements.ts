@@ -35,7 +35,7 @@ interface ClickArgs {
   selector: string
   followNewTab: boolean
   verifyDelivery: boolean
-  /** 未传时保持扩展侧现有的 30000ms click 预算 */
+  /** 未传时保持扩展侧默认 click 预算（CLICK_DEFAULT_TIMEOUT_MS） */
   timeoutMs?: number
 }
 

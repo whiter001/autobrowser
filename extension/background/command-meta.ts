@@ -1,5 +1,5 @@
 import { getOrCreateTabHandle, getPageEpoch, resolveEffectiveFrameSelector } from './targeting.js'
-import { commandSupportsTabTargetAction } from '../../src/core/command-definitions.js'
+import { commandSupportsTabTargetAction } from '../../src/core/commands/schema.js'
 import { isRecord } from '../../src/core/record.js'
 import { readTabInputArg } from './command-router-context.js'
 import type {

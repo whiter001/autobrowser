@@ -4,6 +4,7 @@ import {
   RESPONSE_INLINE_BYTES,
   ResponseTransferError,
 } from '../../src/core/response-transfer.js'
+import { RESPONSE_UPLOAD_DEFAULT_TIMEOUT_MS } from '../../src/core/timeouts.js'
 
 interface ResponseEnvelope {
   type: 'response'
@@ -226,7 +227,9 @@ export function createUploadResponseSender(socket: UploadSocket, options: Upload
           'RESPONSE_TOO_LARGE',
         )
       const requestedDeadline = Date.parse(deadlineAt || '')
-      const deadline = Number.isFinite(requestedDeadline) ? requestedDeadline : Date.now() + 100_000
+      const deadline = Number.isFinite(requestedDeadline)
+        ? requestedDeadline
+        : Date.now() + RESPONSE_UPLOAD_DEFAULT_TIMEOUT_MS
       if (deadline <= Date.now()) throw uploadError('Response upload deadline already exceeded')
       await upload(response, bytes, deadline)
     },

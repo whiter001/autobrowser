@@ -2,6 +2,7 @@ import { mkdir, open, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { getStateDir } from './protocol.js'
 import { MAX_RESPONSE_BYTES, ResponseTransferError } from '../core/response-transfer.js'
+import { RESPONSE_UPLOAD_IDLE_TIMEOUT_MS } from '../core/timeouts.js'
 import {
   detachUpload,
   parseUploadContentRange,
@@ -12,7 +13,6 @@ import {
   writeAllAt,
 } from './upload-common.js'
 
-const RESPONSE_UPLOAD_IDLE_TIMEOUT_MS = 30_000
 const MAX_UPLOADS = 128
 const TRANSFER_ID_PATTERN = /^[A-Za-z0-9_-]{16,128}$/
 const SHA256_PATTERN = /^[a-f0-9]{64}$/

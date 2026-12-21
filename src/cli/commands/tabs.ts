@@ -1,5 +1,6 @@
 import { isRecord, shouldOpenInNewTab, type CommandResponse } from '../client.js'
 import { CliUsageError } from '../cli-error.js'
+import { DEFAULT_WAIT_STATE } from '../../core/wait.js'
 import {
   isValidWaitUntil,
   parseCommandListArgs,
@@ -382,7 +383,7 @@ function buildWaitForArgs(options: GotoArgs): Record<string, unknown> {
   if (options.waitFor === 'url') args.url = options.waitUrl
   else {
     args.selector = options.selector
-    args.state = 'visible'
+    args.state = DEFAULT_WAIT_STATE
   }
   if (options.timeoutMs !== undefined) args.timeout = options.timeoutMs
   return args

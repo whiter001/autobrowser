@@ -1,4 +1,5 @@
 import { createToolError } from '../../src/core/tool-error.js'
+import { DEFAULT_WAIT_STATE, DEFAULT_WAIT_TIMEOUT_MS } from '../../src/core/wait.js'
 import type { CommandExecutionContext } from './command-queue.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
 import { waitForPageCondition } from './page-observe-wait-condition.js'
@@ -107,7 +108,7 @@ export function createWaitFeature({
 }: PageObserveDependencies) {
   async function waitForLoadEvent(
     tabId: TabInput,
-    timeout = 100000,
+    timeout = DEFAULT_WAIT_TIMEOUT_MS,
     context?: CommandExecutionContext,
   ) {
     context?.throwIfCancelled()
@@ -139,7 +140,7 @@ export function createWaitFeature({
 
   async function waitForNetworkIdle(
     tabId: TabInput,
-    timeout = 100000,
+    timeout = DEFAULT_WAIT_TIMEOUT_MS,
     context?: CommandExecutionContext,
   ) {
     context?.throwIfCancelled()
@@ -167,8 +168,8 @@ export function createWaitFeature({
   async function waitForSelectorState(
     tabId: TabInput,
     selector: string,
-    state = 'visible',
-    timeout = 100000,
+    state = DEFAULT_WAIT_STATE,
+    timeout = DEFAULT_WAIT_TIMEOUT_MS,
     frameSelector: FrameSelector,
     context?: CommandExecutionContext,
   ) {
@@ -278,7 +279,7 @@ export function createWaitFeature({
   async function waitForUrl(
     tabId: TabInput,
     urlPattern: string,
-    timeout = 100000,
+    timeout = DEFAULT_WAIT_TIMEOUT_MS,
     frameSelector: FrameSelector,
     context?: CommandExecutionContext,
   ) {
@@ -305,7 +306,7 @@ export function createWaitFeature({
   async function waitForText(
     tabId: TabInput,
     text: string,
-    timeout = 100000,
+    timeout = DEFAULT_WAIT_TIMEOUT_MS,
     frameSelector: FrameSelector,
     gone = false,
     context?: CommandExecutionContext,
@@ -335,7 +336,7 @@ export function createWaitFeature({
   async function waitForExpression(
     tabId: TabInput,
     expression: string,
-    timeout = 100000,
+    timeout = DEFAULT_WAIT_TIMEOUT_MS,
     frameSelector: FrameSelector,
     context?: CommandExecutionContext,
   ) {

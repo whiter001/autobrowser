@@ -54,6 +54,35 @@ function resolveRelative(fromRel: string, specifier: string): string | null {
   return candidates.find((candidate) => existsSync(path.join(ROOT_DIR, candidate))) ?? null
 }
 
+/**
+ * 扩展依赖链禁止到达的模块：帮助树、帮助 flag 文案，以及会把它们拖进来的兼容门面。
+ * 这是源码级守卫，不依赖 chrome/background.js 构建产物，CI 里任何阶段都能跑。
+ */
+const EXTENSION_FORBIDDEN_IMPORTS = [
+  'src/core/commands/help-tree.ts',
+  'src/core/commands/help-flags.ts',
+  'src/core/cli-flags.ts',
+  'src/core/command-definitions.ts',
+] as const
+
+/** 从入口目录出发，沿相对 import 图收集所有可达的仓库源码文件。 */
+async function collectReachableFiles(entryDir: string): Promise<Set<string>> {
+  const reachable = new Set<string>()
+  const queue = await listTsFiles(entryDir)
+  while (queue.length > 0) {
+    const file = queue.pop()
+    if (file === undefined || reachable.has(file)) continue
+    reachable.add(file)
+    const source = await readFile(path.join(ROOT_DIR, file), 'utf8')
+    for (const { specifier } of extractImports(source)) {
+      if (!specifier.startsWith('.')) continue
+      const resolved = resolveRelative(file, specifier)
+      if (resolved !== null && !reachable.has(resolved)) queue.push(resolved)
+    }
+  }
+  return reachable
+}
+
 async function collectImportGraph(dirRel: string): Promise<Map<string, string[]>> {
   const files = await listTsFiles(dirRel)
   const fileSet = new Set(files)
@@ -153,5 +182,15 @@ describe('module boundaries', () => {
     const graph = await collectImportGraph('extension/background')
     const cycle = findImportCycle(graph)
     expect(cycle === null ? null : cycle.join(' -> ')).toBeNull()
+  })
+
+  test('extension import graph never reaches CLI help modules or command-definitions facade', async () => {
+    const reachable = await collectReachableFiles('extension')
+    // 防呆：禁止清单里的模块必须真实存在，避免路径写错后守卫静默失效。
+    for (const file of EXTENSION_FORBIDDEN_IMPORTS) {
+      expect(existsSync(path.join(ROOT_DIR, file))).toBe(true)
+    }
+    const violations = EXTENSION_FORBIDDEN_IMPORTS.filter((file) => reachable.has(file))
+    expect(violations).toEqual([])
   })
 })

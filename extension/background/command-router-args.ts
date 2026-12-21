@@ -1,8 +1,5 @@
 import { isRecord } from '../../src/core/record.js'
-import {
-  commandWorkspaceGlobal,
-  commandWorkspaceTarget,
-} from '../../src/core/command-definitions.js'
+import { commandWorkspaceGlobal, commandWorkspaceTarget } from '../../src/core/commands/schema.js'
 import type { CommandArgs } from './types.js'
 
 /**

@@ -20,7 +20,16 @@ import { runPlaywrightScript } from './playwright-runner.js'
 import { createPlaywrightTransportHub } from './playwright-transport.js'
 import { TabRunLock } from './tab-run-lock.js'
 import { errorRetryable } from '../core/tool-error.js'
-import { DEFAULT_REQUEST_TIMEOUT_MS, getCommandRequestBudgetMs } from '../core/command-budget.js'
+import {
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  DEFAULT_HEARTBEAT_TIMEOUT_MS,
+  CONNECTION_WAIT_TIMEOUT_MS,
+} from '../core/timeouts.js'
+import {
+  getExtensionDeadlineOffsetMs,
+  resolveCommandExecutionPlan,
+  type CommandExecutionPlan,
+} from '../core/command-budget.js'
 import { ResponseAssembler, ResponseTransferError } from '../core/response-transfer.js'
 import type { ResponseUploadProgress } from './response-upload.js'
 import type { FileUploadProgress } from './file-upload.js'
@@ -43,7 +52,6 @@ import type {
 export type { ExtensionInfo, RuntimeOptions, Snapshot, TabInfo } from './runtime-types.js'
 
 /** 扩展每 30s 发一次心跳；超过该时长未收到心跳视为连接已死（半开连接），主动断开 */
-const DEFAULT_HEARTBEAT_TIMEOUT_MS = 45_000
 
 function rejectPendingRequests(
   pendingRequests: Map<string, PendingRequest>,
@@ -575,19 +583,28 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
   async function dispatchExtensionCommand(
     command: string,
     args: Record<string, unknown> = {},
-    options: { trackCommand?: boolean; budgetMs?: number; updateSuccessState?: boolean } = {},
+    options: {
+      trackCommand?: boolean
+      budgetMs?: number
+      plan?: CommandExecutionPlan | undefined
+      updateSuccessState?: boolean
+    } = {},
   ): Promise<unknown> {
-    validateCommandArgs(command, args)
-    const budgetMs = options.budgetMs ?? getCommandRequestBudgetMs(command, args, requestTimeoutMs)
+    const plan = options.plan ?? resolveCommandExecutionPlan(command, args, requestTimeoutMs)
+    validateCommandArgs(command, args, { plan })
+    const budgetMs = options.budgetMs ?? plan.budgetMs
     const downloadOutputPath = command === 'download' ? resolveDownloadOutputPath(args) : null
     if (options.trackCommand !== false) setLastCommand(command, args)
 
-    const connectionTimeoutMs = Math.min(requestTimeoutMs, 30_000)
+    const connectionTimeoutMs = Math.min(requestTimeoutMs, CONNECTION_WAIT_TIMEOUT_MS)
     const socket = await connection.waitForConnection(connectionTimeoutMs)
 
     const id = createId('cmd')
-    // 下载在扩展内部提前 1 秒到达预算，优先返回阶段/字节数诊断；无响应时 relay 仍按原预算兜底。
-    const extensionBudgetMs = command === 'download' && budgetMs > 2000 ? budgetMs - 1000 : budgetMs
+    // 下载在扩展内部提前到达预算，优先返回阶段/字节数诊断；无响应时 relay 仍按原预算兜底。
+    const extensionBudgetMs =
+      options.budgetMs === undefined
+        ? budgetMs - plan.deadlineOffsetMs
+        : budgetMs - getExtensionDeadlineOffsetMs(command, budgetMs)
     const deadlineAt = new Date(Date.now() + extensionBudgetMs).toISOString()
     const payload: CommandPayload = {
       type: 'command',
@@ -683,10 +700,10 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
   }
 
   async function dispatchPlaywrightRun(args: Record<string, unknown>): Promise<unknown> {
-    validateCommandArgs('run', args)
-    const budgetMs = getCommandRequestBudgetMs('run', args, requestTimeoutMs)
+    const plan = validateCommandArgs('run', args, { requestTimeoutMs })
+    const budgetMs = plan.budgetMs
     setLastCommand('run', args)
-    await connection.waitForConnection(Math.min(requestTimeoutMs, 30_000))
+    await connection.waitForConnection(Math.min(requestTimeoutMs, CONNECTION_WAIT_TIMEOUT_MS))
     if (runtime.extensionCapabilities.playwrightRun !== 1) {
       const error = new Error(
         'the connected extension does not support Playwright Page scripts',
@@ -771,7 +788,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
   ): Promise<LateCommandRecovery | null> {
     if (!commandId || budgetMs <= 0) return null
     // 恢复必须留在原命令预算内；等待重连的时长也按同一预算封顶。
-    const recoveryBudgetMs = Math.min(budgetMs, 30_000)
+    const recoveryBudgetMs = Math.min(budgetMs, CONNECTION_WAIT_TIMEOUT_MS)
     const deadline = Date.now() + recoveryBudgetMs
     try {
       await connection.waitForConnection(recoveryBudgetMs)
@@ -817,9 +834,11 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
       tracksTab && !workspaceImplicitTarget ? resolveCommandTabId(args) : null,
     )
     const startedAt = Date.now()
+    let plan: CommandExecutionPlan | null = null
     try {
       try {
-        return await dispatchExtensionCommand(command, args)
+        plan = resolveCommandExecutionPlan(command, args, requestTimeoutMs)
+        return await dispatchExtensionCommand(command, args, { plan })
       } catch (error) {
         const disconnect = error as ErrorWithCode
         const disconnectDetails = isRecord(disconnect?.details) ? disconnect.details : null
@@ -828,8 +847,9 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
             ? disconnectDetails.lastDisconnect
             : null
         if (disconnect?.code !== 'COMMAND_EXECUTION_UNKNOWN') throw error
+        if (plan === null) throw error
 
-        const totalBudgetMs = getCommandRequestBudgetMs(command, args, requestTimeoutMs)
+        const totalBudgetMs = plan.budgetMs
         const commandId =
           typeof disconnectDetails?.commandId === 'string' ? disconnectDetails.commandId : null
         // 断连不代表命令没执行：先用原 id 查一次迟到结果。恢复查询只读，
@@ -849,7 +869,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
         const remainingMs = totalBudgetMs - (Date.now() - startedAt)
         if (remainingMs <= 0) throw error
         try {
-          await connection.waitForConnection(Math.min(remainingMs, 30_000))
+          await connection.waitForConnection(Math.min(remainingMs, CONNECTION_WAIT_TIMEOUT_MS))
         } catch {
           throw error
         }
@@ -857,6 +877,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
         return await dispatchExtensionCommand(command, args, {
           trackCommand: false,
           budgetMs: remainingMs,
+          plan,
         })
       }
     } finally {

@@ -8,6 +8,7 @@ import {
 } from '../../src/core/playwright-cdp-types.js'
 import { createPlaywrightDomainCoordinator } from './debugger-domains.js'
 import { isRecord } from '../../src/core/record.js'
+import { PLAYWRIGHT_CDP_START_IDLE_WAIT_TIMEOUT_MS } from '../../src/core/timeouts.js'
 
 interface CdpBridgeMessage {
   type?: string
@@ -37,9 +38,6 @@ interface PlaywrightCdpDependencies {
     forget(tabId: number): void
   }
 }
-
-/** start 等待在途扩展命令收尾的上限，避免不可取消的页面操作把桥接永久卡在 start */
-const START_IDLE_WAIT_TIMEOUT_MS = 30_000
 
 /** 只桥接 Playwright 所需的最小 chrome.* 协议，旧命令仍走原 command router。 */
 export function createPlaywrightCdpBridge({
@@ -98,7 +96,7 @@ export function createPlaywrightCdpBridge({
           runs.set(runId, tabId)
           try {
             if (waitForTabCommandsIdle) {
-              await waitForTabCommandsIdle(tabId, START_IDLE_WAIT_TIMEOUT_MS)
+              await waitForTabCommandsIdle(tabId, PLAYWRIGHT_CDP_START_IDLE_WAIT_TIMEOUT_MS)
             }
             // 等待期间 socket 断开触发 clear() 清掉 runs 时不再接管 CDP 域
             if (runs.get(runId) !== tabId) {

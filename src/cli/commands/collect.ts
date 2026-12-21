@@ -25,11 +25,14 @@ import {
   type FinalQualityEvaluation,
 } from '../../node/quality.js'
 import { isRecord, type CommandResponse } from '../client.js'
+import { DEFAULT_WAIT_TIMEOUT_MS } from '../../core/wait.js'
 import { FEED_SIGNATURE_HELPER_SOURCE } from '../../core/page-script-sources.generated.js'
 import {
+  FEED_DEFAULT_DEDUPE,
   FEED_DEFAULT_LIMIT,
   FEED_DEFAULT_MAX_SCROLLS,
   FEED_DEFAULT_PAUSE_MS,
+  FEED_DEFAULT_SELECTOR,
   FEED_DEFAULT_STALL_ROUNDS,
 } from '../../core/feed.js'
 import { helpRequested } from './shared.js'
@@ -444,9 +447,9 @@ async function collectFeedPage(context: CommandContext, session: CollectSession)
   session.afterClickContinuation = false
   const feed = session.spec.feed || {}
   const result = await request(context, 'feed', {
-    selector: feed.selector || 'article',
+    selector: feed.selector || FEED_DEFAULT_SELECTOR,
     limit: feed.limit ?? FEED_DEFAULT_LIMIT,
-    dedupe: feed.dedupe || 'url',
+    dedupe: feed.dedupe || FEED_DEFAULT_DEDUPE,
     maxScrolls: feed.maxScrolls ?? FEED_DEFAULT_MAX_SCROLLS,
     pauseMs: feed.pauseMs ?? FEED_DEFAULT_PAUSE_MS,
     stallRounds: feed.stallRounds ?? FEED_DEFAULT_STALL_ROUNDS,
@@ -464,14 +467,14 @@ async function collectFeedPage(context: CommandContext, session: CollectSession)
   const finished = !feed.nextSelector || session.nextPage + 1 > (session.spec.maxPages || 1)
   let nextUrl = sourceUrl
   if (!finished) {
-    const feedSelector = feed.selector || 'article'
+    const feedSelector = feed.selector || FEED_DEFAULT_SELECTOR
     // 点击前先取基线签名：wait new 的基线建立得太晚，同步替换列表会永远等不到变化。
     const baseline = await readFeedListSignature(context, feedSelector)
     await request(context, 'click', { selector: feed.nextSelector })
     await request(context, 'wait', {
       type: 'fn',
       fn: feedSignatureWaitExpression(feedSelector, baseline),
-      timeout: feed.waitTimeoutMs ?? 100_000,
+      timeout: feed.waitTimeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS,
     })
     // 扩展 get attr=url 返回 { found, value }，不是裸字符串；只在拿到非空字符串时更新 nextUrl。
     const currentResult = await request(context, 'get', { attr: 'url' })

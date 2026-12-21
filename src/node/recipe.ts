@@ -5,6 +5,10 @@
  * 因此这里的校验只负责「结构可存储、可定位页面、参数可解释」，不做脚本静态安全分析。
  */
 
+import { RECIPE_MAX_TIMEOUT_MS } from '../core/timeouts.js'
+
+export { RECIPE_MAX_TIMEOUT_MS }
+
 /** 配方名同时是 `<homeDir>/recipes/<name>.json` 的文件名，只允许安全 slug。 */
 const RECIPE_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/
 
@@ -17,7 +21,6 @@ export const RECIPE_MAX_SCRIPT_BYTES = 256 * 1024
 export const RECIPE_MAX_SPEC_BYTES = 1024 * 1024
 
 export const RECIPE_MIN_TIMEOUT_MS = 100
-export const RECIPE_MAX_TIMEOUT_MS = 1_800_000
 
 interface RecipeParam {
   name: string

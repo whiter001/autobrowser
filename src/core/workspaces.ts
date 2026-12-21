@@ -1,4 +1,4 @@
-import { commandReadonlyAllowed } from './command-definitions.js'
+import { commandReadonlyAllowed } from './commands/schema.js'
 
 export type WorkspaceAttachmentMode = 'owned' | 'readonly'
 

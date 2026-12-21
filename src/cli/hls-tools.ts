@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import path from 'node:path'
 import type { HlsMediaPlaylist } from './hls-manifest.js'
 import { HlsDownloadError } from './hls-error.js'
+import { HLS_TOOL_PROBE_TIMEOUT_MS } from '../core/timeouts.js'
 
 export type HlsTool = 'ffmpeg' | 'ffprobe'
 
@@ -65,7 +66,7 @@ export function createDefaultToolRunner(): HlsToolRunner {
   return {
     isAvailable: async (tool) => {
       try {
-        await run(tool, ['-version'], 15_000)
+        await run(tool, ['-version'], HLS_TOOL_PROBE_TIMEOUT_MS)
         return true
       } catch {
         return false
@@ -165,7 +166,11 @@ export async function detectHlsDemuxerOptions(tools: HlsToolRunner): Promise<Set
   if (cached) return cached
   const options = new Set<string>()
   try {
-    const { stdout } = await tools.run('ffmpeg', ['-hide_banner', '-h', 'demuxer=hls'], 15_000)
+    const { stdout } = await tools.run(
+      'ffmpeg',
+      ['-hide_banner', '-h', 'demuxer=hls'],
+      HLS_TOOL_PROBE_TIMEOUT_MS,
+    )
     for (const line of stdout.split('\n')) {
       const match = /^\s+-(\w+)\s/.exec(line)
       if (match?.[1]) options.add(match[1])

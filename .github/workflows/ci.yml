@@ -25,8 +25,10 @@ jobs:
       - name: Check formatting, lint, and types
         run: bun run check
 
-      - name: Run tests
-        run: bun test
-
+      # 扩展 import 守卫在 test/module-boundaries.test.ts（源码级，无产物也跑）；
+      # 产物级断言 test/extension-bundle.test.ts 依赖 chrome/background.js，先 build 再跑测试。
       - name: Build artifacts
         run: bun run build
+
+      - name: Run tests
+        run: bun test

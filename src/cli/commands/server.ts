@@ -29,11 +29,12 @@ import {
   type SessionRecord,
 } from '../../node/sessions.js'
 import { getCommandDefaultAction, isCommandAction } from './actions.js'
+import { SERVER_SHUTDOWN_WATCHDOG_MS } from '../../core/timeouts.js'
 import { runActionCommand, throwCommandError, writeFailedResult } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'
 
 /** 优雅关闭时等待 state 持久化完成的兜底时长；超时则强制退出，避免 --serve 进程挂死 */
-const SHUTDOWN_WATCHDOG_MS = 5_000
+const SHUTDOWN_WATCHDOG_MS = SERVER_SHUTDOWN_WATCHDOG_MS
 
 export function formatStatusSummary(status: Record<string, unknown>, brief = false): string {
   const lines: string[] = ['autobrowser status']

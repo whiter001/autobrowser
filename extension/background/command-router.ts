@@ -32,17 +32,20 @@ import {
   readTabInputArg,
   type CommandRunScope,
 } from './command-router-context.js'
-import { getCommandRequestBudgetMs, MAX_BATCH_DEPTH } from '../../src/core/command-budget.js'
 import {
-  commandSupportsTabTargetForAction,
-  validateCommandArgs,
-} from '../../src/core/command-spec.js'
+  MAX_BATCH_DEPTH,
+  MAX_BATCH_NODES,
+  type CommandExecutionPlan,
+} from '../../src/core/command-budget.js'
+import { DEFAULT_REQUEST_TIMEOUT_MS } from '../../src/core/timeouts.js'
+import { validateCommandArgs } from '../../src/core/command-spec/index.js'
 import {
   FIND_MAX_WITHIN_LAYERS,
   commandAutoSnapshots,
   commandBlockedByDialog,
   commandSkipsTabQueue,
-} from '../../src/core/command-definitions.js'
+  commandSupportsTabTargetAction,
+} from '../../src/core/commands/schema.js'
 import type { ExtensionControlDomain } from './extension-control.js'
 import type {
   CommandDomainDependencies,
@@ -302,6 +305,8 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     let hasUnresolvedExplicit = false
     let hasWorkspaceImplicit = false
     let aborted = false
+    // 与 command-budget 的根 batch 节点计数对齐：根 batch 记 1，每个步骤/嵌套 batch 记 1。
+    let scannedNodes = 1
     const outerWorkspace = typeof args.workspace === 'string' ? args.workspace.trim() : ''
 
     const scanSteps = (rawSteps: unknown, depth: number, scopeWorkspace: boolean): void => {
@@ -312,6 +317,12 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
       }
       if (!Array.isArray(rawSteps)) return
       for (const step of rawSteps) {
+        scannedNodes += 1
+        // 超限 batch 交给 validateCommandArgs 报错；这里提前短路，避免无上限递归扫描后才拒绝。
+        if (scannedNodes > MAX_BATCH_NODES) {
+          aborted = true
+          return
+        }
         let cmd: string
         let stepArgs: CommandArgs
         if (typeof step === 'string') {
@@ -333,7 +344,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
         }
 
         const stepAction = typeof stepArgs.action === 'string' ? stepArgs.action : ''
-        const stepTabTargetable = commandSupportsTabTargetForAction(cmd, stepAction)
+        const stepTabTargetable = commandSupportsTabTargetAction(cmd, stepAction)
         const stepControl = commandSkipsTabQueue(cmd) && !stepTabTargetable
         const stepSubaction = typeof stepArgs.subaction === 'string' ? stepArgs.subaction : ''
         const stepNetworkControl =
@@ -373,7 +384,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     action: string,
     tabTarget: TabInput,
   ): Promise<number | null> {
-    if (!commandSupportsTabTargetForAction(command, action)) return null
+    if (!commandSupportsTabTargetAction(command, action)) return null
     const resolved = resolveTabInput(state, tabTarget)
     if (typeof resolved === 'number') return resolved
     // 显式但无法解析的 handle 留到执行阶段抛 STALE_TAB_HANDLE。
@@ -624,7 +635,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     const limit = readOptionalNumberArg(args, 'limit')
     const cursor = readStringArg(args, 'cursor')
     // tab 目标按 action 粒度判定：script add 要走正常目标解析，script list/remove 仍是控制面命令
-    const tabTargetable = commandSupportsTabTargetForAction(command, action)
+    const tabTargetable = commandSupportsTabTargetAction(command, action)
     const controlCommand = commandSkipsTabQueue(command) && !tabTargetable
 
     // fallback note 与旧模式的全局查询口径都要用固定之前的目标。
@@ -634,6 +645,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
       command === 'network' && action === 'har' && ['stop', 'status', 'recover'].includes(subaction)
     let pinnedTabId: number | null = null
     let batchQueueKey: string | null = null
+    let commandPlan: CommandExecutionPlan | undefined
     let autoAttachedTabId: number | null = null
     let tabId: TabInput = explicitTabTarget
     let queryTargetTabId: number | null = legacyQueryTargetTabId
@@ -704,7 +716,8 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     try {
       // args 已经过 applyBatchStepOverrides；提前算出 batch 队列 key，入队前失败也能记到正确 key
       if (command === 'batch') batchQueueKey = resolveBatchQueueKey(args, explicitTabTarget)
-      validateCommandArgs(command, args)
+      // 扩展侧只保留防御性参数/上限校验；预算复用校验返回的计划，入队兜底不再重新遍历参数。
+      commandPlan = validateCommandArgs(command, args)
 
       if (workspace) {
         // global / target / 排除 action（如 window new）均由 CommandDescriptor 统一派生
@@ -928,7 +941,9 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
               workspace,
               deadlineAt:
                 request?.deadlineAt ??
-                new Date(Date.now() + getCommandRequestBudgetMs(command, args)).toISOString(),
+                new Date(
+                  Date.now() + (commandPlan?.budgetMs ?? DEFAULT_REQUEST_TIMEOUT_MS),
+                ).toISOString(),
             },
           )
         : await runWithMeta()

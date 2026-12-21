@@ -5,4 +5,4 @@ export {
   commandSupportsTabTargetAction,
   getCommandDescriptor,
   type CommandDescriptor,
-} from './command-definitions.js'
+} from './commands/schema.js'

@@ -1,13 +1,14 @@
 import { createToolError } from '../../src/core/tool-error.js'
+import {
+  isDownloadControlAction,
+  type DownloadControlAction,
+} from '../../src/core/commands/schema.js'
 import { readNumberArg, type CommandRunScope } from './command-router-context.js'
 import type { DownloadsDomain } from './downloads.js'
 
 interface DownloadsCommandDependencies {
   downloads: DownloadsDomain
 }
-
-const DOWNLOAD_CONTROL_ACTIONS = ['pause', 'resume', 'cancel', 'remove-file'] as const
-type DownloadControlAction = (typeof DOWNLOAD_CONTROL_ACTIONS)[number]
 
 /** 下载域命令：列出、清空下载缓冲，或暂停/恢复/取消下载与删除已完成下载的磁盘文件。 */
 export function createDownloadsCommandHandler({ downloads }: DownloadsCommandDependencies) {
@@ -41,12 +42,7 @@ export function createDownloadsCommandHandler({ downloads }: DownloadsCommandDep
       return downloads.clearDownloads()
     }
 
-    if (
-      action === 'pause' ||
-      action === 'resume' ||
-      action === 'cancel' ||
-      action === 'remove-file'
-    ) {
+    if (isDownloadControlAction(action)) {
       const id = readDownloadId(action, scope)
       if (action === 'pause') return await downloads.pause(id)
       if (action === 'resume') return await downloads.resume(id)

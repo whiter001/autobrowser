@@ -1,14 +1,24 @@
 import { tabsQuery, tabsRemove, windowsCreate } from './chrome.js'
 import { createCodedError, unsupportedCommandError } from './errors.js'
 import { isRecord } from '../../src/core/record.js'
-import { FIND_ACTIONS } from '../../src/core/command-definitions.js'
+import { getProtocolActionValues } from '../../src/core/command-spec/protocol-actions.js'
 import {
+  FEED_DEFAULT_DEDUPE,
   FEED_DEFAULT_LIMIT,
   FEED_DEFAULT_MAX_SCROLLS,
   FEED_DEFAULT_PAUSE_MS,
+  FEED_DEFAULT_SELECTOR,
   FEED_DEFAULT_STALL_ROUNDS,
 } from '../../src/core/feed.js'
+import {
+  DEFAULT_WAIT_STATE,
+  DEFAULT_WAIT_TIMEOUT_MS,
+  DEFAULT_WAIT_TYPE,
+  WAIT_CONDITION_KEYS,
+  WAIT_TYPES,
+} from '../../src/core/wait.js'
 import { createToolError } from '../../src/core/tool-error.js'
+import { CLICK_DEFAULT_TIMEOUT_MS, NAVIGATION_DEFAULT_TIMEOUT_MS } from '../../src/core/timeouts.js'
 import { getPageEpoch, rememberTargetTab } from './targeting.js'
 import type { CommandExecutionContext } from './command-queue.js'
 import type { CommandRunScope } from './command-router-context.js'
@@ -104,7 +114,7 @@ export function createCommandHandlers({
     for (const command of commands) handlers.set(command, handler)
   }
 
-  const VALID_FIND_ACTIONS: readonly string[] = FIND_ACTIONS
+  const findActions = getProtocolActionValues('find')
 
   async function handleFindCommand(
     tabId: TabInput,
@@ -113,9 +123,9 @@ export function createCommandHandlers({
     context?: CommandExecutionContext,
   ) {
     const action = readStringArg(args, 'action', 'locate').trim()
-    if (!VALID_FIND_ACTIONS.includes(action)) {
+    if (!findActions.includes(action)) {
       const err = createCodedError(`unsupported find action: ${action}`, 'INVALID_ACTION', {
-        suggestedAction: `Supported actions are: ${VALID_FIND_ACTIONS.join(', ')}.`,
+        suggestedAction: `Supported actions are: ${findActions.join(', ')}.`,
       })
       throw err
     }
@@ -214,11 +224,11 @@ export function createCommandHandlers({
     frameSelector: FrameSelector,
     context?: CommandExecutionContext,
   ) {
-    const timeout = readNumberArg(args, 'timeout', 100000)
+    const timeout = readNumberArg(args, 'timeout', DEFAULT_WAIT_TIMEOUT_MS)
     const waitType = readStringArg(args, 'type')
     const waitMs = readNumberArg(args, 'ms', 0)
     const waitSelector = readStringArg(args, 'selector')
-    const waitState = readStringArg(args, 'state', 'visible')
+    const waitState = readStringArg(args, 'state', DEFAULT_WAIT_STATE)
     const waitUrl = readStringArg(args, 'url')
     const waitText = readStringArg(args, 'text')
     const waitFn = readStringArg(args, 'fn')
@@ -260,7 +270,7 @@ export function createCommandHandlers({
       )
     }
     if (waitType === 'load') return await pageObserve.waitForLoadEvent(tabId, timeout, context)
-    if (waitType === 'networkidle') {
+    if (waitType === DEFAULT_WAIT_TYPE) {
       return await pageObserve.waitForNetworkIdle(tabId, timeout, context)
     }
     if (waitType === 'fn' || waitFn) {
@@ -270,8 +280,8 @@ export function createCommandHandlers({
     const waitTypeLabel = waitType.trim() ? waitType : '(empty)'
     throw createToolError(
       'INVALID_COMMAND_ARGS',
-      `unsupported wait type: ${waitTypeLabel} (valid types: time, selector, url, text, load, networkidle, fn)` +
-        (waitType.trim() ? '' : '; pass one of ms, type, selector, url, text, fn'),
+      `unsupported wait type: ${waitTypeLabel} (valid types: ${WAIT_TYPES.join(', ')})` +
+        (waitType.trim() ? '' : `; pass one of ${WAIT_CONDITION_KEYS.join(', ')}`),
     )
   }
 
@@ -349,7 +359,7 @@ export function createCommandHandlers({
   register(['goto', 'open'], async ({ scope, context }) => {
     const { args, tabId, url, frameSelector } = scope
     const navigationResult = await pageInput.navigateTo(tabId, url, {
-      timeoutMs: readNumberArg(args, 'timeoutMs', 30000),
+      timeoutMs: readNumberArg(args, 'timeoutMs', NAVIGATION_DEFAULT_TIMEOUT_MS),
       wait: readBooleanArg(args, 'wait', true),
       waitUntil: readStringArg(args, 'waitUntil', 'domquiet'),
       settleTimeoutMs: readOptionalNumberArg(args, 'settleTimeoutMs'),
@@ -364,8 +374,8 @@ export function createCommandHandlers({
         tabId,
         {
           type: waitFor,
-          timeout: readNumberArg(args, 'timeoutMs', 100000),
-          ...(waitFor === 'url' ? { url: value } : { selector: value, state: 'visible' }),
+          timeout: readNumberArg(args, 'timeoutMs', DEFAULT_WAIT_TIMEOUT_MS),
+          ...(waitFor === 'url' ? { url: value } : { selector: value, state: DEFAULT_WAIT_STATE }),
         },
         frameSelector,
         context,
@@ -463,9 +473,9 @@ export function createCommandHandlers({
     return await pageObserve.collectFeed(
       scope.tabId,
       {
-        selector: readOptionalStringArg(args, 'selector')?.trim() || 'article',
+        selector: readOptionalStringArg(args, 'selector')?.trim() || FEED_DEFAULT_SELECTOR,
         limit: readNumberArg(args, 'limit', FEED_DEFAULT_LIMIT),
-        dedupe: readStringArg(args, 'dedupe', 'url') as CollectFeedOptions['dedupe'],
+        dedupe: readStringArg(args, 'dedupe', FEED_DEFAULT_DEDUPE) as CollectFeedOptions['dedupe'],
         maxScrolls: readNumberArg(args, 'maxScrolls', FEED_DEFAULT_MAX_SCROLLS),
         pauseMs: readNumberArg(args, 'pauseMs', FEED_DEFAULT_PAUSE_MS),
         stallRounds: readNumberArg(args, 'stallRounds', FEED_DEFAULT_STALL_ROUNDS),
@@ -521,7 +531,7 @@ export function createCommandHandlers({
       scope.tabId,
       readStringArg(scope.args, 'selector'),
       scope.frameSelector,
-      readNumberArg(scope.args, 'timeoutMs', 30000),
+      readNumberArg(scope.args, 'timeoutMs', CLICK_DEFAULT_TIMEOUT_MS),
       context,
       // 调用方打算接管新标签时才愿意为"onCreated 晚到"多等一小段
       readBooleanArg(scope.args, 'followNewTab', false),
@@ -705,7 +715,7 @@ export function createCommandHandlers({
       commandContext: context,
     })
     const waitFor = readOptionalStringArg(args, 'waitFor')
-    const timeout = readNumberArg(args, 'timeoutMs', 100000)
+    const timeout = readNumberArg(args, 'timeoutMs', DEFAULT_WAIT_TIMEOUT_MS)
     if (waitFor === 'url') {
       return {
         ...(reloadResult as Record<string, unknown>),
@@ -724,7 +734,7 @@ export function createCommandHandlers({
         wait: await pageObserve.waitForSelectorState(
           tabId,
           readStringArg(args, 'selector'),
-          'visible',
+          DEFAULT_WAIT_STATE,
           timeout,
           frameSelector,
           context,
@@ -750,7 +760,7 @@ export function createCommandHandlers({
     return await pageInput.checkIsState(
       scope.tabId,
       readStringArg(scope.args, 'selector'),
-      readStringArg(scope.args, 'state', 'visible'),
+      readStringArg(scope.args, 'state', DEFAULT_WAIT_STATE),
       scope.frameSelector,
     )
   })
@@ -795,8 +805,8 @@ export function createCommandHandlers({
             {
               type: 'selector',
               selector: waitFor,
-              state: 'visible',
-              timeout: readNumberArg(args, 'timeoutMs', 100000),
+              state: DEFAULT_WAIT_STATE,
+              timeout: readNumberArg(args, 'timeoutMs', DEFAULT_WAIT_TIMEOUT_MS),
             },
             executionFrame,
             context,

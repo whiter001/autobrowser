@@ -1,8 +1,10 @@
 import type { CommandExecutionContext } from './command-queue.js'
 import type { ExtensionState, NewTabRecord } from './types.js'
+import { NEW_TAB_WINDOW_MS } from '../../src/core/timeouts.js'
+
+export { NEW_TAB_WINDOW_MS }
 
 /** 新标签记录的时间窗：超过这个时间的记录不再参与"这次点击是否开了新标签"的判断 */
-export const NEW_TAB_WINDOW_MS = 30000
 /** 新标签记录的最大条数，避免长时间运行后无界增长 */
 export const NEW_TAB_MAX_RECORDS = 20
 /** 显式跟随时等待 onCreated 的最长时长 */

@@ -4,7 +4,10 @@ import {
   FEED_EXECUTION_ALLOWANCE_MS,
   FEED_MAX_SCROLLS,
   getCommandRequestBudgetMs,
+  MAX_BATCH_DEPTH,
+  MAX_BATCH_NODES,
   MAX_REQUEST_TIMEOUT_MS,
+  resolveCommandExecutionPlan,
 } from '../src/core/command-budget.js'
 import {
   READ_PAGE_DEFAULT_TIMEOUT_MS,
@@ -296,5 +299,66 @@ describe('bounded command budgets', () => {
       expect(() => validateCommandArgs('search', { query: 'x', startLine })).toThrow()
     }
     expect(() => validateCommandArgs('search', { query: 'x', context: 51 })).toThrow('context')
+  })
+
+  test('bounds batch nodes at MAX_BATCH_NODES with the same error code on shape and budget paths', () => {
+    const emptyNestedBatch = { command: 'batch', args: { steps: [] } }
+    const atLimit = {
+      steps: Array.from({ length: MAX_BATCH_NODES - 1 }, () => emptyNestedBatch),
+    }
+    const overLimit = {
+      steps: Array.from({ length: MAX_BATCH_NODES }, () => emptyNestedBatch),
+    }
+    expect(resolveCommandExecutionPlan('batch', atLimit).budgetMs).toBe(100_000)
+    expect(validateCommandArgs('batch', atLimit).budgetMs).toBe(100_000)
+
+    const expectedReason = `batch exceeds ${MAX_BATCH_DEPTH} nesting levels or ${MAX_BATCH_NODES} commands`
+    for (const run of [
+      () => resolveCommandExecutionPlan('batch', overLimit),
+      () => validateCommandArgs('batch', overLimit),
+    ]) {
+      let error: { code?: unknown; message?: string; details?: unknown } | null = null
+      try {
+        run()
+      } catch (caught) {
+        error = caught as { code?: unknown; message?: string; details?: unknown }
+      }
+      expect(error?.code).toBe('INVALID_COMMAND_ARGS')
+      expect(error?.message).toBe(`invalid command arguments for batch: ${expectedReason}`)
+      expect(error?.details).toEqual({
+        command: 'batch',
+        reason: expectedReason,
+        maxRequestTimeoutMs: MAX_REQUEST_TIMEOUT_MS,
+      })
+    }
+  })
+
+  test('bounds batch nesting depth at MAX_BATCH_DEPTH on shape and budget paths', () => {
+    const nestedWithLeaf = (depth: number): Record<string, unknown> => {
+      let step: Record<string, unknown> = { command: 'snapshot' }
+      for (let nested = depth; nested > 1; nested -= 1) {
+        step = { command: 'batch', args: { steps: [step] } }
+      }
+      return { steps: [step] }
+    }
+    const atLimit = nestedWithLeaf(MAX_BATCH_DEPTH)
+    const overLimit = nestedWithLeaf(MAX_BATCH_DEPTH + 1)
+    expect(resolveCommandExecutionPlan('batch', atLimit).budgetMs).toBe(100_000)
+    expect(validateCommandArgs('batch', atLimit).budgetMs).toBe(100_000)
+
+    const expectedReason = `batch exceeds ${MAX_BATCH_DEPTH} nesting levels or ${MAX_BATCH_NODES} commands`
+    for (const run of [
+      () => resolveCommandExecutionPlan('batch', overLimit),
+      () => validateCommandArgs('batch', overLimit),
+    ]) {
+      expect(run).toThrow(expectedReason)
+      let code: unknown = null
+      try {
+        run()
+      } catch (caught) {
+        code = (caught as { code?: unknown }).code
+      }
+      expect(code).toBe('INVALID_COMMAND_ARGS')
+    }
   })
 })

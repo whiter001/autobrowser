@@ -1,33 +1,8 @@
 import { DEFAULT_IPC_PORT, DEFAULT_RELAY_PORT, isValidPort } from '../node/protocol.js'
+import { SUPPORTED_GLOBAL_FLAGS } from '../core/cli-flags.js'
 import { optionHintSuffix } from './option-hints.js'
 import { parseResponseFormat } from './response-format.js'
 import { type CliFlags, type ParsedCli } from './types.js'
-
-const SUPPORTED_GLOBAL_FLAGS = [
-  '--json',
-  '--raw',
-  '--brief',
-  '--response-format',
-  '--stdin',
-  '--base64',
-  '--print-token',
-  '--tab',
-  '--frame',
-  '--file',
-  '--server',
-  '--session',
-  '--workspace',
-  '--no-workspace',
-  '--no-auto-attach',
-  '--engine',
-  '--webdriver-url',
-  '--relay-port',
-  '--ipc-port',
-  '--extension-id',
-  '--auto-connect',
-  '--browser-command',
-  '--browser-arg',
-]
 
 function readFlagValue(argv: string[], index: number, flag: string): string {
   if (index + 1 >= argv.length) {

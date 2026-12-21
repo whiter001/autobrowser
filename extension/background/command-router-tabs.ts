@@ -1,6 +1,7 @@
 import { tabsRemove, tabsUpdate, windowsGet, windowsUpdate, tabsCreate } from './chrome.js'
 import { unsupportedCommandError } from './errors.js'
 import { isDeadlineExceeded, withHardDeadline } from './operation-context.js'
+import { COMMAND_ACTIONS } from '../../src/core/commands/schema.js'
 import { getOrCreateTabHandle, rememberTargetTab, toTabSummary } from './targeting.js'
 import { paginateList } from './pagination.js'
 import {
@@ -195,7 +196,7 @@ export function createTabsCommandHandler({
         }
         throw createToolError(
           'INVALID_COMMAND_ARGS',
-          `unsupported extension action: ${action} (expected list|info|reload|reconnect|enable|disable)`,
+          `unsupported extension action: ${action} (expected ${(COMMAND_ACTIONS.extension?.actions ?? []).join('|')})`,
         )
       case 'status':
         return {

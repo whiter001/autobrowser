@@ -21,6 +21,11 @@ export const HAR_CREATOR = {
   version: '0.1.0',
 } as const
 
+/** HAR 抓取未显式限制时的最多请求条数；CLI 解析、relay 与扩展共享。 */
+export const DEFAULT_HAR_MAX_REQUESTS = 1000
+/** 单条响应体进入 HAR 的默认字节上限（256KiB）；CLI 解析、relay 与扩展共享。 */
+export const DEFAULT_HAR_MAX_BODY_BYTES = 256 * 1024
+
 function toStartedAtTimestamp(value: string | null | undefined): number {
   const parsed = Date.parse(String(value || ''))
   return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY

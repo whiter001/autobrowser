@@ -1,4 +1,5 @@
 import { createToolError } from '../../src/core/tool-error.js'
+import { PAGE_EVALUATE_DEFAULT_TIMEOUT_MS } from '../../src/core/timeouts.js'
 import { createCodedError } from './errors.js'
 import type {
   ErrorWithCode,
@@ -10,8 +11,6 @@ import type {
 } from './types.js'
 
 // 页面脚本挂起时先于 server 100s 命令超时把 evaluate 掐掉，避免长等；默认 60s
-const DEFAULT_EVALUATE_TIMEOUT_MS = 60_000
-
 interface PageEvaluationDependencies {
   getFrameExecutionContext: GetFrameExecutionContext
   sendDebuggerCommand: SendDebuggerCommand
@@ -112,7 +111,7 @@ export function createPageEvaluation({
     const {
       frameSelector,
       commandContext,
-      timeoutMs = DEFAULT_EVALUATE_TIMEOUT_MS,
+      timeoutMs = PAGE_EVALUATE_DEFAULT_TIMEOUT_MS,
       terminateOnTimeout = false,
       ...runtimeOptions
     } = options

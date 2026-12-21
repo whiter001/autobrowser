@@ -1,5 +1,9 @@
 import { AGENT_FRAME_REF_ATTRIBUTE, AGENT_FRAME_REF_PREFIX } from '../../src/core/agent-handles.js'
 import { AGENT_ELEMENT_REF_ATTRIBUTE } from '../../src/core/agent-selectors.js'
+import {
+  AGENT_SNAPSHOT_MAX_ELEMENTS,
+  CONCISE_SNAPSHOT_MAX_ELEMENTS,
+} from '../../src/core/snapshot.js'
 import { boundPageText } from './page-context-helpers.js'
 import { createElementNotFoundError } from './page-input-helpers.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
@@ -12,8 +16,6 @@ import {
 } from './targeting.js'
 import type { FrameSelector, TabInput } from './types.js'
 
-const AGENT_SNAPSHOT_MAX_ELEMENTS = 200
-const CONCISE_SNAPSHOT_MAX_ELEMENTS = 50
 const SNAPSHOT_MAX_JSON_BYTES = 200_000
 
 /** concise 元素只保留可操作字段；text 与坐标在大页面上占比最高，默认不返回。 */

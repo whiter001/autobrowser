@@ -1,32 +1,9 @@
 import { didYouMeanCommand } from './option-hints.js'
 
 import { HELP_ROOT, type HelpNode } from '../core/command-definitions.js'
+import { ROOT_HELP_FLAGS } from '../core/cli-flags.js'
 
 export { HELP_ROOT, type HelpNode }
-
-const ROOT_HELP_FLAGS = [
-  '--json        输出 JSON（默认）',
-  '--raw         输出原始文本',
-  '--brief       输出简洁文本',
-  '--response-format <concise|detailed>  响应详细级别（默认 concise）',
-  '--server URL  目标服务的基础地址，默认 http://127.0.0.1:57979',
-  '--session <name>  选择命名会话（放在命令之前）',
-  '--engine <chromium|firefox|webkit>  使用 Chromium 扩展或 Firefox/WebKit WebDriver（放在命令之前）',
-  '--webdriver-url <url>  覆盖 geckodriver/safaridriver 地址（放在命令之前）',
-  '--relay-port <port> relay 服务端口',
-  '--ipc-port <port> 控制服务端口',
-  '--tab <tN|id>  指定目标标签页',
-  '--frame <@fN|selector> 指定目标 frame',
-  '--stdin       从 stdin 读取命令内容',
-  '--file PATH   从文件读取命令内容',
-  '--base64      解码 base64 形式的命令内容',
-  '--extension-id <id> 浏览器扩展 id',
-  '--browser-command <command> 浏览器启动命令',
-  '--browser-arg <arg> 浏览器启动参数',
-  '--auto-connect 断连时主动打开扩展连接页面',
-  '--no-workspace 关闭工作区隔离，使用共享浏览器目标',
-  '--no-auto-attach 禁用工作区自动占用标签页',
-]
 
 export function isHelpToken(value: string | undefined): boolean {
   return value === '--help' || value === '-h' || value === 'help'
