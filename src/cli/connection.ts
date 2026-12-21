@@ -1,4 +1,11 @@
-import { CommandRequestError, isRecord, type CommandResponse } from './client.js'
+import {
+  classifyCommandConnectionError,
+  COMMAND_EXECUTION_UNKNOWN,
+} from '../core/command-outcome.js'
+import { normalizeErrorEnvelope } from '../core/error-envelope.js'
+import type { CommandResponse } from './client.js'
+
+export { classifyCommandConnectionError }
 
 export interface ConnectionTarget {
   token: string
@@ -40,51 +47,6 @@ export function isServerConnectionError(error: unknown): boolean {
   )
 }
 
-type CommandConnectionFailure = 'not-sent' | 'unknown'
-
-const RESET_CONNECTION_PATTERNS = [
-  'econnreset',
-  'epipe',
-  'socket hang up',
-  'socket closed',
-  'connection closed',
-  'connection terminated',
-  'server closed',
-]
-
-export function classifyCommandConnectionError(error: unknown): CommandConnectionFailure | null {
-  if (!(error instanceof CommandRequestError)) return null
-  if (error.phase === 'response') return 'unknown'
-
-  const messages: string[] = []
-  const codes: string[] = []
-  const seen = new Set<unknown>()
-  let cause: unknown = error.cause
-  while (cause !== undefined && !seen.has(cause)) {
-    seen.add(cause)
-    const causeText = isRecord(cause)
-      ? typeof cause.message === 'string'
-        ? cause.message
-        : ''
-      : cause instanceof Error
-        ? cause.message
-        : typeof cause === 'string'
-          ? cause
-          : ''
-    messages.push(causeText.toLowerCase())
-    if (!isRecord(cause)) break
-    if (typeof cause.code === 'string') codes.push(cause.code.toUpperCase())
-    cause = cause.cause
-  }
-
-  // reset 证据优先；仅无其他 code 冲突的结构化拒绝连接能证明未送达。
-  // 纯文本及 DNS/路由错误均不能排除请求已写入，不能据此自动重放。
-  if (messages.some((message) => RESET_CONNECTION_PATTERNS.some((p) => message.includes(p)))) {
-    return 'unknown'
-  }
-  return codes.length > 0 && codes.every((code) => code === 'ECONNREFUSED') ? 'not-sent' : 'unknown'
-}
-
 /** 不确定执行结果时的稳定报错：不重试，并指明先查命令状态与页面再决定是否重来。 */
 export function buildCommandExecutionUnknownResponse(
   command: string,
@@ -96,14 +58,26 @@ export function buildCommandExecutionUnknownResponse(
     'Inspect the current page first (for example `autobrowser snapshot` or `autobrowser status`), ' +
     'then decide whether running the command again is safe.'
 
-  return {
-    ok: false,
-    error: {
+  const envelope = normalizeErrorEnvelope(
+    {
       message,
-      code: 'COMMAND_EXECUTION_UNKNOWN',
+      code: COMMAND_EXECUTION_UNKNOWN,
       details: { command, originalMessage },
       suggestedAction:
         "Run 'autobrowser command list' (or 'autobrowser command status <id>') to check whether the command is still pending, then 'autobrowser status' and 'autobrowser snapshot' to inspect the browser before retrying. Do not blindly replay side-effecting commands such as click, fill, goto or form submissions.",
+    },
+    { fallbackCode: COMMAND_EXECUTION_UNKNOWN, fillSuggestedAction: false },
+  )
+
+  return {
+    ok: false,
+    error: {
+      message: envelope.message,
+      code: envelope.code,
+      ...(envelope.details !== undefined ? { details: envelope.details } : {}),
+      ...(envelope.suggestedAction !== undefined
+        ? { suggestedAction: envelope.suggestedAction }
+        : {}),
     },
   }
 }

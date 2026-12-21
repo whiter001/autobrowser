@@ -29,7 +29,7 @@ interface RuntimeTransferOptions {
   onResponseReady: (response: Record<string, unknown>) => void
 }
 
-interface RuntimeTransfer {
+export interface RuntimeTransfer {
   /** 查询大响应已持久化的字节偏移 */
   responseUploadOffset: (transferId: string) => ResponseUploadProgress
   /** 写入一段大响应数据，完成后复用普通响应流程 */

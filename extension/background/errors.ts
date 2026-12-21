@@ -1,4 +1,8 @@
-import { errorRetryable } from '../../src/core/tool-error.js'
+import {
+  normalizeErrorEnvelope,
+  readErrorSuggestedAction,
+  type ErrorEnvelope,
+} from '../../src/core/error-envelope.js'
 import type { ErrorWithCode } from './error-types.js'
 
 export interface SerializedCommandError {
@@ -32,6 +36,16 @@ export function unsupportedCommandError(command: string): Error {
   return new Error(`unsupported command: ${command}`)
 }
 
+/** 扩展侧错误封套：与 CLI / relay 共用 core 的字段推导规则。 */
+export function buildCommandErrorEnvelope(error: unknown): ErrorEnvelope {
+  return normalizeErrorEnvelope(error, {
+    fallbackCode: 'EXTENSION_COMMAND_ERROR',
+    fallbackMessage: 'extension command failed',
+    fallbackOnEmptyMessage: true,
+    includeExtensionFields: true,
+  })
+}
+
 /**
  * 把异常转成 {ok:false, error} 形式的命令响应；若错误 details 里带 result
  *（部分成功时留下的结果），一并透出给调用方。
@@ -58,19 +72,24 @@ export function serializeCommandFailure(error: unknown): {
 /**
  * 把任意异常收敛成结构化错误（message/code/suggestion/details），
  * 保证扩展侧的机器可读信息在 CLI 端不丢失。
+ * 封套字段来自 core 的统一构造；这里只按扩展既有协议形状投影：
+ * suggestedAction 仅在错误显式给出时输出，保持旧响应字节不变。
  */
 export function serializeCommandError(error: unknown): SerializedCommandError {
-  const err = error as ErrorWithCode
+  const envelope = buildCommandErrorEnvelope(error)
+  const explicitSuggestedAction = readErrorSuggestedAction(error)
   return {
-    message: err.message || 'extension command failed',
-    code: err.code || 'EXTENSION_COMMAND_ERROR',
-    retryable: err.retryable ?? errorRetryable(err.code || 'EXTENSION_COMMAND_ERROR'),
-    ...(typeof err.details !== 'undefined' ? { details: err.details } : {}),
-    ...(err.suggestedAction ? { suggestedAction: err.suggestedAction } : {}),
-    ...(err.ref ? { ref: err.ref } : {}),
-    ...(typeof err.expectedPageEpoch === 'number'
-      ? { expectedPageEpoch: err.expectedPageEpoch }
+    message: envelope.message,
+    code: envelope.code,
+    retryable: envelope.retryable,
+    ...(typeof envelope.details !== 'undefined' ? { details: envelope.details } : {}),
+    ...(explicitSuggestedAction ? { suggestedAction: explicitSuggestedAction } : {}),
+    ...(envelope.ref ? { ref: envelope.ref } : {}),
+    ...(typeof envelope.expectedPageEpoch === 'number'
+      ? { expectedPageEpoch: envelope.expectedPageEpoch }
       : {}),
-    ...(typeof err.currentPageEpoch === 'number' ? { currentPageEpoch: err.currentPageEpoch } : {}),
+    ...(typeof envelope.currentPageEpoch === 'number'
+      ? { currentPageEpoch: envelope.currentPageEpoch }
+      : {}),
   }
 }

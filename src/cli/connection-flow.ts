@@ -15,7 +15,6 @@ import {
 } from './client.js'
 import {
   buildCommandExecutionUnknownResponse,
-  classifyCommandConnectionError,
   createConnectionRecoveryHints,
   formatConnectionRecoveryMessage,
   isServerConnectionError,
@@ -23,6 +22,8 @@ import {
   type ConnectionRecoveryHints,
   type ConnectionTarget,
 } from './connection.js'
+import { classifyCommandConnectionError } from '../core/command-outcome.js'
+import { normalizeErrorEnvelope, type ErrorEnvelope } from '../core/error-envelope.js'
 import {
   isServerSnapshotStatus,
   normalizeSavedPort,
@@ -57,18 +58,23 @@ interface ConnectionFlow {
   requestCommand: (baseUrl: string, command: string, args?: object) => Promise<CommandResponse>
 }
 
+/** 参数校验失败的统一封套：与 relay/扩展走同一套字段推导。 */
+export function buildInvalidCommandArgsEnvelope(error: unknown): ErrorEnvelope {
+  return normalizeErrorEnvelope(error, {
+    fallbackCode: 'INVALID_COMMAND_ARGS',
+    stringifyNonError: true,
+  })
+}
+
 function createInvalidCommandArgsResponse(error: unknown): CommandResponse {
-  const message = error instanceof Error ? error.message : String(error)
-  const validationError = error as { code?: string; details?: unknown }
+  const envelope = buildInvalidCommandArgsEnvelope(error)
 
   return {
     ok: false,
     error: {
-      message,
-      code: validationError.code || 'INVALID_COMMAND_ARGS',
-      ...(typeof validationError.details !== 'undefined'
-        ? { details: validationError.details }
-        : {}),
+      message: envelope.message,
+      code: envelope.code,
+      ...(envelope.details === undefined ? {} : { details: envelope.details }),
     },
   }
 }

@@ -1,5 +1,5 @@
 import { describeErrorCode } from '../core/error-actions.js'
-import { errorRetryable } from '../core/tool-error.js'
+import { normalizeErrorEnvelope, type ErrorEnvelope } from '../core/error-envelope.js'
 
 /**
  * CLI 解析期错误契约。
@@ -137,6 +137,33 @@ function resolveSuggestedAction(error: CliUsageError, code: string, details: unk
 }
 
 /**
+ * 解析期错误的统一封套：details 里带上命令名，agent 才能知道是哪个命令的参数出了问题。
+ * 封套本身复用 core 的唯一构造入口，这里只补充 CLI 解析期特有的 suggestedAction 策略。
+ */
+export function buildCliErrorEnvelope(
+  error: unknown,
+  options: { command?: string } = {},
+): ErrorEnvelope {
+  const normalized = toCliError(error)
+  const details = mergeDetails(normalized.details, options.command)
+
+  return normalizeErrorEnvelope(
+    {
+      message: normalized.message,
+      code: normalized.code,
+      details,
+      suggestedAction: normalized.suggestedAction,
+    },
+    {
+      fallbackCode: normalized.code,
+      fillSuggestedAction: false,
+      resolveSuggestedAction: ({ code, details: resolvedDetails }) =>
+        resolveSuggestedAction(normalized, code, resolvedDetails),
+    },
+  )
+}
+
+/**
  * 把解析期错误组装成与运行期一致的响应体。
  * details 里带上命令名，agent 才能知道是哪个命令的参数出了问题。
  */
@@ -144,17 +171,16 @@ export function buildCliErrorPayload(
   error: unknown,
   options: { command?: string } = {},
 ): CliErrorPayload {
-  const normalized = toCliError(error)
-  const details = mergeDetails(normalized.details, options.command)
+  const envelope = buildCliErrorEnvelope(error, options)
 
   return {
     ok: false,
     error: {
-      message: normalized.message,
-      code: normalized.code,
-      retryable: errorRetryable(normalized.code),
-      ...(details === undefined ? {} : { details }),
-      suggestedAction: resolveSuggestedAction(normalized, normalized.code, details),
+      message: envelope.message,
+      code: envelope.code,
+      retryable: envelope.retryable,
+      ...(envelope.details === undefined ? {} : { details: envelope.details }),
+      suggestedAction: envelope.suggestedAction ?? FALLBACK_ACTION,
     },
   }
 }

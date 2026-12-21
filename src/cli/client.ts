@@ -1,3 +1,7 @@
+import { classifyCommandOutcomeByCode, CommandRequestError } from '../core/command-outcome.js'
+
+export { CommandRequestError }
+
 export interface CommandResponse {
   ok: boolean
   result?: unknown
@@ -13,16 +17,6 @@ export interface CommandResponse {
 
 interface RequestCommandOptions {
   token?: string | null | undefined
-}
-
-export class CommandRequestError extends Error {
-  readonly phase: 'fetch' | 'response'
-
-  constructor(phase: 'fetch' | 'response', cause: unknown) {
-    super(cause instanceof Error ? cause.message : String(cause), { cause })
-    this.phase = phase
-    this.name = 'CommandRequestError'
-  }
 }
 
 export function shouldOpenInNewTab(payload: CommandResponse): boolean {
@@ -45,7 +39,10 @@ export function shouldTriggerAutoConnect(payload: CommandResponse): boolean {
 
   const code = String(payload.error?.code || '')
   const message = String(payload.error?.message || '').toLowerCase()
-  return code === 'EXTENSION_DISCONNECTED' || message.includes('no extension is connected')
+  return (
+    classifyCommandOutcomeByCode(code) === 'not-sent' ||
+    message.includes('no extension is connected')
+  )
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

@@ -24,7 +24,7 @@ interface ExtensionConnectionOptions {
   onConnectionChanged: () => void
 }
 
-interface ExtensionConnection {
+export interface ExtensionConnection {
   /** 关联一个新的扩展连接，并接管旧连接 */
   attach: (socket: Bun.ServerWebSocket<ExtensionMetadata>, meta?: ExtensionMetadata) => void
   /** 断开扩展连接；传入 socket 时仅当它是当前连接才断开（防重连竞态） */

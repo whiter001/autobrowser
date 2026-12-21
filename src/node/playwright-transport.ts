@@ -22,10 +22,16 @@ interface CdpMessage {
   params?: unknown
 }
 
+export interface PlaywrightTransportHub {
+  create: (runId: string) => PlaywrightRunTransport
+  handleMessage: (message: CdpMessage) => boolean
+  rejectAll: (reason: string) => void
+}
+
 /** 复用扩展主 WebSocket 承载 CDP，不另开一条无鉴权的扩展控制通道。 */
 export function createPlaywrightTransportHub(
   getSocket: () => Bun.ServerWebSocket<ExtensionMetadata> | null,
-) {
+): PlaywrightTransportHub {
   const pending = new Map<string, PendingCdpRequest>()
   const eventListeners = new Map<
     string,
