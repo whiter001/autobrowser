@@ -13,6 +13,7 @@ import { getPageEpoch } from './targeting.js'
 import { createUploadResponseSender } from './response-upload.js'
 import type { createPlaywrightCdpBridge } from './playwright-cdp.js'
 import { createDebuggerEventBridge, type NetworkDomain } from './connection-debugger-events.js'
+import type { Lazy } from './lazy.js'
 import { createConnectionDiagnostics } from './connection-diagnostics.js'
 import { createConnectionHeartbeat } from './connection-heartbeat.js'
 import { createConnectionChromeListeners } from './connection-listeners.js'
@@ -20,18 +21,18 @@ import { getPersistenceTracker } from './state-persistence.js'
 
 interface ConnectionRuntimeDependencies {
   state: ExtensionState
-  network: NetworkDomain
+  network: Lazy<NetworkDomain>
   /** 文件上传登记回执的处理入口 */
   fileUploads?: {
     confirm: (transferId: string, ok: boolean, message?: string) => void
     dispose: () => void
   }
-  tracing?: {
+  tracing?: Lazy<{
     handleEvent: (source: { tabId?: number }, method: string, params: unknown) => void
     handleDetach: (tabId: number) => void
-  }
-  video?: { handleDetach: (tabId: number) => void }
-  playwrightCdp?: ReturnType<typeof createPlaywrightCdpBridge>
+  }>
+  video?: Lazy<{ handleDetach: (tabId: number) => void }>
+  playwrightCdp?: Lazy<ReturnType<typeof createPlaywrightCdpBridge>>
   listTabs: () => Promise<TabSummary[]>
   handleCommand: (message: CommandMessage) => Promise<unknown>
   cancelCommand?: (id: string, reason?: string) => boolean | Promise<boolean>
@@ -311,7 +312,7 @@ export function createConnectionRuntime({
         }
 
         if (message?.type === 'cdp.control' || message?.type === 'cdp.command') {
-          await playwrightCdp?.handleMessage(socket, message)
+          if (playwrightCdp) await playwrightCdp().handleMessage(socket, message)
           return
         }
 
@@ -417,7 +418,7 @@ export function createConnectionRuntime({
 
         // 断线后未完成的文件上传登记必须失效，否则扩展会一直等 relay 的回执
         fileUploads?.dispose()
-        playwrightCdp?.clear()
+        if (playwrightCdp?.isInitialized()) playwrightCdp().clear()
         clearHeartbeatTimers()
         state.connection.socket = null
         state.connection.connecting = false

@@ -1,6 +1,7 @@
 import type { DialogState, ExtensionState, SendDebuggerCommand } from './types.js'
 import { getPageEpoch } from './targeting.js'
 import type { createPlaywrightCdpBridge } from './playwright-cdp.js'
+import type { Lazy } from './lazy.js'
 
 export interface NetworkDomain {
   handleRequestPaused: (tabId: number, params: unknown) => Promise<void>
@@ -9,15 +10,17 @@ export interface NetworkDomain {
 
 export interface DebuggerEventBridgeDependencies {
   state: ExtensionState
-  network: NetworkDomain
+  network: Lazy<NetworkDomain>
+  /** 未构造 tracing 说明没有进行中的录制，事件直接跳过，不为每条 CDP 事件构造域。 */
   tracing?:
-    | {
+    | Lazy<{
         handleEvent: (source: { tabId?: number }, method: string, params: unknown) => void
         handleDetach: (tabId: number) => void
-      }
+      }>
     | undefined
-  video?: { handleDetach: (tabId: number) => void } | undefined
-  playwrightCdp?: ReturnType<typeof createPlaywrightCdpBridge> | undefined
+  video?: Lazy<{ handleDetach: (tabId: number) => void }> | undefined
+  /** 未构造桥接说明没有 Playwright run，debugger 事件无需转交。 */
+  playwrightCdp?: Lazy<ReturnType<typeof createPlaywrightCdpBridge>> | undefined
   sendDebuggerCommand: SendDebuggerCommand
   handlePageNavigation: (tabId: number) => void
   handleDebuggerDetach: (tabId: number) => void
@@ -74,7 +77,7 @@ export function createDebuggerEventBridge({
 }: DebuggerEventBridgeDependencies): { setupDebuggerEventListeners: () => void } {
   function setupDebuggerEventListeners() {
     chrome.debugger.onEvent.addListener((source, method, params) => {
-      tracing?.handleEvent(source, method, params)
+      if (tracing?.isInitialized()) tracing().handleEvent(source, method, params)
       const navigationParams = params as {
         frame?: { parentId?: string | null }
       }
@@ -237,10 +240,15 @@ export function createDebuggerEventBridge({
       if (method === 'Fetch.requestPaused') {
         const tabId = typeof source?.tabId === 'number' ? source.tabId : null
         // 只有 start 完成 Fetch.disable 接管后（ownsFetch）才交给 Playwright；start 等待在途命令期间仍由扩展放行
-        if (tabId !== null && !playwrightCdp?.ownsFetch(tabId)) {
-          void network.handleRequestPaused(tabId, params).catch((error) => {
-            console.error('failed to handle paused network request', error)
-          })
+        if (
+          tabId !== null &&
+          !(playwrightCdp?.isInitialized() && playwrightCdp().ownsFetch(tabId))
+        ) {
+          void network()
+            .handleRequestPaused(tabId, params)
+            .catch((error) => {
+              console.error('failed to handle paused network request', error)
+            })
         }
       }
 
@@ -250,12 +258,16 @@ export function createDebuggerEventBridge({
         method === 'Network.loadingFinished' ||
         method === 'Network.loadingFailed'
       ) {
-        void network.handleEvent(source, method, params).catch((error) => {
-          console.error('failed to record network event', error)
-        })
+        void network()
+          .handleEvent(source, method, params)
+          .catch((error) => {
+            console.error('failed to record network event', error)
+          })
       }
 
-      playwrightCdp?.handleDebuggerEvent(source, method, params)
+      if (playwrightCdp?.isInitialized()) {
+        playwrightCdp().handleDebuggerEvent(source, method, params)
+      }
     })
 
     chrome.debugger.onDetach?.addListener((source) => {
@@ -263,9 +275,9 @@ export function createDebuggerEventBridge({
         return
       }
 
-      tracing?.handleDetach(source.tabId)
-      video?.handleDetach(source.tabId)
-      playwrightCdp?.handleDebuggerDetach(source)
+      if (tracing?.isInitialized()) tracing().handleDetach(source.tabId)
+      if (video?.isInitialized()) video().handleDetach(source.tabId)
+      if (playwrightCdp?.isInitialized()) playwrightCdp().handleDebuggerDetach(source)
       handleDebuggerDetach(source.tabId)
     })
   }

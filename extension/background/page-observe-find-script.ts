@@ -1,6 +1,6 @@
 import { AGENT_ELEMENT_REF_ATTRIBUTE } from '../../src/core/agent-selectors.js'
 import { ANT_TREE_NODE_SELECTOR } from './page-observe-helpers.js'
-import { PAGE_CONTEXT_HELPERS_SOURCE, PAGE_ROLE_NAME_HELPER_SOURCE } from './page-script-sources.js'
+import { getPageContextHelpersSource, getPageRoleNameHelperSource } from './page-script-sources.js'
 
 export interface SemanticFindExpressionParams {
   pageEpoch: number
@@ -32,9 +32,9 @@ export function buildSemanticFindExpression(params: SemanticFindExpressionParams
         // 可点击判定与候选列表必须同时包含 TreeSelect 节点，否则 role/name 命中了却退回到普通文本节点
         const actionableSelector = 'a[href],button,input:not([type="hidden"]),textarea,select,summary,[role],[tabindex]:not([tabindex="-1"]),' + antTreeNodeSelector;
 
-${PAGE_CONTEXT_HELPERS_SOURCE}
+${getPageContextHelpersSource()}
 
-${PAGE_ROLE_NAME_HELPER_SOURCE}
+${getPageRoleNameHelperSource()}
 
         const shadowTraversal = deepCollectElementsWithStats(document);
         const deepElements = shadowTraversal.elements;

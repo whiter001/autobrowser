@@ -1,3 +1,4 @@
+import { lazyValue } from '../extension/background/lazy.js'
 import { describe, expect, test } from 'bun:test'
 import { createPlaywrightCdpBridge } from '../extension/background/playwright-cdp.js'
 import { createDebuggerEventBridge } from '../extension/background/connection-debugger-events.js'
@@ -351,12 +352,12 @@ describe('Fetch.requestPaused ownership during run start and active bridge', () 
     try {
       createDebuggerEventBridge({
         state,
-        network: {
+        network: lazyValue({
           handleRequestPaused: network.handleRequestPaused,
           handleEvent: network.handleEvent,
-        },
+        }),
         sendDebuggerCommand: recordSend as SendDebuggerCommand,
-        playwrightCdp: bridge,
+        playwrightCdp: lazyValue(bridge),
         handlePageNavigation: () => {},
         handleDebuggerDetach: () => {},
       }).setupDebuggerEventListeners()

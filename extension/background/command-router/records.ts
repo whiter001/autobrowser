@@ -1,10 +1,11 @@
 import type { CommandQueue } from '../command-queue.js'
 import type { VideoDomain } from '../command-domains.js'
+import type { Lazy } from '../lazy.js'
 import type { ExtensionState } from '../types.js'
 
 export interface ActionRecordInput {
   state: ExtensionState
-  video: VideoDomain
+  video: Lazy<VideoDomain>
   command: string
   request: { id?: string } | undefined
   tabId: number | null
@@ -21,7 +22,10 @@ export interface ActionRecordInput {
  */
 export function recordAction(input: ActionRecordInput): void {
   const { state, video, command, request, tabId, frame, selector, startedAt, ok, error } = input
-  if (tabId !== null) void video.handleAction(command, tabId, frame, selector, ok).catch(() => {})
+  if (tabId !== null)
+    void video()
+      .handleAction(command, tabId, frame, selector, ok)
+      .catch(() => {})
   state.session.actionLog.push({
     id: request?.id || null,
     command,

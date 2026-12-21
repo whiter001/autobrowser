@@ -1,4 +1,4 @@
-import { PAGE_CONTEXT_HELPERS_SOURCE } from './page-script-sources.js'
+import { getPageContextHelpersSource } from './page-script-sources.js'
 import { sleep } from './timers.js'
 import type {
   EvaluateInTabContext,
@@ -74,7 +74,7 @@ export interface PageInputContext {
  */
 export function buildScopedPageExpression(expression: string): string {
   // 表达式末尾可能是行注释，闭合花括号必须另起一行
-  return `{\n${PAGE_CONTEXT_HELPERS_SOURCE}\n${expression}\n}`
+  return `{\n${getPageContextHelpersSource()}\n${expression}\n}`
 }
 
 /**

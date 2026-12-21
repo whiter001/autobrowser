@@ -4,7 +4,7 @@
  * 页面内 DOM helper 定义在 media-dom-helpers.ts，由构建期编译后从这里注入模板。
  */
 
-import { MEDIA_DOM_HELPERS_SOURCE } from './page-script-sources.js'
+import { getMediaDomHelpersSource } from './page-script-sources.js'
 
 export {
   mediaCollectBackgroundElements,
@@ -60,7 +60,7 @@ export function buildMediaPlayProbeScript(options: {
       : MEDIA_PLAY_START_TIMEOUT_MS
   return `/* ${MEDIA_PLAY_PROBE_MARKER} */
 (async () => {
-${MEDIA_DOM_HELPERS_SOURCE}
+${getMediaDomHelpersSource()}
 
   const scope = mediaResolveScope(document, ${JSON.stringify(options.selector)});
   const targets = mediaProbeTargets(document, window, scope.roots, scope.scope.mode);
@@ -156,7 +156,7 @@ export function buildMediaCollectScript(options: {
   includeBackground: boolean
 }): string {
   return `(() => {
-${MEDIA_DOM_HELPERS_SOURCE}
+${getMediaDomHelpersSource()}
 
   const scope = mediaResolveScope(document, ${JSON.stringify(options.selector)});
   const roots = scope.roots;

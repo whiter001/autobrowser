@@ -1,6 +1,7 @@
 import { toTextValue } from '../../src/core/text.js'
 import { RELAY_PORT_STORAGE_KEY, STORAGE_KEY, normalizeRelayPort } from '../shared.js'
 import type { createPlaywrightCdpBridge } from './playwright-cdp.js'
+import type { Lazy } from './lazy.js'
 import type { ExtensionState } from './types.js'
 
 // Chrome 允许的最小周期就是 0.5 分钟；用它做 MV3 service worker 的保活唤醒
@@ -9,7 +10,7 @@ const KEEPALIVE_ALARM_PERIOD_MINUTES = 0.5
 
 export interface ConnectionChromeListenerDependencies {
   state: ExtensionState
-  playwrightCdp?: ReturnType<typeof createPlaywrightCdpBridge> | undefined
+  playwrightCdp?: Lazy<ReturnType<typeof createPlaywrightCdpBridge>> | undefined
   clearTabRuntimeState: (tabId: number) => void
   detachDebugger: (tabId: number) => Promise<void>
   getDialogStatus: () => Record<string, unknown>
@@ -95,7 +96,7 @@ export function createConnectionChromeListeners({
     })
 
     chrome.tabs.onRemoved.addListener((tabId) => {
-      playwrightCdp?.handleTabRemoved(tabId)
+      if (playwrightCdp?.isInitialized()) playwrightCdp().handleTabRemoved(tabId)
       clearTabRuntimeState(tabId)
       detachDebugger(tabId).catch(() => {})
     })

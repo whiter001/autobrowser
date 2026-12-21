@@ -1,3 +1,4 @@
+import { lazyValue } from '../extension/background/lazy.js'
 import { describe, expect, test } from 'bun:test'
 import { createConnectionRuntime } from '../extension/background/connection.js'
 import { createSessionDomain } from '../extension/background/session.js'
@@ -344,10 +345,10 @@ function createConnectionHarness(): ConnectionHarness {
     state,
     handleDebuggerDetach: (tabId) => state.targeting.attachedTabs.delete(tabId),
     handlePageNavigation: (tabId) => invalidatePageRefs(state, tabId),
-    network: {
+    network: lazyValue({
       handleRequestPaused: async () => {},
       handleEvent: async () => {},
-    },
+    }),
     listTabs: async () => [],
     handleCommand: async () => ({ ok: true }),
     sendDebuggerCommand: async <TResult = unknown>(

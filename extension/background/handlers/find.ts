@@ -4,12 +4,13 @@ import { getProtocolActionValues } from '../../../src/core/command-spec/protocol
 import { readNumberArg, readStringArg } from '../command-router-context.js'
 import type { CommandExecutionContext } from '../command-queue.js'
 import type { PageInputDomain, PageObserveDomain } from '../command-domains.js'
+import type { Lazy } from '../lazy.js'
 import type { FindSemanticTargetOptions } from '../page-observe.js'
 import type { CommandArgs, FrameSelector, TabInput } from '../types.js'
 
 interface FindCommandDependencies {
-  pageInput: PageInputDomain
-  pageObserve: PageObserveDomain
+  pageInput: Lazy<PageInputDomain>
+  pageObserve: Lazy<PageObserveDomain>
 }
 
 /**
@@ -50,7 +51,7 @@ export function createFindCommandHandler({ pageInput, pageObserve }: FindCommand
       ...(position ? { position } : {}),
       ...(candidatesCount > 0 ? { candidates: candidatesCount } : {}),
     }
-    const result = await pageObserve.findSemanticTarget(tabId, findOptions, frameSelector)
+    const result = await pageObserve().findSemanticTarget(tabId, findOptions, frameSelector)
     context?.throwIfCancelled()
     if (findOptions.candidates && Array.isArray(result.candidates)) return result
     if (action === 'locate' && result.empty === true) return result
@@ -69,21 +70,21 @@ export function createFindCommandHandler({ pageInput, pageObserve }: FindCommand
       return {
         ...result,
         action,
-        result: await pageInput.clickSelector(tabId, ref, frameSelector, undefined, context),
+        result: await pageInput().clickSelector(tabId, ref, frameSelector, undefined, context),
       }
     }
     if (action === 'fill') {
       return {
         ...result,
         action,
-        result: await pageInput.fillSelector(tabId, ref, actionValue, frameSelector, context),
+        result: await pageInput().fillSelector(tabId, ref, actionValue, frameSelector, context),
       }
     }
     if (action === 'type') {
       return {
         ...result,
         action,
-        result: await pageInput.typeIntoSelector(
+        result: await pageInput().typeIntoSelector(
           tabId,
           ref,
           actionValue,
@@ -97,25 +98,25 @@ export function createFindCommandHandler({ pageInput, pageObserve }: FindCommand
       return {
         ...result,
         action,
-        result: await pageInput.hoverElement(tabId, ref, frameSelector, context),
+        result: await pageInput().hoverElement(tabId, ref, frameSelector, context),
       }
     }
     if (action === 'focus') {
       return {
         ...result,
         action,
-        result: await pageInput.focusElement(tabId, ref, frameSelector, context),
+        result: await pageInput().focusElement(tabId, ref, frameSelector, context),
       }
     }
     if (action === 'check' || action === 'uncheck') {
       return {
         ...result,
         action,
-        result: await pageInput.checkElement(tabId, ref, action === 'check', frameSelector),
+        result: await pageInput().checkElement(tabId, ref, action === 'check', frameSelector),
       }
     }
     if (action === 'text') {
-      const textResult = await pageInput.getAttribute(tabId, ref, 'text', frameSelector)
+      const textResult = await pageInput().getAttribute(tabId, ref, 'text', frameSelector)
       return { ...result, action, result: { found: true, value: textResult.value } }
     }
     throw createToolError('INVALID_COMMAND_ARGS', `unsupported find action: ${action}`)

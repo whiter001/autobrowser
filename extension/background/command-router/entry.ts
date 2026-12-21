@@ -35,6 +35,7 @@ import type {
   VideoDomain,
 } from '../command-domains.js'
 import type { CommandArgs, CommandMessage, FrameSelector, TabInput, TabSummary } from '../types.js'
+import { createLazy, type Lazy } from '../lazy.js'
 import { createCommandGuards } from './guards.js'
 import { createPageCommandTracker } from './page-command-tracker.js'
 import { planCommandQueue, resolveBatchQueueKey } from './queue.js'
@@ -54,12 +55,16 @@ import {
   resolveWorkspaceTargetTabId,
 } from './targets.js'
 
+/**
+ * 路由自身需要的领域访问器；继承 CommandDomainDependencies 的 Lazy 领域依赖。
+ * 建立路由器与处理器注册表时不调用任何访问器，避免为了注册命令而构造全部域。
+ */
 interface CommandRouterDependencies extends CommandDomainDependencies {
-  extensionControl: ExtensionControlDomain
-  session: SessionDomain
-  network: NetworkDomain
-  tracing: TracingDomain
-  video: VideoDomain
+  extensionControl: Lazy<ExtensionControlDomain>
+  session: Lazy<SessionDomain>
+  network: Lazy<NetworkDomain>
+  tracing: Lazy<TracingDomain>
+  video: Lazy<VideoDomain>
   listTabs: () => Promise<TabSummary[]>
   createTab?: (url: string) => Promise<chrome.tabs.Tab | undefined>
   commandQueueStorage?: CommandQueueStorage
@@ -129,29 +134,54 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
   const resultContext = createCommandResultContext({ state, pageObserve, getTargetTab })
   const workspaceManager = createWorkspaceManager({ state, getTargetTab, createTab, listTabs })
   const { handleBatchCommand } = createBatchCommandHandler(executeCommand)
-  const { handleDiagnosticsCommand } = createDiagnosticsCommandHandler({
-    state,
-    tracing,
-    video,
-    commandQueue,
-    listTabs,
-  })
-  const { handleNetworkCommand } = createNetworkCommandHandler({ state, network })
-  const { handleBookmarksCommand } = createBookmarksCommandHandler({ bookmarks })
-  const { handleReadingListCommand } = createReadingListCommandHandler({ readingList })
-  const { handleDownloadsCommand } = createDownloadsCommandHandler({ downloads })
-  const { handleSessionCommand } = createSessionCommandHandler({ state, session })
-  const { handleTabsCommand } = createTabsCommandHandler({
-    state,
-    extensionControl,
-    listTabs,
-    getTargetTab,
-    createTab,
-    workspaceManager,
-    commandQueue,
-    cancelTrackedCommand: commandQueue.cancel,
-    resolveCommandQueueKey: (tabTarget: TabInput) => resolveCommandQueueKey(state, tabTarget),
-  })
+  // 各命令组处理器在第一次执行到该组命令时才构造：注册表建立阶段只登记按需访问器，
+  // 因而 status 这类只命中 tabs 组的命令不会构造网络/会话/诊断等其它域。
+  const handleDiagnosticsCommand = createLazy(
+    'handler.diagnostics',
+    () =>
+      createDiagnosticsCommandHandler({
+        state,
+        tracing,
+        video,
+        commandQueue,
+        listTabs,
+      }).handleDiagnosticsCommand,
+  )
+  const handleNetworkCommand = createLazy(
+    'handler.network',
+    () => createNetworkCommandHandler({ state, network: network() }).handleNetworkCommand,
+  )
+  const handleBookmarksCommand = createLazy(
+    'handler.bookmarks',
+    () => createBookmarksCommandHandler({ bookmarks: bookmarks() }).handleBookmarksCommand,
+  )
+  const handleReadingListCommand = createLazy(
+    'handler.readingList',
+    () => createReadingListCommandHandler({ readingList: readingList() }).handleReadingListCommand,
+  )
+  const handleDownloadsCommand = createLazy(
+    'handler.downloads',
+    () => createDownloadsCommandHandler({ downloads: downloads() }).handleDownloadsCommand,
+  )
+  const handleSessionCommand = createLazy(
+    'handler.session',
+    () => createSessionCommandHandler({ state, session: session() }).handleSessionCommand,
+  )
+  const handleTabsCommand = createLazy(
+    'handler.tabs',
+    () =>
+      createTabsCommandHandler({
+        state,
+        extensionControl,
+        listTabs,
+        getTargetTab,
+        createTab,
+        workspaceManager,
+        commandQueue,
+        cancelTrackedCommand: commandQueue.cancel,
+        resolveCommandQueueKey: (tabTarget: TabInput) => resolveCommandQueueKey(state, tabTarget),
+      }).handleTabsCommand,
+  )
   // 领域依赖整体透传，避免在路由与处理器之间逐个字段重列；handlers 只读取自己声明的字段。
   const commandHandlers = createCommandHandlers({
     ...dependencies,

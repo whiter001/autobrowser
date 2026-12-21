@@ -12,6 +12,7 @@ import type { createSessionDomain } from './session.js'
 import type { createTracingDomain } from './tracing.js'
 import type { createVideoDomain } from './video.js'
 import type { createWebMcpDomain } from './webmcp.js'
+import type { Lazy } from './lazy.js'
 
 export type PageInputDomain = ReturnType<typeof createPageInputDomain>
 export type PageObserveDomain = ReturnType<typeof createPageObserveDomain>
@@ -27,18 +28,23 @@ export type WebMcpDomain = ReturnType<typeof createWebMcpDomain>
 export type BookmarksDomain = ReturnType<typeof createBookmarksDomain>
 export type ReadingListDomain = ReturnType<typeof createReadingListDomain>
 
-/** 命令路由与命令处理器共用的领域依赖；两边只在此基础上追加各自独有的字段。 */
+/**
+ * 命令路由与命令处理器共用的领域依赖；两边只在此基础上追加各自独有的字段。
+ *
+ * 领域统一由 Lazy 访问器注入：建立路由/注册表只捕获访问器，不触发任何域的构造；
+ * 只有真正执行到某个命令、走到需要该域的分支时才调用访问器构造实例。
+ */
 export interface CommandDomainDependencies {
   state: ExtensionState
-  pageInput: PageInputDomain
-  pageObserve: PageObserveDomain
-  webmcp: WebMcpDomain
-  downloads: DownloadsDomain
-  fileTransfer: FileTransferDomain
-  mediaDomain: MediaDomain
-  initScripts: InitScriptDomain
-  bookmarks: BookmarksDomain
-  readingList: ReadingListDomain
+  pageInput: Lazy<PageInputDomain>
+  pageObserve: Lazy<PageObserveDomain>
+  webmcp: Lazy<WebMcpDomain>
+  downloads: Lazy<DownloadsDomain>
+  fileTransfer: Lazy<FileTransferDomain>
+  mediaDomain: Lazy<MediaDomain>
+  initScripts: Lazy<InitScriptDomain>
+  bookmarks: Lazy<BookmarksDomain>
+  readingList: Lazy<ReadingListDomain>
   getTargetTab: GetTargetTab
   sendDebuggerCommand: SendDebuggerCommand
 }

@@ -1,3 +1,4 @@
+import { lazyValue } from '../extension/background/lazy.js'
 import { describe, expect, test } from 'bun:test'
 import { createConnectionRuntime } from '../extension/background/connection.js'
 import { createExtensionState } from '../extension/background/state.js'
@@ -131,7 +132,7 @@ describe('connection runtime', () => {
         state,
         handleDebuggerDetach: (tabId) => state.targeting.attachedTabs.delete(tabId),
         handlePageNavigation: (tabId) => invalidatePageRefs(state, tabId),
-        network: { handleRequestPaused: async () => {}, handleEvent: async () => {} },
+        network: lazyValue({ handleRequestPaused: async () => {}, handleEvent: async () => {} }),
         listTabs: async () => [],
         handleCommand: async (message) => {
           if (message.command === 'eval') return result
@@ -283,10 +284,10 @@ describe('connection runtime', () => {
         state,
         handleDebuggerDetach: (tabId) => state.targeting.attachedTabs.delete(tabId),
         handlePageNavigation: (tabId) => invalidatePageRefs(state, tabId),
-        network: {
+        network: lazyValue({
           handleRequestPaused: async () => {},
           handleEvent: async () => {},
-        },
+        }),
         listTabs: async () => tabs,
         handleCommand: async () => ({ ok: true }),
         sendDebuggerCommand,
@@ -440,10 +441,10 @@ describe('connection runtime', () => {
         state,
         handleDebuggerDetach: (tabId) => state.targeting.attachedTabs.delete(tabId),
         handlePageNavigation: (tabId) => invalidatePageRefs(state, tabId),
-        network: {
+        network: lazyValue({
           handleRequestPaused: async () => {},
           handleEvent: async () => {},
-        },
+        }),
         listTabs: async () => [],
         handleCommand: async () => ({ ok: true }),
         sendDebuggerCommand: async <TResult = unknown>() => undefined as TResult,

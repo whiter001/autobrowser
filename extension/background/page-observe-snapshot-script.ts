@@ -1,5 +1,5 @@
 import { ANT_TREE_NODE_SELECTOR } from './page-observe-helpers.js'
-import { PAGE_CONTEXT_HELPERS_SOURCE, PAGE_ROLE_NAME_HELPER_SOURCE } from './page-script-sources.js'
+import { getPageContextHelpersSource, getPageRoleNameHelperSource } from './page-script-sources.js'
 
 export interface SnapshotExpressionParams {
   refAttribute: string
@@ -28,9 +28,9 @@ export function buildSnapshotExpression(params: SnapshotExpressionParams): strin
         const antTreeNodeSelector = ${JSON.stringify(ANT_TREE_NODE_SELECTOR)};
         const previousSignatures = ${JSON.stringify(params.previousSignatures)};
 
-${PAGE_CONTEXT_HELPERS_SOURCE}
+${getPageContextHelpersSource()}
 
-${PAGE_ROLE_NAME_HELPER_SOURCE}
+${getPageRoleNameHelperSource()}
 
         // 隐藏或冻结标签页可能不再执行宏任务，等待 timer 会让 CDP awaitPromise 永久挂起。
         const yieldToBrowser = () => document.hidden

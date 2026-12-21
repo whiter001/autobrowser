@@ -1,6 +1,6 @@
 import { parseSearchQueryRegex } from '../../src/core/search.js'
 import type { SearchPageTextResult } from './page-search-match-helper.js'
-import { SEARCH_TEXT_MATCH_HELPERS_SOURCE } from './page-script-sources.js'
+import { getSearchTextMatchHelpersSource } from './page-script-sources.js'
 export { computeSearchPageTextMatches } from './page-search-match-helper.js'
 export type {
   SearchMatchLine,
@@ -92,7 +92,7 @@ export function createSearchFeature({
         const lineMax = ${SEARCH_LINE_MAX_LENGTH};
         const readyState = document.readyState;
         const rawText = document.body?.innerText ?? '';
-${SEARCH_TEXT_MATCH_HELPERS_SOURCE}
+${getSearchTextMatchHelpersSource()}
         return computeSearchPageTextMatches(rawText, query, pattern, regexFlags,
           context, limit, lineMax, readyState, ${startLine},
           ${options.responseFormat === 'detailed' ? 100_000 : 32_768},

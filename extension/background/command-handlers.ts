@@ -13,6 +13,8 @@ import {
   readStringArrayArg,
 } from './command-router-context.js'
 import type { CommandDomainDependencies } from './command-domains.js'
+import type { Lazy } from './lazy.js'
+import { createLazy } from './lazy.js'
 import type { CommandArgs, FrameSelector } from './types.js'
 import { readFillFormFields } from './handlers/args.js'
 import { createFindCommandHandler } from './handlers/find.js'
@@ -37,13 +39,13 @@ type CommandHandler = (input: CommandHandlerInput) => Promise<unknown>
 type ScopeHandler = (scope: CommandRunScope) => Promise<unknown>
 
 interface CommandHandlerDependencies extends CommandDomainDependencies {
-  handleTabsCommand: ScopeHandler
-  handleDiagnosticsCommand: ScopeHandler
-  handleNetworkCommand: ScopeHandler
-  handleSessionCommand: ScopeHandler
-  handleBookmarksCommand: ScopeHandler
-  handleReadingListCommand: ScopeHandler
-  handleDownloadsCommand: ScopeHandler
+  handleTabsCommand: Lazy<ScopeHandler>
+  handleDiagnosticsCommand: Lazy<ScopeHandler>
+  handleNetworkCommand: Lazy<ScopeHandler>
+  handleSessionCommand: Lazy<ScopeHandler>
+  handleBookmarksCommand: Lazy<ScopeHandler>
+  handleReadingListCommand: Lazy<ScopeHandler>
+  handleDownloadsCommand: Lazy<ScopeHandler>
   handleBatchCommand: (
     args: CommandArgs,
     context?: CommandExecutionContext,
@@ -51,51 +53,79 @@ interface CommandHandlerDependencies extends CommandDomainDependencies {
   ) => Promise<unknown>
 }
 
-/** 业务命令注册表；目标固定、队列、meta 和日志由调用方的统一管线负责。 */
-export function createCommandHandlers({
-  state,
-  pageInput,
-  pageObserve,
-  webmcp,
-  fileTransfer,
-  mediaDomain,
-  initScripts,
-  getTargetTab,
-  sendDebuggerCommand,
-  handleTabsCommand,
-  handleDiagnosticsCommand,
-  handleNetworkCommand,
-  handleSessionCommand,
-  handleBookmarksCommand,
-  handleReadingListCommand,
-  handleDownloadsCommand,
-  handleBatchCommand,
-}: CommandHandlerDependencies) {
+/**
+ * 业务命令注册表；目标固定、队列、meta 和日志由调用方的统一管线负责。
+ *
+ * 注册阶段只登记「命令 → 何时取哪组处理器」，处理器与其领域依赖都在第一次执行到
+ * 对应命令时才构造；这样建立注册表（以及只跑 status/tab.list 等控制面命令）不会
+ * 触发无关域的初始化。
+ */
+export function createCommandHandlers(dependencies: CommandHandlerDependencies) {
   const handlers = new Map<string, CommandHandler>()
   const register = (commands: readonly string[], handler: CommandHandler) => {
     for (const command of commands) handlers.set(command, handler)
   }
 
-  // 内嵌业务逻辑已按领域拆到 ./handlers/；这里只做依赖注入与命令注册
-  const handleFindCommand = createFindCommandHandler({ pageInput, pageObserve })
-  const handleWait = createWaitHandler({ pageObserve })
-  const { closeTabs, createWindow } = createTabLifecycleHandlers({ state, getTargetTab })
-  const { handleNavigate, handleReload } = createNavigationCommandHandlers({
+  const {
+    state,
     pageInput,
     pageObserve,
-    wait: handleWait,
-  })
-  const handleMediaCommand = createMediaCommandHandler({ state, mediaDomain, wait: handleWait })
-  const handleScriptCommand = createScriptCommandHandler({ initScripts, getTargetTab })
-  const handleWebMcpCommand = createWebMcpCommandHandler({ webmcp })
-  const handleKeyboardCommand = createKeyboardCommandHandler({ pageInput })
-  const handleEvalCommand = createEvalCommandHandler({ pageInput })
-  const { handleSnapshot, handleFeed, handleSearch, handleReadPage, handleScreenshot } =
-    createObserveCommandHandlers({ pageObserve })
+    webmcp,
+    fileTransfer,
+    mediaDomain,
+    initScripts,
+    getTargetTab,
+    sendDebuggerCommand,
+    handleTabsCommand,
+    handleDiagnosticsCommand,
+    handleNetworkCommand,
+    handleSessionCommand,
+    handleBookmarksCommand,
+    handleReadingListCommand,
+    handleDownloadsCommand,
+    handleBatchCommand,
+  } = dependencies
 
-  register(['extension', 'status'], async ({ scope }) => await handleTabsCommand(scope))
+  // 内嵌业务逻辑已按领域拆到 ./handlers/；这里只做依赖注入与命令注册。
+  // 每个处理器组都是显式惰性单例：首次执行到该组命令时才解析所需领域并构造处理器。
+  const findHandler = createLazy('handler.find', () =>
+    createFindCommandHandler({ pageInput, pageObserve }),
+  )
+  const waitHandler = createLazy('handler.wait', () =>
+    createWaitHandler({ pageObserve: pageObserve() }),
+  )
+  const tabLifecycle = createLazy('handler.tab-lifecycle', () =>
+    createTabLifecycleHandlers({ state, getTargetTab }),
+  )
+  const navigationHandlers = createLazy('handler.navigation', () =>
+    createNavigationCommandHandlers({
+      pageInput: pageInput(),
+      pageObserve: pageObserve(),
+      wait: waitHandler(),
+    }),
+  )
+  const mediaHandler = createLazy('handler.media', () =>
+    createMediaCommandHandler({ state, mediaDomain: mediaDomain(), wait: waitHandler() }),
+  )
+  const scriptHandler = createLazy('handler.script', () =>
+    createScriptCommandHandler({ initScripts: initScripts(), getTargetTab }),
+  )
+  const webmcpHandler = createLazy('handler.webmcp', () =>
+    createWebMcpCommandHandler({ webmcp: webmcp() }),
+  )
+  const keyboardHandler = createLazy('handler.keyboard', () =>
+    createKeyboardCommandHandler({ pageInput: pageInput() }),
+  )
+  const evalHandler = createLazy('handler.eval', () =>
+    createEvalCommandHandler({ pageInput: pageInput() }),
+  )
+  const observeHandlers = createLazy('handler.observe', () =>
+    createObserveCommandHandlers({ pageObserve: pageObserve() }),
+  )
+
+  register(['extension', 'status'], async ({ scope }) => await handleTabsCommand()(scope))
   register(['actions', 'tracing', 'video', 'diagnose'], async ({ scope }) => {
-    return await handleDiagnosticsCommand(scope)
+    return await handleDiagnosticsCommand()(scope)
   })
   register(
     [
@@ -111,22 +141,23 @@ export function createCommandHandlers({
       'target',
       'command',
     ],
-    async ({ scope }) => await handleTabsCommand(scope),
+    async ({ scope }) => await handleTabsCommand()(scope),
   )
 
   register(['webmcp'], async ({ scope, context }) => {
-    return await handleWebMcpCommand(scope, context)
+    return await webmcpHandler()(scope, context)
   })
 
   register(['goto', 'open'], async ({ scope, context }) => {
+    const { handleNavigate } = navigationHandlers()
     return await handleNavigate(scope, context)
   })
 
   register(['eval'], async ({ scope, context }) => {
-    return await handleEvalCommand(scope, context)
+    return await evalHandler()(scope, context)
   })
   register(['locator'], async ({ scope }) => {
-    return await pageInput.generateLocator(
+    return await pageInput().generateLocator(
       scope.tabId,
       readStringArg(scope.args, 'selector'),
       scope.frameSelector,
@@ -134,7 +165,7 @@ export function createCommandHandlers({
   })
   register(['highlight'], async ({ scope }) => {
     const { args } = scope
-    return await pageInput.highlightElement(
+    return await pageInput().highlightElement(
       scope.tabId,
       readOptionalStringArg(args, 'selector'),
       readOptionalStringArg(args, 'style'),
@@ -155,23 +186,28 @@ export function createCommandHandlers({
   })
 
   register(['snapshot'], async ({ scope }) => {
+    const { handleSnapshot } = observeHandlers()
     return await handleSnapshot(scope)
   })
   register(['feed'], async ({ scope, context }) => {
+    const { handleFeed } = observeHandlers()
     return await handleFeed(scope, context)
   })
   register(['search'], async ({ scope }) => {
+    const { handleSearch } = observeHandlers()
     return await handleSearch(scope)
   })
   register(['read_page'], async ({ scope, context }) => {
+    const { handleReadPage } = observeHandlers()
     return await handleReadPage(scope, context)
   })
   register(['screenshot'], async ({ scope, context }) => {
+    const { handleScreenshot } = observeHandlers()
     return await handleScreenshot(scope, context)
   })
 
   register(['click'], async ({ scope, context }) => {
-    return await pageInput.clickSelector(
+    return await pageInput().clickSelector(
       scope.tabId,
       readStringArg(scope.args, 'selector'),
       scope.frameSelector,
@@ -184,7 +220,7 @@ export function createCommandHandlers({
     )
   })
   register(['dblclick'], async ({ scope, context }) => {
-    return await pageInput.doubleClickSelector(
+    return await pageInput().doubleClickSelector(
       scope.tabId,
       readStringArg(scope.args, 'selector'),
       scope.frameSelector,
@@ -192,7 +228,7 @@ export function createCommandHandlers({
     )
   })
   register(['fill'], async ({ scope, context }) => {
-    return await pageInput.fillSelector(
+    return await pageInput().fillSelector(
       scope.tabId,
       readStringArg(scope.args, 'selector'),
       readStringArg(scope.args, 'value'),
@@ -202,7 +238,7 @@ export function createCommandHandlers({
     )
   })
   register(['fillform'], async ({ scope, context }) => {
-    return await pageInput.fillFields(
+    return await pageInput().fillFields(
       scope.tabId,
       readFillFormFields(scope.args),
       scope.frameSelector,
@@ -210,10 +246,10 @@ export function createCommandHandlers({
     )
   })
   register(['find'], async ({ scope, context }) => {
-    return await handleFindCommand(scope.tabId, scope.args, scope.frameSelector, context)
+    return await findHandler()(scope.tabId, scope.args, scope.frameSelector, context)
   })
   register(['type'], async ({ scope, context }) => {
-    return await pageInput.typeIntoSelector(
+    return await pageInput().typeIntoSelector(
       scope.tabId,
       readStringArg(scope.args, 'selector'),
       readStringArg(scope.args, 'value'),
@@ -224,7 +260,7 @@ export function createCommandHandlers({
     )
   })
   register(['hover'], async ({ scope, context }) => {
-    return await pageInput.hoverElement(
+    return await pageInput().hoverElement(
       scope.tabId,
       readStringArg(scope.args, 'selector'),
       scope.frameSelector,
@@ -232,14 +268,14 @@ export function createCommandHandlers({
     )
   })
   register(['press'], async ({ scope, context }) => {
-    return await pageInput.pressKey(scope.tabId, readStringArg(scope.args, 'key'), context)
+    return await pageInput().pressKey(scope.tabId, readStringArg(scope.args, 'key'), context)
   })
   register(['keyboard'], async ({ scope, context }) => {
-    return await handleKeyboardCommand(scope, context)
+    return await keyboardHandler()(scope, context)
   })
 
   register(['focus'], async ({ scope, context }) => {
-    return await pageInput.focusElement(
+    return await pageInput().focusElement(
       scope.tabId,
       readStringArg(scope.args, 'selector'),
       scope.frameSelector,
@@ -247,7 +283,7 @@ export function createCommandHandlers({
     )
   })
   register(['select'], async ({ scope }) => {
-    return await pageInput.selectOption(
+    return await pageInput().selectOption(
       scope.tabId,
       readStringArg(scope.args, 'selector'),
       readStringArg(scope.args, 'value'),
@@ -255,7 +291,7 @@ export function createCommandHandlers({
     )
   })
   register(['check', 'uncheck'], async ({ scope }) => {
-    return await pageInput.checkElement(
+    return await pageInput().checkElement(
       scope.tabId,
       readStringArg(scope.args, 'selector'),
       scope.command === 'check',
@@ -264,7 +300,7 @@ export function createCommandHandlers({
   })
   register(['scroll'], async ({ scope, context }) => {
     const selector = readOptionalStringArg(scope.args, 'selector') || null
-    return await pageInput.scrollElement(
+    return await pageInput().scrollElement(
       scope.tabId,
       selector,
       readNumberArg(scope.args, 'deltaX'),
@@ -274,7 +310,7 @@ export function createCommandHandlers({
     )
   })
   register(['scrollintoview'], async ({ scope, context }) => {
-    return await pageInput.scrollIntoViewSelector(
+    return await pageInput().scrollIntoViewSelector(
       scope.tabId,
       readStringArg(scope.args, 'selector'),
       scope.frameSelector,
@@ -282,7 +318,7 @@ export function createCommandHandlers({
     )
   })
   register(['drag'], async ({ scope, context }) => {
-    return await pageInput.dragElement(
+    return await pageInput().dragElement(
       scope.tabId,
       readStringArg(scope.args, 'start'),
       readStringArg(scope.args, 'end'),
@@ -291,7 +327,7 @@ export function createCommandHandlers({
     )
   })
   register(['drop'], async ({ scope, context }) => {
-    return await pageInput.dropData(
+    return await pageInput().dropData(
       scope.tabId,
       readStringArg(scope.args, 'selector'),
       (scope.args.data || {}) as Record<string, string>,
@@ -301,7 +337,7 @@ export function createCommandHandlers({
     )
   })
   register(['mousemove'], async ({ scope, context }) => {
-    return await pageInput.mouseMove(
+    return await pageInput().mouseMove(
       scope.tabId,
       readNumberArg(scope.args, 'x'),
       readNumberArg(scope.args, 'y'),
@@ -309,7 +345,7 @@ export function createCommandHandlers({
     )
   })
   register(['mousedown', 'mouseup'], async ({ scope, context }) => {
-    return await pageInput.mouseButton(
+    return await pageInput().mouseButton(
       scope.tabId,
       scope.command === 'mousedown',
       readStringArg(scope.args, 'button', 'left'),
@@ -317,7 +353,7 @@ export function createCommandHandlers({
     )
   })
   register(['mousewheel'], async ({ scope, context }) => {
-    return await pageInput.mouseWheel(
+    return await pageInput().mouseWheel(
       scope.tabId,
       readNumberArg(scope.args, 'deltaX'),
       readNumberArg(scope.args, 'deltaY'),
@@ -325,7 +361,7 @@ export function createCommandHandlers({
     )
   })
   register(['upload'], async ({ scope, context }) => {
-    return await pageInput.uploadFiles(
+    return await pageInput().uploadFiles(
       scope.tabId,
       readStringArg(scope.args, 'selector'),
       readStringArrayArg(scope.args, 'files'),
@@ -336,27 +372,32 @@ export function createCommandHandlers({
 
   register(
     ['back'],
-    async ({ scope, context }) => await pageInput.navigateBack(scope.tabId, context),
+    async ({ scope, context }) => await pageInput().navigateBack(scope.tabId, context),
   )
   register(
     ['forward'],
-    async ({ scope, context }) => await pageInput.navigateForward(scope.tabId, context),
+    async ({ scope, context }) => await pageInput().navigateForward(scope.tabId, context),
   )
   register(['reload'], async ({ scope, context }) => {
+    const { handleReload } = navigationHandlers()
     return await handleReload(scope, context)
   })
   register(['close'], async ({ scope }) => {
+    const { closeTabs } = tabLifecycle()
     return await closeTabs(scope.tabId, readBooleanArg(scope.args, 'all'), scope.workspace)
   })
   register(['window'], async ({ scope }) => {
-    if (scope.action === 'new') return await createWindow()
+    if (scope.action === 'new') {
+      const { createWindow } = tabLifecycle()
+      return await createWindow()
+    }
     throw createToolError('INVALID_COMMAND_ARGS', `unsupported window action: ${scope.action}`)
   })
   register(['frame'], async ({ scope }) => {
-    return await pageInput.switchToFrame(scope.tabId, readStringArg(scope.args, 'selector'))
+    return await pageInput().switchToFrame(scope.tabId, readStringArg(scope.args, 'selector'))
   })
   register(['is'], async ({ scope }) => {
-    return await pageInput.checkIsState(
+    return await pageInput().checkIsState(
       scope.tabId,
       readStringArg(scope.args, 'selector'),
       readStringArg(scope.args, 'state', DEFAULT_WAIT_STATE),
@@ -364,7 +405,7 @@ export function createCommandHandlers({
     )
   })
   register(['get'], async ({ scope }) => {
-    return await pageInput.getAttribute(
+    return await pageInput().getAttribute(
       scope.tabId,
       readStringArg(scope.args, 'selector'),
       readStringArg(scope.args, 'attr', 'text'),
@@ -375,14 +416,14 @@ export function createCommandHandlers({
   register(
     ['dialog', 'cookies', 'storage', 'set', 'pdf', 'clipboard', 'state'],
     async ({ scope }) => {
-      return await handleSessionCommand(scope)
+      return await handleSessionCommand()(scope)
     },
   )
-  register(['downloads'], async ({ scope }) => await handleDownloadsCommand(scope))
+  register(['downloads'], async ({ scope }) => await handleDownloadsCommand()(scope))
   register(['download'], async ({ scope, context, request }) => {
     const retries = readOptionalNumberArg(scope.args, 'retries')
     const retryDelayMs = readOptionalNumberArg(scope.args, 'retryDelayMs')
-    return await fileTransfer.download({
+    return await fileTransfer().download({
       url: scope.url,
       ...(retries !== undefined ? { retries } : {}),
       ...(retryDelayMs !== undefined ? { retryDelayMs } : {}),
@@ -392,23 +433,23 @@ export function createCommandHandlers({
     })
   })
   register(['media'], async ({ scope, executionFrame, context }) => {
-    return await handleMediaCommand(scope, executionFrame, context)
+    return await mediaHandler()(scope, executionFrame, context)
   })
   register(['wait'], async ({ scope, context }) => {
-    return await handleWait(scope.tabId, scope.args, scope.frameSelector, context)
+    return await waitHandler()(scope.tabId, scope.args, scope.frameSelector, context)
   })
-  register(['console', 'errors'], async ({ scope }) => await handleDiagnosticsCommand(scope))
+  register(['console', 'errors'], async ({ scope }) => await handleDiagnosticsCommand()(scope))
   register(
     ['batch'],
     async ({ scope, context }) =>
       await handleBatchCommand(scope.args, context, scope.batchHeldQueueKey),
   )
   register(['script'], async ({ scope }) => {
-    return await handleScriptCommand(scope)
+    return await scriptHandler()(scope)
   })
-  register(['network'], async ({ scope }) => await handleNetworkCommand(scope))
-  register(['bookmark'], async ({ scope }) => await handleBookmarksCommand(scope))
-  register(['reading-list'], async ({ scope }) => await handleReadingListCommand(scope))
+  register(['network'], async ({ scope }) => await handleNetworkCommand()(scope))
+  register(['bookmark'], async ({ scope }) => await handleBookmarksCommand()(scope))
+  register(['reading-list'], async ({ scope }) => await handleReadingListCommand()(scope))
 
   async function handle(input: CommandHandlerInput): Promise<unknown> {
     const handler = handlers.get(input.scope.command)

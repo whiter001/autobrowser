@@ -4,7 +4,7 @@ import type { FeedDedupeStrategy } from './feed-item-helpers.js'
 import { evaluateWithPageCancellation } from './page-observe-cancellation.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
 import { normalizeFeedCount } from './page-observe-helpers.js'
-import { FEED_ITEM_HELPERS_SOURCE, PAGE_CONTEXT_HELPERS_SOURCE } from './page-script-sources.js'
+import { getFeedItemHelpersSource, getPageContextHelpersSource } from './page-script-sources.js'
 import { getPageEpoch } from './targeting.js'
 import { createCodedError } from './errors.js'
 import {
@@ -109,8 +109,8 @@ function buildFeedCollectionExpression(params: FeedCollectionExpressionParams): 
         const pageEpoch = ${params.pageEpoch};
         const feedAdapterCandidates = ${params.serializedFeedAdapters};
 
-${PAGE_CONTEXT_HELPERS_SOURCE}
-${FEED_ITEM_HELPERS_SOURCE}
+${getPageContextHelpersSource()}
+${getFeedItemHelpersSource()}
 
         const normalize = (value) => collapseWhitespace(value || '').trim();
 

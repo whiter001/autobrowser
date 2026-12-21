@@ -1,3 +1,4 @@
+import { lazyValue } from '../extension/background/lazy.js'
 import { describe, expect, test } from 'bun:test'
 import { parseFindArgs } from '../src/cli/parse.js'
 import {
@@ -285,25 +286,27 @@ function createHandlerHarness(findHarness: ReturnType<typeof createFindHarness>)
     stub<Parameters<typeof createCommandHandlers>[0]>({
       state: findHarness.state,
       getTargetTab: async () => stubTab(1),
-      pageInput: stub<PageInputDomain>({
-        clickSelector: stub<PageInputDomain['clickSelector']>(
-          async (_tabId: unknown, selector: string) => {
-            clickCalls.push(selector)
-            return { clicked: selector }
-          },
-        ),
-      }),
-      pageObserve: findHarness.domain,
-      webmcp: stub<WebMcpDomain>({}),
-      downloads: stub<DownloadsDomain>({}),
-      fileTransfer: stub<FileTransferDomain>({}),
-      mediaDomain: stub<MediaDomain>({}),
-      initScripts: stub<InitScriptDomain>({}),
+      pageInput: lazyValue(
+        stub<PageInputDomain>({
+          clickSelector: stub<PageInputDomain['clickSelector']>(
+            async (_tabId: unknown, selector: string) => {
+              clickCalls.push(selector)
+              return { clicked: selector }
+            },
+          ),
+        }),
+      ),
+      pageObserve: lazyValue(findHarness.domain),
+      webmcp: lazyValue(stub<WebMcpDomain>({})),
+      downloads: lazyValue(stub<DownloadsDomain>({})),
+      fileTransfer: lazyValue(stub<FileTransferDomain>({})),
+      mediaDomain: lazyValue(stub<MediaDomain>({})),
+      initScripts: lazyValue(stub<InitScriptDomain>({})),
       sendDebuggerCommand: stubDebuggerCommand(undefined),
-      handleTabsCommand: async () => ({}),
-      handleDiagnosticsCommand: async () => ({}),
-      handleNetworkCommand: async () => ({}),
-      handleSessionCommand: async () => ({}),
+      handleTabsCommand: lazyValue(async () => ({})),
+      handleDiagnosticsCommand: lazyValue(async () => ({})),
+      handleNetworkCommand: lazyValue(async () => ({})),
+      handleSessionCommand: lazyValue(async () => ({})),
       handleBatchCommand: async () => ({}),
     }),
   )

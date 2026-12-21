@@ -7,6 +7,7 @@ import { createCommandMetaBuilder } from '../command-meta.js'
 import { indexResultElementRefs } from './targets.js'
 import type { CommandExecutionContext } from '../command-queue.js'
 import type { PageObserveDomain } from '../command-domains.js'
+import type { Lazy } from '../lazy.js'
 import type { CommandRunScope } from '../command-router-context.js'
 import type {
   CommandArgs,
@@ -89,7 +90,7 @@ export function buildCommandRunScope(input: CommandRunScopeInput): CommandRunSco
 
 interface CommandResultContextDependencies {
   state: ExtensionState
-  pageObserve: PageObserveDomain
+  pageObserve: Lazy<PageObserveDomain>
   getTargetTab: GetTargetTab
 }
 
@@ -120,7 +121,8 @@ export function createCommandResultContext({
     }
     const actionResult = result
     try {
-      const snapshot = await pageObserve.snapshotTab(tabId, executionFrame)
+      // 只有配置开启且该命令允许自动快照时才解析 pageObserve：其余命令完全不构造观察域。
+      const snapshot = await pageObserve().snapshotTab(tabId, executionFrame)
       if (typeof pinnedTabId === 'number') {
         indexResultElementRefs(state, pinnedTabId, executionFrame, snapshot)
       }

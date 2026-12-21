@@ -1,17 +1,55 @@
-import { FEED_ADAPTERS_BUNDLE_SOURCE } from './page-script-sources.generated.js'
+import * as pageScriptSources from './page-script-sources.generated.js'
 
-export {
-  FEED_ADAPTERS_BUNDLE_SOURCE,
-  FEED_ITEM_HELPERS_SOURCE,
-  FILL_VALUE_HELPER_SOURCE,
-  MEDIA_DOM_HELPERS_SOURCE,
-  PAGE_CANCELLATION_HELPER_SOURCE,
-  PAGE_CONTEXT_HELPERS_SOURCE,
-  PAGE_ROLE_NAME_HELPER_SOURCE,
-  PAGE_WAIT_CONDITION_HELPER_SOURCE,
-  READ_PAGE_SCAN_HELPERS_SOURCE,
-  SEARCH_TEXT_MATCH_HELPERS_SOURCE,
-} from './page-script-sources.generated.js'
+/**
+ * 页面注入 helper 源码的按需访问器。
+ *
+ * 以前这里把生成文件里的全部源码常量在模块顶层 re-export，任何模块只要 import 其中
+ * 一个名字就会把全部导出面连接到调用方。改为函数取值：调用方只在真正拼装注入脚本时
+ * 才读取对应常量，测试也能确认没有在模块初始化阶段提前展开。
+ *
+ * 注意：生成文件仍由 Bun.build 编译保留原导出（生成机制不变），因此单文件 IIFE 产物
+ * 依旧包含这些字符串字面量；完整的运行时懒加载需要代码分割/动态导入，与扩展入口必须是
+ * 经典脚本的约束冲突，收益由 scripts/measure-sw-startup.ts 实测评估。
+ */
+export function getFeedAdaptersBundleSource(): string {
+  return pageScriptSources.FEED_ADAPTERS_BUNDLE_SOURCE
+}
+
+export function getFeedItemHelpersSource(): string {
+  return pageScriptSources.FEED_ITEM_HELPERS_SOURCE
+}
+
+export function getFillValueHelperSource(): string {
+  return pageScriptSources.FILL_VALUE_HELPER_SOURCE
+}
+
+export function getMediaDomHelpersSource(): string {
+  return pageScriptSources.MEDIA_DOM_HELPERS_SOURCE
+}
+
+export function getPageCancellationHelperSource(): string {
+  return pageScriptSources.PAGE_CANCELLATION_HELPER_SOURCE
+}
+
+export function getPageContextHelpersSource(): string {
+  return pageScriptSources.PAGE_CONTEXT_HELPERS_SOURCE
+}
+
+export function getPageRoleNameHelperSource(): string {
+  return pageScriptSources.PAGE_ROLE_NAME_HELPER_SOURCE
+}
+
+export function getPageWaitConditionHelperSource(): string {
+  return pageScriptSources.PAGE_WAIT_CONDITION_HELPER_SOURCE
+}
+
+export function getReadPageScanHelpersSource(): string {
+  return pageScriptSources.READ_PAGE_SCAN_HELPERS_SOURCE
+}
+
+export function getSearchTextMatchHelpersSource(): string {
+  return pageScriptSources.SEARCH_TEXT_MATCH_HELPERS_SOURCE
+}
 
 const FEED_ADAPTER_BUNDLE_EXPORT_KEYS: Record<string, string> = {
   x: 'xFeedAdapter',
@@ -30,7 +68,7 @@ function feedAdapterExportKey(adapterId: string): string {
 function wrapFeedAdapterBundle(returnExpression: string): string {
   return [
     '(() => {',
-    FEED_ADAPTERS_BUNDLE_SOURCE,
+    getFeedAdaptersBundleSource(),
     'const __autobrowserResult = globalThis.__autobrowserPageScriptExports;',
     'delete globalThis.__autobrowserPageScriptExports;',
     `return ${returnExpression};`,

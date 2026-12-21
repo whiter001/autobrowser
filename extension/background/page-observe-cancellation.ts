@@ -1,6 +1,6 @@
 import type { CommandExecutionContext } from './command-queue.js'
 import { abortAware } from './page-input-navigation-helpers.js'
-import { PAGE_CANCELLATION_HELPER_SOURCE } from './page-script-sources.js'
+import { getPageCancellationHelperSource } from './page-script-sources.js'
 import { withFrameSelectorOptions } from './targeting.js'
 import type {
   EvaluateInTabContext,
@@ -31,7 +31,7 @@ interface PageEvaluationResult<TValue> {
 
 function buildCancellationProbeExpression(operationId: string): string {
   return `(() => {
-${PAGE_CANCELLATION_HELPER_SOURCE}
+${getPageCancellationHelperSource()}
     cancelPageCancellation(${JSON.stringify(operationId)});
     return true;
   })()`
@@ -56,7 +56,7 @@ export async function evaluateWithPageCancellation<TValue>({
   abortContext?.throwIfCancelled()
   const operationId = crypto.randomUUID()
   const expression = `(async () => {
-${PAGE_CANCELLATION_HELPER_SOURCE}
+${getPageCancellationHelperSource()}
     installPageCancellation(${JSON.stringify(operationId)});
     try {
       return await (${buildExpression(operationId)});

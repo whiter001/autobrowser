@@ -13,6 +13,7 @@ import {
 import type { CommandQueue } from './command-queue.js'
 import type { ExtensionControlDomain } from './extension-control.js'
 import type { createWorkspaceManager } from './workspaces.js'
+import type { Lazy } from './lazy.js'
 import type { ExtensionState, GetTargetTab, TabInput, TabSummary } from './types.js'
 import { createToolError } from '../../src/core/tool-error.js'
 
@@ -27,7 +28,7 @@ function resolveHistoryTabKey(forTab: string): string {
 
 interface TabsCommandDependencies {
   state: ExtensionState
-  extensionControl: ExtensionControlDomain
+  extensionControl: Lazy<ExtensionControlDomain>
   listTabs: () => Promise<TabSummary[]>
   getTargetTab: GetTargetTab
   createTab?: ((url: string) => Promise<chrome.tabs.Tab | undefined>) | undefined
@@ -182,17 +183,17 @@ export function createTabsCommandHandler({
         throw createToolError('INVALID_COMMAND_ARGS', `unsupported workspace action: ${action}`)
       }
       case 'extension':
-        if (action === 'list') return await extensionControl.list()
-        if (action === 'info') return await extensionControl.info()
+        if (action === 'list') return await extensionControl().list()
+        if (action === 'info') return await extensionControl().info()
         if (action === 'reload') {
-          return await extensionControl.reload(readOptionalStringArg(args, 'extensionId'))
+          return await extensionControl().reload(readOptionalStringArg(args, 'extensionId'))
         }
-        if (action === 'reconnect') return extensionControl.reconnect()
+        if (action === 'reconnect') return extensionControl().reconnect()
         if (action === 'enable') {
-          return await extensionControl.setEnabled(readStringArg(args, 'extensionId'), true)
+          return await extensionControl().setEnabled(readStringArg(args, 'extensionId'), true)
         }
         if (action === 'disable') {
-          return await extensionControl.setEnabled(readStringArg(args, 'extensionId'), false)
+          return await extensionControl().setEnabled(readStringArg(args, 'extensionId'), false)
         }
         throw createToolError(
           'INVALID_COMMAND_ARGS',

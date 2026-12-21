@@ -23,6 +23,7 @@ import {
 import { utf8ByteLength } from '../../src/core/text.js'
 import { getPersistenceTracker, type PersistenceDiagnosticsSnapshot } from './state-persistence.js'
 import type { CommandQueue } from './command-queue.js'
+import type { Lazy } from './lazy.js'
 import type {
   ConsoleMessageRecord,
   ExtensionState,
@@ -63,8 +64,8 @@ export interface VideoDomain {
 
 interface DiagnosticsCommandDependencies {
   state: ExtensionState
-  tracing: TracingDomain
-  video: VideoDomain
+  tracing: Lazy<TracingDomain>
+  video: Lazy<VideoDomain>
   /** 命令队列：diagnose 用它按 id 找回原命令的历史条目 */
   commandQueue: CommandQueue
   /** 只读标签页列表：diagnose 用它查目标 tab 此刻的 url/title */
@@ -480,33 +481,33 @@ export function createDiagnosticsCommandHandler({
         return { actions: items, pagination }
       }
       case 'tracing':
-        if (action === 'start') return await tracing.start(tabId)
-        if (action === 'status') return await tracing.status(tabId)
-        if (action === 'stop') return await tracing.stop(tabId)
+        if (action === 'start') return await tracing().start(tabId)
+        if (action === 'status') return await tracing().status(tabId)
+        if (action === 'stop') return await tracing().stop(tabId)
         throw createCodedError(`unsupported tracing action: ${action}`, 'INVALID_COMMAND_ARGS', {
           retryable: false,
         })
       case 'video':
         if (action === 'start')
-          return await video.start(tabId, readOptionalNumberArg(args, 'maxDurationMs'))
-        if (action === 'status') return await video.status(tabId)
-        if (action === 'stop') return await video.stop(tabId)
+          return await video().start(tabId, readOptionalNumberArg(args, 'maxDurationMs'))
+        if (action === 'status') return await video().status(tabId)
+        if (action === 'stop') return await video().stop(tabId)
         if (action === 'chapter')
-          return await video.chapter(
+          return await video().chapter(
             tabId,
             readStringArg(args, 'title'),
             readOptionalStringArg(args, 'description'),
             readOptionalNumberArg(args, 'durationMs'),
           )
         if (action === 'show-actions')
-          return await video.showActions(tabId, {
+          return await video().showActions(tabId, {
             durationMs: readNumberArg(args, 'durationMs', 600),
             position: readStringArg(args, 'position', 'top:16px;right:16px;'),
             ...(readOptionalStringArg(args, 'highlightStyle')
               ? { highlightStyle: readOptionalStringArg(args, 'highlightStyle') }
               : {}),
           })
-        if (action === 'hide-actions') return await video.hideActions(tabId)
+        if (action === 'hide-actions') return await video().hideActions(tabId)
         throw createCodedError(`unsupported video action: ${action}`, 'INVALID_COMMAND_ARGS', {
           retryable: false,
         })

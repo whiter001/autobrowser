@@ -2,7 +2,7 @@ import { createElementNotFoundError } from './page-input-helpers.js'
 import type { CommandExecutionContext } from './command-queue.js'
 import { isDeadlineExceeded } from './operation-context.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
-import { PAGE_CONTEXT_HELPERS_SOURCE } from './page-script-sources.js'
+import { getPageContextHelpersSource } from './page-script-sources.js'
 import { resolveEffectiveFrameSelector, withFrameSelectorOptions } from './targeting.js'
 import type { FrameSelector, ScreenshotCaptureOptions, TabInput } from './types.js'
 
@@ -76,7 +76,7 @@ export function createScreenshotFeature({
           body.style.position = 'relative'
         }
 
-${PAGE_CONTEXT_HELPERS_SOURCE}
+${getPageContextHelpersSource()}
 
         const overlay = document.createElement('div')
         overlay.id = ${JSON.stringify(SCREENSHOT_ANNOTATION_OVERLAY_ID)}
@@ -218,7 +218,7 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
         }>(
           tab.id,
           `(async () => {
-${PAGE_CONTEXT_HELPERS_SOURCE}
+${getPageContextHelpersSource()}
 
             const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
             if (!node) return null;

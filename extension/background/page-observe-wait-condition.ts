@@ -4,8 +4,8 @@ import type { CommandExecutionContext } from './command-queue.js'
 import { evaluateWithPageCancellation } from './page-observe-cancellation.js'
 import { waitForDelay } from './page-input-navigation-helpers.js'
 import {
-  PAGE_CONTEXT_HELPERS_SOURCE,
-  PAGE_WAIT_CONDITION_HELPER_SOURCE,
+  getPageContextHelpersSource,
+  getPageWaitConditionHelperSource,
 } from './page-script-sources.js'
 import type { PageWaitConditionOutcome } from './page-wait-condition-helper.js'
 import { sleep } from './timers.js'
@@ -86,8 +86,8 @@ function buildWaitAttemptExpression(
   state: PageConditionState | undefined,
 ): string {
   return `(async () => {
-${PAGE_CONTEXT_HELPERS_SOURCE}
-${PAGE_WAIT_CONDITION_HELPER_SOURCE}
+${getPageContextHelpersSource()}
+${getPageWaitConditionHelperSource()}
 ${buildStateDeclarations(definition, state)}
 ${definition.setupSource ?? ''}
     const __pageWaitCancellation = createPageCancellationWaiter(${JSON.stringify(operationId)});
@@ -143,8 +143,8 @@ function buildShortCheckExpression(
   state: PageConditionState | undefined,
 ): string {
   return `(async () => {
-${PAGE_CONTEXT_HELPERS_SOURCE}
-${PAGE_WAIT_CONDITION_HELPER_SOURCE}
+${getPageContextHelpersSource()}
+${getPageWaitConditionHelperSource()}
 ${buildStateDeclarations(definition, state)}
 ${definition.setupSource ?? ''}
     const __autobrowserWaitCheck = async () => {

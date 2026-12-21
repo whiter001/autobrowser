@@ -29,7 +29,7 @@ import type {
   ReadPageScanOptions,
   ReadPageScanResult,
 } from './page-read-scan-helper.js'
-import { READ_PAGE_SCAN_HELPERS_SOURCE } from './page-script-sources.js'
+import { getReadPageScanHelpersSource } from './page-script-sources.js'
 import { getPageEpoch, withFrameSelectorOptions } from './targeting.js'
 export { scanPageText } from './page-read-scan-helper.js'
 export type { ReadPageScanEnvironment, ReadPageScanOptions, ReadPageScanResult }
@@ -238,7 +238,7 @@ export function createReadPageFeature(dependencies: ReadPageFeatureDependencies)
           sleep: (ms) => sleepWithPageCancellation(${JSON.stringify(operationId)}, ms),
           throwIfCancelled: () => throwIfPageCancelled(${JSON.stringify(operationId)})
         };
-${READ_PAGE_SCAN_HELPERS_SOURCE}
+${getReadPageScanHelpersSource()}
         return await scanPageText(env, ${JSON.stringify(scanOptions)});
       })()`,
       // 页内 deadline 先到期，evaluate 留出余量把部分结果带回来。

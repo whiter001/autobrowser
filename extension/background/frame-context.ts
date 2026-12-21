@@ -3,7 +3,7 @@ import {
   formatAgentFrameRef,
   resolveAgentFrameSelector,
 } from '../../src/core/agent-handles.js'
-import { PAGE_CONTEXT_HELPERS_SOURCE } from './page-script-sources.js'
+import { getPageContextHelpersSource } from './page-script-sources.js'
 import { unwrapEvaluationResult } from './page-evaluation.js'
 import { assertFreshFrameRef, getPageEpoch, resolveEffectiveFrameSelector } from './targeting.js'
 import type {
@@ -64,7 +64,7 @@ export function createFrameContext({
     const { tab, pageEpoch, resolvedSelector } = await resolveFrameSelectorForTab(tabId, selector)
     const evaluation = await sendDebuggerCommand<{ result: unknown }>(tab.id, 'Runtime.evaluate', {
       expression: `(() => {
-        ${PAGE_CONTEXT_HELPERS_SOURCE}
+        ${getPageContextHelpersSource()}
 
         const root = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
         if (!root) return null;

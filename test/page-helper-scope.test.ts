@@ -6,7 +6,7 @@ import {
   buildScopedPageExpression,
   createPageInputContext,
 } from '../extension/background/page-input-context.js'
-import { PAGE_CONTEXT_HELPERS_SOURCE } from '../extension/background/page-script-sources.js'
+import { getPageContextHelpersSource } from '../extension/background/page-script-sources.js'
 import type { PageInputDependencies } from '../extension/background/page-input-context.js'
 import type { EvaluateInTabContext } from '../extension/background/types.js'
 import { stub } from './test-doubles.js'
@@ -220,7 +220,7 @@ function scanHelperInjections(source: string, file: string): HelperInjection[] {
       if (char === '$' && source[index + 1] === '{') {
         const end = findInterpolationEnd(source, index + 2)
         const inner = source.slice(index + 2, end)
-        if (/\b[A-Za-z_$][\w$]*_SOURCE\b/.test(inner)) {
+        if (/\b(?:[A-Za-z_$][\w$]*_SOURCE|get[A-Za-z0-9_$]+Source)\b/.test(inner)) {
           found.push({ file, line: source.slice(0, index).split('\n').length, depth })
         }
         index = end + 1
@@ -318,7 +318,7 @@ describe('页面 helper 注入作用域', () => {
 
   test('旧的顶层拼接方式在同一环境里会复现重复声明', () => {
     // 固定测试前提：顶层 const 第二次声明确实会失败，与浏览器全局词法环境一致
-    const legacy = `${PAGE_CONTEXT_HELPERS_SOURCE}\n(() => 1)()`
+    const legacy = `${getPageContextHelpersSource()}\n(() => 1)()`
     const context = vm.createContext({})
     expect(vm.runInContext(legacy, context)).toBe(1)
     expect(() => vm.runInContext(legacy, context)).toThrow()
@@ -362,7 +362,7 @@ describe('页面 helper 注入作用域', () => {
     expect(expression.startsWith('{\n')).toBe(true)
     expect(expression.endsWith('\n}')).toBe(true)
     // helper 必须在用户表达式之前，块才是真的把它包住了
-    expect(expression.indexOf(PAGE_CONTEXT_HELPERS_SOURCE)).toBeLessThan(
+    expect(expression.indexOf(getPageContextHelpersSource())).toBeLessThan(
       expression.indexOf('(() => 1)()'),
     )
   })

@@ -1,3 +1,4 @@
+import { lazyValue } from '../extension/background/lazy.js'
 import { describe, expect, spyOn, test } from 'bun:test'
 import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -552,7 +553,7 @@ describe('diagnose correlation id', () => {
       state,
       handleDebuggerDetach: (tabId) => state.targeting.attachedTabs.delete(tabId),
       handlePageNavigation: (tabId) => invalidatePageRefs(state, tabId),
-      network: { handleRequestPaused: async () => {}, handleEvent: async () => {} },
+      network: lazyValue({ handleRequestPaused: async () => {}, handleEvent: async () => {} }),
       listTabs: async () => [],
       handleCommand: async (message) => {
         receivedCommands.push({ ...message })

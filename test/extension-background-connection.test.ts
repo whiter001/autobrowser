@@ -1,3 +1,4 @@
+import { lazyValue } from '../extension/background/lazy.js'
 import { describe, expect, spyOn, test } from 'bun:test'
 import { createConnectionRuntime } from '../extension/background/connection.js'
 import type { createPlaywrightCdpBridge } from '../extension/background/playwright-cdp.js'
@@ -109,7 +110,7 @@ function createInstalledListenerHarness(options: { token: string; readError?: bo
     state: createExtensionState(57978),
     handleDebuggerDetach: () => {},
     handlePageNavigation: () => {},
-    network: { handleRequestPaused: async () => {}, handleEvent: async () => {} },
+    network: lazyValue({ handleRequestPaused: async () => {}, handleEvent: async () => {} }),
     listTabs: async () => [],
     handleCommand: async () => ({ ok: true }),
     sendDebuggerCommand: async <TResult = unknown>(): Promise<TResult> => ({}) as TResult,
@@ -242,10 +243,10 @@ describe('extension background connection', () => {
       state,
       handleDebuggerDetach: (tabId) => state.targeting.attachedTabs.delete(tabId),
       handlePageNavigation: (tabId) => invalidatePageRefs(state, tabId),
-      network: {
+      network: lazyValue({
         handleRequestPaused: async () => {},
         handleEvent: async () => {},
-      },
+      }),
       listTabs: async () => [
         {
           id: 11,
@@ -407,10 +408,10 @@ describe('extension background connection', () => {
       state,
       handleDebuggerDetach: (tabId) => state.targeting.attachedTabs.delete(tabId),
       handlePageNavigation: (tabId) => invalidatePageRefs(state, tabId),
-      network: {
+      network: lazyValue({
         handleRequestPaused: async () => {},
         handleEvent: async () => {},
-      },
+      }),
       listTabs: async () => [
         {
           id: 11,
@@ -539,7 +540,7 @@ describe('extension background connection', () => {
       state,
       handleDebuggerDetach: (tabId) => state.targeting.attachedTabs.delete(tabId),
       handlePageNavigation: (tabId) => invalidatePageRefs(state, tabId),
-      network: { handleRequestPaused: async () => {}, handleEvent: async () => {} },
+      network: lazyValue({ handleRequestPaused: async () => {}, handleEvent: async () => {} }),
       listTabs: async () => [],
       handleCommand: options.handleCommand,
       cancelCommand: options.cancelCommand,
@@ -772,7 +773,7 @@ describe('extension background connection', () => {
       state,
       handleDebuggerDetach: (tabId) => state.targeting.attachedTabs.delete(tabId),
       handlePageNavigation: (tabId) => invalidatePageRefs(state, tabId),
-      network: { handleRequestPaused: async () => {}, handleEvent: async () => {} },
+      network: lazyValue({ handleRequestPaused: async () => {}, handleEvent: async () => {} }),
       listTabs: async () => [],
       handleCommand: async () => ({ ok: true }),
       sendDebuggerCommand: async <TResult = unknown>(): Promise<TResult> => ({}) as TResult,
@@ -920,24 +921,26 @@ describe('extension background connection', () => {
       state,
       handleDebuggerDetach: () => {},
       handlePageNavigation: () => {},
-      network: { handleRequestPaused: async () => {}, handleEvent: async () => {} },
+      network: lazyValue({ handleRequestPaused: async () => {}, handleEvent: async () => {} }),
       fileUploads: {
         confirm: () => {},
         dispose: () => {
           uploadDisposes += 1
         },
       },
-      playwrightCdp: stub<ReturnType<typeof createPlaywrightCdpBridge>>({
-        handleMessage: async () => true,
-        handleDebuggerEvent: () => {},
-        handleDebuggerDetach: () => {},
-        handleTabRemoved: () => {},
-        ownsTab: () => false,
-        ownsFetch: () => false,
-        clear: () => {
-          playwrightClears += 1
-        },
-      }),
+      playwrightCdp: lazyValue(
+        stub<ReturnType<typeof createPlaywrightCdpBridge>>({
+          handleMessage: async () => true,
+          handleDebuggerEvent: () => {},
+          handleDebuggerDetach: () => {},
+          handleTabRemoved: () => {},
+          ownsTab: () => false,
+          ownsFetch: () => false,
+          clear: () => {
+            playwrightClears += 1
+          },
+        }),
+      ),
       listTabs: async () => [],
       handleCommand: async (message) => {
         commandInvocations.push(String(message.id))
