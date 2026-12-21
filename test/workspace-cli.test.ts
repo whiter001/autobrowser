@@ -1,29 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 import { resolveInvocation } from '../src/cli/invocation.js'
-import { cliErrorPayload, runCli } from './command-line-test-utils.js'
+import { cliErrorPayload, runCli, withCliEnv } from './command-line-test-utils.js'
 
 /** 临时改写 AUTOBROWSER_WORKSPACE；runCli 保持 preserveWorkspaceEnv 时才不会被测试工具覆盖。 */
-async function withWorkspaceEnv<T>(value: string | undefined, run: () => Promise<T>): Promise<T> {
-  const previous = process.env.AUTOBROWSER_WORKSPACE
-  if (value === undefined) delete process.env.AUTOBROWSER_WORKSPACE
-  else process.env.AUTOBROWSER_WORKSPACE = value
-  try {
-    return await run()
-  } finally {
-    if (previous === undefined) delete process.env.AUTOBROWSER_WORKSPACE
-    else process.env.AUTOBROWSER_WORKSPACE = previous
-  }
+function withWorkspaceEnv<T>(value: string | undefined, run: () => Promise<T>): Promise<T> {
+  return withCliEnv({ workspace: value ?? null }, run)
 }
 
-async function withCallerId<T>(callerId: string, run: () => Promise<T>): Promise<T> {
-  const previous = process.env.AUTOBROWSER_CALLER_ID
-  process.env.AUTOBROWSER_CALLER_ID = callerId
-  try {
-    return await run()
-  } finally {
-    if (previous === undefined) delete process.env.AUTOBROWSER_CALLER_ID
-    else process.env.AUTOBROWSER_CALLER_ID = previous
-  }
+function withCallerId<T>(callerId: string, run: () => Promise<T>): Promise<T> {
+  return withCliEnv({ env: { AUTOBROWSER_CALLER_ID: callerId } }, run)
 }
 
 describe('workspace CLI context', () => {
@@ -113,9 +98,7 @@ describe('workspace CLI context', () => {
   })
 
   test('auto mode derives a stable workspace from the injected caller identity', async () => {
-    const previousCaller = process.env.AUTOBROWSER_CALLER_ID
-    process.env.AUTOBROWSER_CALLER_ID = 'workspace-cli-test'
-    try {
+    await withCallerId('workspace-cli-test', async () => {
       const first = await withWorkspaceEnv('auto', () =>
         runCli(['workspace', 'current'], undefined, { preserveWorkspaceEnv: true }),
       )
@@ -125,10 +108,7 @@ describe('workspace CLI context', () => {
       const firstWorkspace = first.fetchCalls[0]!.body?.args?.workspace
       expect(firstWorkspace).toMatch(/^ws_[0-9a-f]{32}$/)
       expect(second.fetchCalls[0]!.body?.args?.workspace).toBe(firstWorkspace)
-    } finally {
-      if (previousCaller === undefined) delete process.env.AUTOBROWSER_CALLER_ID
-      else process.env.AUTOBROWSER_CALLER_ID = previousCaller
-    }
+    })
   })
 
   test('defaults to auto mode when neither the flag nor the env var is set', async () => {

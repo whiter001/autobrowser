@@ -1,10 +1,11 @@
-import { describe, expect, spyOn, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { main } from '../src/cli.js'
 import { COMMAND_LOADERS } from '../src/cli/commands/index.js'
 import type { CommandHandler } from '../src/cli/commands/types.js'
+import { withCliEnv, withCliGlobals } from './command-line-test-utils.js'
 
 const failure = {
   ok: false,
@@ -19,41 +20,25 @@ const success = { ok: true, result: { value: 42 } }
 
 async function runCli(argv: string[], payload: unknown = success, handler?: CommandHandler) {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-cli-exit-'))
-  const previousHome = process.env.AUTOBROWSER_HOME
-  const previousWorkspace = process.env.AUTOBROWSER_WORKSPACE
-  const stdout: string[] = []
-  const stderr: string[] = []
-  let requestCount = 0
-  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (_url, _init) => {
-    requestCount += 1
-    return Response.json(payload)
-  }) as typeof fetch)
-  const stdoutSpy = spyOn(process.stdout, 'write').mockImplementation((chunk) => {
-    stdout.push(String(chunk))
-    return true
-  })
-  const stderrSpy = spyOn(process.stderr, 'write').mockImplementation((chunk) => {
-    stderr.push(String(chunk))
-    return true
-  })
-  process.env.AUTOBROWSER_HOME = homeDir
-  // 直接调 main 的旧行为测试：关闭默认 auto workspace，避免动态身份和进程树解析
-  process.env.AUTOBROWSER_WORKSPACE = 'off'
   // 注册表是懒加载的，注入测试命令时提供一个直接返回 handler 的加载器
   if (handler) COMMAND_LOADERS['test-exit-code'] = async () => handler
-
   try {
-    const exitCode = await main(argv, { openUrl: async () => {} })
-    return { exitCode, stdout: stdout.join(''), stderr: stderr.join(''), requestCount }
+    return await withCliEnv({ homeDir, workspace: 'off' }, () =>
+      withCliGlobals(
+        { fetchImpl: async () => Response.json(payload) },
+        async ({ fetchCalls, stdout, stderr }) => {
+          const exitCode = await main(argv, { openUrl: async () => {} })
+          return {
+            exitCode,
+            stdout: stdout.join(''),
+            stderr: stderr.join(''),
+            requestCount: fetchCalls.length,
+          }
+        },
+      ),
+    )
   } finally {
     delete COMMAND_LOADERS['test-exit-code']
-    fetchSpy.mockRestore()
-    stdoutSpy.mockRestore()
-    stderrSpy.mockRestore()
-    if (previousHome === undefined) delete process.env.AUTOBROWSER_HOME
-    else process.env.AUTOBROWSER_HOME = previousHome
-    if (previousWorkspace === undefined) delete process.env.AUTOBROWSER_WORKSPACE
-    else process.env.AUTOBROWSER_WORKSPACE = previousWorkspace
     await rm(homeDir, { recursive: true, force: true })
   }
 }

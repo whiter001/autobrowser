@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createExtensionState } from '../extension/background/state.js'
 import { createWorkspaceManager } from '../extension/background/workspaces.js'
-import { createMinimalRouter } from './command-router.test.js'
+import { createMinimalRouter } from './fixtures/minimal-router.js'
 import { runCli } from './command-line-test-utils.js'
 import { stubTab } from './test-doubles.js'
 

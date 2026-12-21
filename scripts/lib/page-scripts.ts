@@ -13,12 +13,30 @@ interface WrappedScriptSpec {
   entry: string
   /** 生成源码中从 bundle 解构到页面脚本作用域的绑定，使用 JS 解构别名语法 `导出名: 本地名`。 */
   bindings: readonly string[]
+  /** extension 侧页面脚本源码的运行时访问器名（core 侧直接读生成常量）。 */
+  accessor?: string
+}
+
+/**
+ * 页面脚本构建入口的结构化清单项：测试通过它校验 bindings、生成常量与运行时访问器，
+ * 不再扫描源码里的 JS 模板字符串。
+ */
+export interface PageScriptSpec {
+  constant: string
+  entry: string
+  bindings: readonly string[]
+  /** extension 运行时访问器名；core 侧脚本直接读生成常量，没有访问器 */
+  accessor?: string
+  target: 'extension' | 'core'
+  /** true 表示生成的源码是顶层 `const { bindings } = (() => {...})();` 声明式 helper */
+  declaresBindings: boolean
 }
 
 const WRAPPED_SCRIPTS: readonly WrappedScriptSpec[] = [
   {
     constant: 'PAGE_CANCELLATION_HELPER_SOURCE',
     entry: 'scripts/page-script-entries/page-cancellation-helper.ts',
+    accessor: 'getPageCancellationHelperSource',
     bindings: [
       'installPageCancellation',
       'createPageCancellationWaiter',
@@ -31,6 +49,7 @@ const WRAPPED_SCRIPTS: readonly WrappedScriptSpec[] = [
   {
     constant: 'PAGE_CONTEXT_HELPERS_SOURCE',
     entry: 'scripts/page-script-entries/page-context-helpers.ts',
+    accessor: 'getPageContextHelpersSource',
     bindings: [
       'collapseWhitespace',
       'splitWhitespaceTokens',
@@ -58,6 +77,7 @@ const WRAPPED_SCRIPTS: readonly WrappedScriptSpec[] = [
   {
     constant: 'FEED_ITEM_HELPERS_SOURCE',
     entry: 'scripts/page-script-entries/feed-item-helpers.ts',
+    accessor: 'getFeedItemHelpersSource',
     bindings: [
       'feedItemDedupeKey',
       'parseFeedAuthorHandle: parseAuthorHandle',
@@ -76,6 +96,7 @@ const WRAPPED_SCRIPTS: readonly WrappedScriptSpec[] = [
   {
     constant: 'MEDIA_DOM_HELPERS_SOURCE',
     entry: 'scripts/page-script-entries/media-dom-helpers.ts',
+    accessor: 'getMediaDomHelpersSource',
     bindings: [
       'mediaToAbsolute',
       'mediaIsVisible',
@@ -99,26 +120,31 @@ const WRAPPED_SCRIPTS: readonly WrappedScriptSpec[] = [
   {
     constant: 'FILL_VALUE_HELPER_SOURCE',
     entry: 'scripts/page-script-entries/fill-value-helper.ts',
+    accessor: 'getFillValueHelperSource',
     bindings: ['applyFillValue'],
   },
   {
     constant: 'SEARCH_TEXT_MATCH_HELPERS_SOURCE',
     entry: 'scripts/page-script-entries/search-text-match-helpers.ts',
+    accessor: 'getSearchTextMatchHelpersSource',
     bindings: ['computeSearchPageTextMatches'],
   },
   {
     constant: 'READ_PAGE_SCAN_HELPERS_SOURCE',
     entry: 'scripts/page-script-entries/read-page-scan-helpers.ts',
+    accessor: 'getReadPageScanHelpersSource',
     bindings: ['scanPageText'],
   },
   {
     constant: 'PAGE_ROLE_NAME_HELPER_SOURCE',
     entry: 'scripts/page-script-entries/page-role-name-helper.ts',
+    accessor: 'getPageRoleNameHelperSource',
     bindings: ['createRoleNameResolver'],
   },
   {
     constant: 'PAGE_WAIT_CONDITION_HELPER_SOURCE',
     entry: 'scripts/page-script-entries/page-wait-condition-helper.ts',
+    accessor: 'getPageWaitConditionHelperSource',
     bindings: ['matchesWaitUrlPattern', 'waitForPageCondition', 'watchPageUrlChanges'],
   },
 ]
@@ -142,6 +168,38 @@ const CORE_WRAPPED_SCRIPTS: readonly WrappedScriptSpec[] = [
 
 const FEED_ADAPTERS_ENTRY = 'scripts/page-script-entries/feed-adapters.ts'
 const FEED_ADAPTERS_CONSTANT = 'FEED_ADAPTERS_BUNDLE_SOURCE'
+
+/**
+ * 供测试使用的结构化入口清单：扩展侧声明式 helper、core 侧 helper 与 feed adapters bundle
+ * 都在这里列出 constant / entry / bindings / accessor，测试据此断言生成结果与访问器形态，
+ * 无需扫描源码文本。
+ */
+export const PAGE_SCRIPT_SPECS: readonly PageScriptSpec[] = [
+  ...WRAPPED_SCRIPTS.map((spec): PageScriptSpec => ({
+    constant: spec.constant,
+    entry: spec.entry,
+    bindings: spec.bindings,
+    ...(spec.accessor ? { accessor: spec.accessor } : {}),
+    target: 'extension',
+    declaresBindings: true,
+  })),
+  ...CORE_WRAPPED_SCRIPTS.map((spec): PageScriptSpec => ({
+    constant: spec.constant,
+    entry: spec.entry,
+    bindings: spec.bindings,
+    ...(spec.accessor ? { accessor: spec.accessor } : {}),
+    target: 'core',
+    declaresBindings: true,
+  })),
+  {
+    constant: FEED_ADAPTERS_CONSTANT,
+    entry: FEED_ADAPTERS_ENTRY,
+    bindings: [],
+    accessor: 'getFeedAdaptersBundleSource',
+    target: 'extension',
+    declaresBindings: false,
+  },
+]
 
 /**
  * Bun 在 IIFE 输出里插入 `// 相对路径.ts` 模块注释；注释随 cwd 变化会让产物漂移，

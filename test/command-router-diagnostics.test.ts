@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { createMinimalRouter } from './command-router.test.js'
+import { createMinimalRouter } from './fixtures/minimal-router.js'
 
 describe('diagnostics and automatic snapshots', () => {
   test('records successful and failed actions without argument values', async () => {

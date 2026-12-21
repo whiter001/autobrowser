@@ -25,7 +25,7 @@ import {
 import { createRuntime } from '../src/node/runtime.js'
 import { createStaleTabHandleError } from '../extension/background/targeting.js'
 import { cliErrorPayload, runCli } from './command-line-test-utils.js'
-import { createMinimalRouter } from './command-router.test.js'
+import { createMinimalRouter } from './fixtures/minimal-router.js'
 import { stub } from './test-doubles.js'
 
 interface DiagnoseReport {

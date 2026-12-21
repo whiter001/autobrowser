@@ -1,12 +1,9 @@
-import { describe, expect, spyOn, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
-import os from 'node:os'
-import path from 'node:path'
-import { main } from '../src/cli.js'
+import { describe, expect, test } from 'bun:test'
 import { batchCommandRegistry } from '../src/cli/commands/batch.js'
 import { MAX_BATCH_DEPTH } from '../src/core/command-budget.js'
 import { validateCommandArgs } from '../src/core/command-spec.js'
 import type { CommandContext } from '../src/cli/commands/types.js'
+import { runCli } from './command-line-test-utils.js'
 import { stub } from './test-doubles.js'
 
 function isBatchStep(value: unknown): boolean {
@@ -35,106 +32,70 @@ interface BatchStepRecord {
 describe('cli batch command', () => {
   for (const args of [null, [], undefined, {}]) {
     test(`validates nested snapshot args ${JSON.stringify(args)} through CLI main before dispatch`, async () => {
-      const homeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-cli-batch-'))
-      const previousHome = process.env.AUTOBROWSER_HOME
-      const previousWorkspace = process.env.AUTOBROWSER_WORKSPACE
-      const stdout: string[] = []
-      const requests: unknown[] = []
-      const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (_url, init) => {
-        requests.push(JSON.parse(String(init?.body)))
-        return Response.json({ ok: true, result: { ok: true } })
-      }) as typeof fetch)
-      const stdoutSpy = spyOn(process.stdout, 'write').mockImplementation((chunk) => {
-        stdout.push(String(chunk))
-        return true
-      })
-      const stderrSpy = spyOn(process.stderr, 'write').mockImplementation(() => true)
-      process.env.AUTOBROWSER_HOME = homeDir
-      // 这个入口直接调 main，不走共享测试工具；关闭默认 auto workspace 以保持无 workspace 断言
-      process.env.AUTOBROWSER_WORKSPACE = 'off'
-
       const metadata = {
         id: 'nested-snapshot',
         label: 'baseline',
         when: { step: 1, truthy: true },
         skipRemainingOnFailure: true,
       }
-      try {
-        const exitCode = await main(
-          [
-            '--json',
-            '--server',
-            'http://127.0.0.1:3000',
-            '--tab',
-            't2',
-            '--frame',
-            '@f1',
-            'batch',
-            JSON.stringify([
-              {
-                command: 'batch',
-                args: {
-                  steps: ['snapshot', { command: ' snapshot ', args, ...metadata }],
-                },
-              },
-            ]),
-          ],
-          { openUrl: async () => {} },
-        )
-
-        if (args === null || Array.isArray(args)) {
-          expect(exitCode).toBe(1)
-          const payload = JSON.parse(stdout.join(''))
-          expect(payload.ok).toBe(false)
-          expect(payload.error.code).toBe('INVALID_COMMAND_ARGS')
-          expect(payload.error.message).toContain('args must be an object')
-          expect(fetchSpy).not.toHaveBeenCalled()
-          expect(requests).toHaveLength(0)
-        } else {
-          expect(exitCode).toBe(0)
-          expect(requests).toEqual([
+      const result = await runCli(
+        [
+          '--json',
+          '--server',
+          'http://127.0.0.1:3000',
+          '--tab',
+          't2',
+          '--frame',
+          '@f1',
+          'batch',
+          JSON.stringify([
             {
               command: 'batch',
               args: {
-                steps: [
-                  {
-                    command: 'batch',
-                    label: null,
-                    args: {
-                      steps: [
-                        {
-                          command: 'snapshot',
-                          args: { tabId: 't2', frame: '@f1' },
-                          label: null,
-                        },
-                        {
-                          command: 'snapshot',
-                          args: { tabId: 't2', frame: '@f1' },
-                          ...metadata,
-                        },
-                      ],
-                    },
-                  },
-                ],
+                steps: ['snapshot', { command: ' snapshot ', args, ...metadata }],
               },
             },
-          ])
-        }
-      } finally {
-        fetchSpy.mockRestore()
-        stdoutSpy.mockRestore()
-        stderrSpy.mockRestore()
-        if (previousHome === undefined) {
-          delete process.env.AUTOBROWSER_HOME
-        } else {
-          process.env.AUTOBROWSER_HOME = previousHome
-        }
-        if (previousWorkspace === undefined) {
-          delete process.env.AUTOBROWSER_WORKSPACE
-        } else {
-          process.env.AUTOBROWSER_WORKSPACE = previousWorkspace
-        }
-        await rm(homeDir, { recursive: true, force: true })
+          ]),
+        ],
+        { ok: true, result: { ok: true } },
+      )
+
+      if (args === null || Array.isArray(args)) {
+        expect(result.exitCode).toBe(1)
+        const payload = JSON.parse(result.stdout)
+        expect(payload.ok).toBe(false)
+        expect(payload.error.code).toBe('INVALID_COMMAND_ARGS')
+        expect(payload.error.message).toContain('args must be an object')
+        expect(result.fetchCalls).toHaveLength(0)
+      } else {
+        expect(result.exitCode).toBe(0)
+        expect(result.fetchCalls.map((call) => call.body)).toEqual([
+          {
+            command: 'batch',
+            args: {
+              steps: [
+                {
+                  command: 'batch',
+                  label: null,
+                  args: {
+                    steps: [
+                      {
+                        command: 'snapshot',
+                        args: { tabId: 't2', frame: '@f1' },
+                        label: null,
+                      },
+                      {
+                        command: 'snapshot',
+                        args: { tabId: 't2', frame: '@f1' },
+                        ...metadata,
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ])
       }
     })
   }

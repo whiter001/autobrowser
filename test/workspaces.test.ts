@@ -4,7 +4,7 @@ import { createWorkspaceManager } from '../extension/background/workspaces.js'
 import type { WorkspaceGroupApi } from '../extension/background/workspace-groups.js'
 import type { TabInput, TabWithId } from '../extension/background/types.js'
 import { stub, stubTab } from './test-doubles.js'
-import { createMinimalRouter } from './command-router.test.js'
+import { createMinimalRouter } from './fixtures/minimal-router.js'
 
 function tabIdFromInput(input: unknown): number {
   if (typeof input === 'number') return input

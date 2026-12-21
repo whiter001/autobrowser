@@ -48,11 +48,14 @@ describe('unified command descriptor single source', () => {
   })
 
   test('locks key descriptor capability sets to explicit expected commands', () => {
-    expect(
-      COMMAND_DESCRIPTORS.filter((d) => d.readonlyAllowed === true)
-        .map((d) => d.name)
-        .sort(),
-    ).toEqual([
+    // 这里维护的全量名单是回归锁（对能力集合的快照），不是第二个真源：生产代码仍只从
+    // COMMAND_DESCRIPTORS 派生；AGENTS.md 里「不要在别处重复维护命令名、action 列表或能力名单」
+    // 约束的是 help.ts / commands/index.ts / command-catalog.ts 等生产代码，测试里的显式期望
+    // 名单是刻意保留的回归网，用于发现能力被误增或误删。
+    const readonly = COMMAND_DESCRIPTORS.filter((d) => d.readonlyAllowed === true)
+      .map((d) => d.name)
+      .sort()
+    expect(readonly).toEqual([
       'actions',
       'console',
       'errors',
@@ -64,17 +67,29 @@ describe('unified command descriptor single source', () => {
       'snapshot',
       'wait',
     ])
+    // 关键子集断言保留，额外表达「哪些必须在 / 哪些必须不在」的语义意图
+    for (const name of ['actions', 'console', 'errors', 'get', 'search', 'snapshot', 'wait']) {
+      expect(readonly).toContain(name)
+    }
+    for (const name of ['click', 'goto', 'fill', 'eval', 'tab.list']) {
+      expect(readonly).not.toContain(name)
+    }
+    expect(readonly.every((name) => getCommandDescriptor(name)?.supportsTabTarget === true)).toBe(
+      true,
+    )
+
     expect(COMMAND_DESCRIPTORS.filter((d) => d.runLockTarget === true).map((d) => d.name)).toEqual([
       'tab.close',
     ])
     expect(COMMAND_DESCRIPTORS.filter((d) => d.actionField === 'type').map((d) => d.name)).toEqual([
       'set',
     ])
-    expect(
-      COMMAND_DESCRIPTORS.filter((d) => d.workspaceGlobal === true)
-        .map((d) => d.name)
-        .sort(),
-    ).toEqual([
+
+    // 全量回归锁：workspaceGlobal 的能力集合快照（见上方关于回归锁与真源的说明）
+    const workspaceGlobal = COMMAND_DESCRIPTORS.filter((d) => d.workspaceGlobal === true)
+      .map((d) => d.name)
+      .sort()
+    expect(workspaceGlobal).toEqual([
       'extension',
       'status',
       'tab.attach',
@@ -83,6 +98,14 @@ describe('unified command descriptor single source', () => {
       'tab.new',
       'workspace',
     ])
+    for (const name of ['extension', 'status', 'tab.list', 'tab.new', 'workspace']) {
+      expect(workspaceGlobal).toContain(name)
+    }
+    for (const name of ['open', 'goto', 'click', 'tab.select']) {
+      expect(workspaceGlobal).not.toContain(name)
+    }
+
+    // script 是唯一按 action 粒度绑定目标的混合命令
     expect(
       COMMAND_DESCRIPTORS.filter((d) => (d.tabTargetActions?.length ?? 0) > 0).map((d) => [
         d.name,

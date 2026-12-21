@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createPageObserveDomain } from '../extension/background/page-observe.js'
 import { computeSearchPageTextMatches } from '../extension/background/page-observe-search.js'
-import { createObserveState } from './page-observe.test.js'
+import { createObserveState } from './fixtures/page-observe-harness.js'
 import type { PageObserveDependencies } from '../extension/background/page-observe-context.js'
 import type { EvaluateInTabContext } from '../extension/background/types.js'
 import { stub, stubDebuggerCommand, stubTab } from './test-doubles.js'

@@ -1,8 +1,5 @@
-import { describe, expect, spyOn, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
-import os from 'node:os'
-import path from 'node:path'
-import { main } from '../src/cli.js'
+import { describe, expect, test } from 'bun:test'
+import { runCli, withCliEnv } from './command-line-test-utils.js'
 
 interface CapturedRequest {
   command: string
@@ -17,40 +14,19 @@ async function runCommandList(
   requests: CapturedRequest[]
   stdout: string
 }> {
-  const homeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-cli-command-list-'))
-  const previousHome = process.env.AUTOBROWSER_HOME
-  const previousWorkspace = process.env.AUTOBROWSER_WORKSPACE
-  const requests: CapturedRequest[] = []
-  const stdout: string[] = []
-  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (_url, init) => {
-    requests.push(JSON.parse(String(init?.body)) as CapturedRequest)
-    return Response.json({ ok: true, result: { commands: [], total: 0 } })
-  }) as typeof fetch)
-  const stdoutSpy = spyOn(process.stdout, 'write').mockImplementation((chunk) => {
-    stdout.push(String(chunk))
-    return true
-  })
-  const stderrSpy = spyOn(process.stderr, 'write').mockImplementation(() => true)
-  process.env.AUTOBROWSER_HOME = homeDir
   const envWorkspace = options.envWorkspace === undefined ? 'off' : options.envWorkspace
-  if (envWorkspace === null) delete process.env.AUTOBROWSER_WORKSPACE
-  else process.env.AUTOBROWSER_WORKSPACE = envWorkspace
-
-  try {
-    const exitCode = await main(['--json', '--server', 'http://127.0.0.1:3000', ...argv], {
-      openUrl: async () => {},
-    })
-    return { exitCode, requests, stdout: stdout.join('') }
-  } finally {
-    fetchSpy.mockRestore()
-    stdoutSpy.mockRestore()
-    stderrSpy.mockRestore()
-    if (previousHome === undefined) delete process.env.AUTOBROWSER_HOME
-    else process.env.AUTOBROWSER_HOME = previousHome
-    if (previousWorkspace === undefined) delete process.env.AUTOBROWSER_WORKSPACE
-    else process.env.AUTOBROWSER_WORKSPACE = previousWorkspace
-    await rm(homeDir, { recursive: true, force: true })
-  }
+  return await withCliEnv({ workspace: envWorkspace }, async () => {
+    const result = await runCli(
+      ['--json', '--server', 'http://127.0.0.1:3000', ...argv],
+      { ok: true, result: { commands: [], total: 0 } },
+      { preserveWorkspaceEnv: true },
+    )
+    return {
+      exitCode: result.exitCode,
+      requests: result.fetchCalls.map((call) => call.body as CapturedRequest),
+      stdout: result.stdout,
+    }
+  })
 }
 
 describe('cli command list options', () => {

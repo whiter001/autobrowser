@@ -7,7 +7,7 @@ import {
   EMPTY_META,
   explicitTabMeta,
   fallbackTabMeta,
-} from './command-router.test.js'
+} from './fixtures/minimal-router.js'
 
 describe('command router batch handling', () => {
   test('executes batch steps in sequence with a single command entry point', async () => {

@@ -9,6 +9,7 @@ import { runCli } from './command-line-test-utils.js'
 import { createCommandHandlers } from '../extension/background/command-handlers.js'
 import { COMMAND_CATALOG } from '../src/core/command-catalog.js'
 import { commandAutoSnapshots, commandSkipsTabQueue } from '../src/core/command-definitions.js'
+import { createMinimalRouter } from './fixtures/minimal-router.js'
 import { stub } from './test-doubles.js'
 import {
   COMMANDS_REFERENCE_PATH,
@@ -178,7 +179,9 @@ describe('cli argument parsing matches the command spec', () => {
 })
 
 describe('command catalog queue and auto-snapshot capabilities', () => {
-  // 精确锁住当前 router 行为：这些控制面命令不进 tab 页面 FIFO。
+  // 能力集合从 COMMAND_CATALOG 派生，但这里的全量名单是回归锁（能力集合快照），不是第二个真源：
+  // 生产代码只从 descriptor 元数据派生；测试里的显式期望名单刻意保留为回归网，
+  // 发现能力被误增或误删时立即失败。关键子集断言额外表达「哪些必须在 / 哪些必须不在」。
   const SKIPS_TAB_QUEUE = [
     'extension',
     'status',
@@ -197,7 +200,18 @@ describe('command catalog queue and auto-snapshot capabilities', () => {
     'reading-list',
     'diagnose',
   ]
-  // 与 router 原清单一致：成功后可按 auto-snapshot 设置自动附加页面快照。
+  const SKIPS_TAB_QUEUE_KEY_SUBSET = [
+    'extension',
+    'status',
+    'workspace',
+    'tab.list',
+    'target',
+    'command',
+    'bookmark',
+    'reading-list',
+    'diagnose',
+  ]
+  const QUEUED_KEY_SUBSET = ['goto', 'click', 'fill', 'snapshot', 'search', 'eval']
   const AUTO_SNAPSHOT = [
     'goto',
     'open',
@@ -222,6 +236,20 @@ describe('command catalog queue and auto-snapshot capabilities', () => {
     'mousewheel',
     'upload',
   ]
+  // 成功后可按 auto-snapshot 设置自动附加页面快照的关键动作子集。
+  const AUTO_SNAPSHOT_KEY_SUBSET = [
+    'goto',
+    'open',
+    'reload',
+    'click',
+    'fill',
+    'fillform',
+    'type',
+    'press',
+    'drag',
+    'drop',
+    'upload',
+  ]
 
   function catalogNamesWith(flag: 'skipsTabQueue' | 'autoSnapshot'): string[] {
     return uniqueSorted(
@@ -232,7 +260,14 @@ describe('command catalog queue and auto-snapshot capabilities', () => {
   }
 
   test('skipsTabQueue is derived from COMMAND_CATALOG with the exact expected set', () => {
-    expect(catalogNamesWith('skipsTabQueue')).toEqual(uniqueSorted(SKIPS_TAB_QUEUE))
+    const skipped = catalogNamesWith('skipsTabQueue')
+    expect(skipped).toEqual(uniqueSorted(SKIPS_TAB_QUEUE))
+    for (const command of SKIPS_TAB_QUEUE_KEY_SUBSET) {
+      expect(skipped).toContain(command)
+    }
+    for (const command of QUEUED_KEY_SUBSET) {
+      expect(skipped).not.toContain(command)
+    }
     for (const descriptor of COMMAND_CATALOG) {
       expect(commandSkipsTabQueue(descriptor.name)).toBe(descriptor.skipsTabQueue === true)
     }
@@ -244,7 +279,11 @@ describe('command catalog queue and auto-snapshot capabilities', () => {
   })
 
   test('autoSnapshot is derived from COMMAND_CATALOG with the exact expected set', () => {
-    expect(catalogNamesWith('autoSnapshot')).toEqual(uniqueSorted(AUTO_SNAPSHOT))
+    const autoSnapshots = catalogNamesWith('autoSnapshot')
+    expect(autoSnapshots).toEqual(uniqueSorted(AUTO_SNAPSHOT))
+    for (const command of AUTO_SNAPSHOT_KEY_SUBSET) {
+      expect(autoSnapshots).toContain(command)
+    }
     for (const descriptor of COMMAND_CATALOG) {
       expect(commandAutoSnapshots(descriptor.name)).toBe(descriptor.autoSnapshot === true)
     }
@@ -266,11 +305,67 @@ describe('command catalog queue and auto-snapshot capabilities', () => {
         ),
       )
     ).join('\n')
+    // 源码级不变式与下方运行时行为测试测的不是同一件事：这里锁「router 里没有第二份本地能力清单」，
+    // 防止有人为了让某命令跳过队列/自动快照，在 router 手写本地名单绕开共享 catalog。
     expect(source).not.toContain('CONTROL_COMMANDS')
     expect(source).not.toContain('AUTO_SNAPSHOT_COMMANDS')
     expect(source).toContain('commandSkipsTabQueue')
     expect(source).toContain('commandAutoSnapshots')
     expect(source).toContain('commandSkipsTabQueue(command) && !tabTargetable')
+  })
+
+  test('extension router applies catalog queue and auto-snapshot capabilities at runtime', async () => {
+    let release!: () => void
+    const blocker = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let markStarted!: () => void
+    const runningStarted = new Promise<void>((resolve) => {
+      markStarted = resolve
+    })
+    const { router, state, snapshotCalls } = createMinimalRouter({
+      evaluateScript: async () => {
+        markStarted()
+        await blocker
+        return 1
+      },
+    })
+
+    // 队列能力来自共享 catalog：控制面 command 绕过页面 tab FIFO，在 eval 未完成时就返回。
+    const runningEval = router.handleCommand({
+      command: 'eval',
+      args: { script: '1+1', tabId: 1 },
+    })
+    await runningStarted
+    const control = await router.handleCommand({ command: 'command', args: { action: 'list' } })
+    expect(control).toBeDefined()
+    // 页面命令仍排在 eval 之后
+    let snapshotSettled = false
+    const queuedSnapshot = router
+      .handleCommand({ command: 'snapshot', args: { tabId: 1 } })
+      .then((value) => {
+        snapshotSettled = true
+        return value
+      })
+    await Promise.resolve()
+    expect(snapshotSettled).toBe(false)
+    release()
+    await runningEval
+    await queuedSnapshot
+    expect(snapshotCalls).toHaveLength(1)
+
+    // auto-snapshot 开关由 descriptor 能力决定：click 附加，eval 不附加。
+    state.session.autoSnapshot = true
+    const clicked = await router.handleCommand({
+      command: 'click',
+      args: { selector: '#ok', tabId: 1 },
+    })
+    expect(clicked).toMatchObject({ snapshot: { snapshotId: 'snapshot-2' } })
+    expect(snapshotCalls).toHaveLength(2)
+    expect(await router.handleCommand({ command: 'eval', args: { script: '1+1', tabId: 1 } })).toBe(
+      1,
+    )
+    expect(snapshotCalls).toHaveLength(2)
   })
 })
 

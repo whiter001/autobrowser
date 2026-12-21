@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createConnectionFlow } from '../src/cli/connection-flow.js'
 import { parseCli } from '../src/cli/flags.js'
-import { cliErrorPayload, runCli } from './command-line-test-utils.js'
+import { cliErrorPayload, runCli, withCliGlobals } from './command-line-test-utils.js'
 
 describe('cli command routing', () => {
   test('allows title reads without a selector', async () => {
@@ -893,32 +893,30 @@ describe('cli command routing', () => {
     expect(flags.responseFormat).toBe('concise')
 
     const bodies: unknown[] = []
-    const originalFetch = globalThis.fetch
-    globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
-      bodies.push(JSON.parse(String(init?.body ?? '{}')))
-      return {
-        ok: true,
-        async json() {
-          return { ok: true, result: 42 }
-        },
-      }
-    }) as typeof fetch
-
-    try {
-      const flow = createConnectionFlow({
-        flags,
-        homeDir,
-        dependencies: {},
-        webDriverCommand: null,
-      })
-      const payload = await flow.requestCommand('http://127.0.0.1:57979', 'eval', {
-        script: 'value',
-        responseFormat: 'detailed',
-      })
-      expect(payload).toEqual({ ok: true, result: 42 })
-    } finally {
-      globalThis.fetch = originalFetch
-    }
+    await withCliGlobals(
+      {
+        fetchImpl: async () => ({
+          ok: true,
+          async json() {
+            return { ok: true, result: 42 }
+          },
+        }),
+      },
+      async ({ fetchCalls }) => {
+        const flow = createConnectionFlow({
+          flags,
+          homeDir,
+          dependencies: {},
+          webDriverCommand: null,
+        })
+        const payload = await flow.requestCommand('http://127.0.0.1:57979', 'eval', {
+          script: 'value',
+          responseFormat: 'detailed',
+        })
+        expect(payload).toEqual({ ok: true, result: 42 })
+        bodies.push(...fetchCalls.map((call) => call.body))
+      },
+    )
 
     expect(bodies).toEqual([
       { command: 'eval', args: { script: 'value', responseFormat: 'detailed' } },

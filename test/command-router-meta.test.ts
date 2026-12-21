@@ -6,7 +6,7 @@ import {
   explicitTabMeta,
   openConfirmDialog,
   singlePageInfo,
-} from './command-router.test.js'
+} from './fixtures/minimal-router.js'
 import { stubTab } from './test-doubles.js'
 
 describe('command router meta context', () => {
