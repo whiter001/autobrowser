@@ -19,6 +19,11 @@ const build = await Bun.build({
   ],
   outdir: outputDir,
   target: 'browser',
+  // 扩展入口必须产出经典脚本：页面（options/connect/offscreen）用 <script src> 加载，
+  // Service Worker 的 manifest 没声明 type:module，浏览器也按经典脚本解析。
+  // 一旦入口带 export，产物会变成 ESM（末尾多出 export {}），经典脚本解析直接失败、
+  // 整个入口静默不执行（例如 offscreen 录制器不再注册消息监听）。
+  format: 'iife',
 })
 
 if (!build.success) {

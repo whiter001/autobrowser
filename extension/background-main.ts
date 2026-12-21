@@ -37,6 +37,7 @@ import type { CDPResult } from '../src/core/playwright-cdp-types.js'
 import { createSessionDomain } from './background/session.js'
 import { createTracingDomain } from './background/tracing.js'
 import { createVideoDomain } from './background/video.js'
+import { isVideoTransferMessage } from './background/video-transfer.js'
 import { createWebMcpDomain } from './background/webmcp.js'
 import { createExtensionState, resetDiscardedRuntimeState } from './background/state.js'
 import { createTabSessionRegistry } from './background/tab-session.js'
@@ -162,6 +163,15 @@ const tracing = createTracingDomain({
 const video = createVideoDomain({
   getTargetTab,
   evaluateInTabContext,
+  // 握手恢复只读查询 tab 是否仍存在，不能顺带改写 targeting.targetTabId。
+  tabExists: async (tabId) => {
+    try {
+      await tabsGet(tabId)
+      return true
+    } catch {
+      return false
+    }
+  },
   browser: {
     getMediaStreamId: async (tabId) =>
       await chrome.tabCapture.getMediaStreamId({ consumerTabId: tabId }),
@@ -174,12 +184,27 @@ const video = createVideoDomain({
       })
     },
     sendMessage: async (message) => await chrome.runtime.sendMessage(message),
-    addResultListener: (listener) => {
-      chrome.runtime.onMessage.addListener((message) => {
-        if (message?.type === 'autobrowser.video.result') listener(message)
+    hasOffscreen: async () => await chrome.offscreen.hasDocument(),
+    addTransferMessageHandler: (handler) => {
+      chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+        if (!isVideoTransferMessage(message)) return false
+        Promise.resolve(handler(message as Record<string, unknown>)).then(
+          (response) => sendResponse(response),
+          (error: unknown) =>
+            sendResponse({
+              ok: false,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+        )
+        return true
       })
     },
   },
+})
+// SW 每次启动（含被回收后重启）都主动与 offscreen 重新握手：offscreen 会话不随 SW 消失，
+// 必须靠握手发现并清理孤儿录制，否则会一直占着标签流与内存。
+void video.recover().catch((error) => {
+  console.warn('failed to recover offscreen video sessions', error)
 })
 
 const webmcp = createWebMcpDomain({
@@ -267,6 +292,8 @@ const connection = createConnectionRuntime({
   clearTabRuntimeState: (tabId: number) => {
     network.removeRoutesForTab(tabId)
     tabSessions.dispose(tabId)
+    // 关 tab 路径同样要收敛视频录制：清理本地状态并丢弃 offscreen 会话。
+    video.handleTabRemoved(tabId)
   },
   detachDebugger: tabSessions.detachDebugger,
   handleDebuggerDetach: tabSessions.handleDetach,

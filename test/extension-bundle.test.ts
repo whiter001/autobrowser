@@ -5,6 +5,7 @@ import path from 'node:path'
 import { HELP_ROOT } from '../src/cli/help.js'
 
 const BUNDLE_PATH = path.resolve(import.meta.dir, '../chrome/background.js')
+const OFFSCREEN_SCRIPT_PATH = path.resolve(import.meta.dir, '../chrome/offscreen-recorder.js')
 
 /**
  * 扩展 Service Worker 只需要命令 schema（能力判定/描述符），不需要 CLI 帮助文案。
@@ -27,6 +28,27 @@ test.skipIf(!existsSync(BUNDLE_PATH))(
     for (const option of HELP_ROOT.options ?? []) {
       if (extensionOwnFlagHints.has(option)) continue
       expect(bundle).not.toContain(option)
+    }
+  },
+)
+
+/**
+ * 扩展入口产物必须是经典脚本：页面（options/connect/offscreen）用 <script src> 加载，
+ * Service Worker 的 manifest 没声明 type: module，浏览器同样按经典脚本解析。
+ * 入口一旦带 export，产物就会变成 ESM，经典脚本解析整体失败、入口静默不执行；
+ * 实测后果是 offscreen 录制器不再注册消息监听，video 命令全部报
+ * "Could not establish connection. Receiving end does not exist."。
+ */
+test.skipIf(!existsSync(OFFSCREEN_SCRIPT_PATH))(
+  '扩展入口产物不含顶层 import/export，可按经典脚本加载',
+  async () => {
+    const scriptNames = ['background.js', 'offscreen-recorder.js', 'options.js', 'connect.js']
+    for (const name of scriptNames) {
+      const scriptPath = path.resolve(import.meta.dir, '../chrome', name)
+      if (!existsSync(scriptPath)) continue
+      const script = await readFile(scriptPath, 'utf8')
+      expect(script, name + ' 不能带顶层 export').not.toMatch(/^export\s/m)
+      expect(script, name + ' 不能带顶层 import').not.toMatch(/^import\s/m)
     }
   },
 )

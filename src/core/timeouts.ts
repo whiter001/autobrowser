@@ -73,6 +73,10 @@ export const PLAYWRIGHT_CDP_START_IDLE_WAIT_TIMEOUT_MS = 30_000
 export const DIALOG_HANDLE_TIMEOUT_MS = 10_000
 export const TRACING_COMPLETION_TIMEOUT_MS = 30_000
 export const VIDEO_DEFAULT_MAX_DURATION_MS = 10 * 60_000
+/** 视频录制 offscreen 侧的安全兜底：后台计时器随 SW 失效时，maxDurationMs 之后再等多久自动停录。 */
+export const VIDEO_OFFSCREEN_SAFETY_GRACE_MS = 1_000
+/** 视频录制 offscreen 侧已完成但无人认领会话的最长保留时间。 */
+export const VIDEO_OFFSCREEN_COMPLETED_TTL_MS = 60_000
 
 /** 进程 / 本地工具等待。 */
 export const IDENTITY_POSIX_TIMEOUT_MS = 5_000

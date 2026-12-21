@@ -329,8 +329,8 @@ export const RUNTIME_STATE_SPECS = [
     id: 'activeVideo',
     disposition: 'keep',
     reason:
-      '视频录制与 offscreen document 生命周期由第十波单独改造；本波不改 video.ts/offscreen-recorder.ts，activeVideos 重启后自然为空',
-    afterRestart: '保持现状（交由第十波）',
+      'activeVideos/resultWaiters 是当前 SW 的录制控制态，不持久化；offscreen document 才是会话真源，SW 重启后由 background 启动握手（autobrowser.video.list）与 offscreen 重新对账：存活且 tab 仍存在的录制重建 activeVideos，其余孤儿会话由 autobrowser.video.discard 终止并记录诊断',
+    afterRestart: '保持现状：内存重建；启动握手恢复存活录制并清理孤儿会话，不留下无主录制',
   },
 ] as const satisfies readonly RuntimeStateSpec[]
 
