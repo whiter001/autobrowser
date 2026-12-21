@@ -605,6 +605,8 @@ describe('runtime snapshot', () => {
   })
 
   test('falls back when persisted state JSON is corrupted', async () => {
+    // 只覆盖兜底路径：外部破坏 / 历史遗留的损坏文件仍要能降级启动。
+    // 本进程自己的写盘由 writeFileAtomically 保证不会写出半截 JSON，不要拿这条日志当写入竞态的证据。
     const homeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-runtime-test-'))
     tempDirs.push(homeDir)
 
@@ -1107,8 +1109,8 @@ describe('runtime snapshot', () => {
     const successAt = runtime.snapshot().snapshot.lastSuccessAt
     await runtime.persist()
     runtime.detachExtension(socket)
-    // detach 会再调度一次后台落盘；Windows 上 writeFile 非原子覆盖，
-    // 不等待这次写入就立刻读取，负载下可能读到截断的 state.json（测试稳定性）。
+    // detach 会再调度一次后台落盘；persist() 返回时保证队列已排空、没有进行中的写入，
+    // 之后新建 runtime 读到的才是完整的最新状态（而不是正在被覆盖的半截 JSON）。
     await runtime.persist()
 
     const restored = await createTestRuntime({ homeDir })
@@ -1122,6 +1124,36 @@ describe('runtime snapshot', () => {
 
     const invalidated = await createTestRuntime({ homeDir })
     expect(invalidated.snapshot().snapshot.lastSuccessAt).toBeNull()
+  })
+
+  test('persist resolves with a complete state file and no background write still pending', async () => {
+    const homeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-runtime-test-'))
+    tempDirs.push(homeDir)
+    const runtime = await createTestRuntime({ homeDir })
+
+    runtime.handleExtensionMessage({
+      type: 'state',
+      activeTabId: 5,
+      targetTabId: 6,
+      pageEpochs: { 6: 2 },
+    })
+    runtime.setLastCommand('goto', { url: 'https://example.com/stable' })
+    // detach 会再触发一次后台调度；它和显式 persist 的等待者可能合并进同一轮写，
+    // persist 返回时必须是完整的最新内容，而不是正在被补写覆盖的半截文件。
+    runtime.detachExtension()
+    await runtime.persist()
+
+    const stateFilePath = path.join(homeDir, '.autobrowser', 'state.json')
+    const first = await readFile(stateFilePath, 'utf8')
+    expect(JSON.parse(first).snapshot).toMatchObject({
+      activeTabId: 5,
+      targetTabId: 6,
+      pageEpochs: { 6: 2 },
+      lastCommand: { command: 'goto', args: { url: 'https://example.com/stable' } },
+    })
+    // persist 返回后不应再有后台补写：再等一段时间文件内容必须保持不变
+    await delay(50)
+    expect(await readFile(stateFilePath, 'utf8')).toBe(first)
   })
 
   test('detaches the extension when heartbeats stop arriving', async () => {

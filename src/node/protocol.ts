@@ -173,10 +173,52 @@ export async function writeJsonFile(filePath: string, value: unknown): Promise<v
   await writeFileAtomically(filePath, content, { mode: 0o600 })
 }
 
+/** Windows 上替换目标时若目标被其他进程短暂打开（读取状态的 CLI / 杀毒扫描），rename 可能报这些错误 */
+const REPLACE_RETRYABLE_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
+/** 有限次重试的次数与退避基数（合计最多等待约 100ms，不能把写盘拖成长期阻塞） */
+const REPLACE_MAX_ATTEMPTS = 5
+const REPLACE_RETRY_BASE_DELAY_MS = 10
+
+function retryDelay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 /**
- * 原子写文件：先写同目录临时文件再 rename，避免进程中途被杀留下截断的文件。
- * Windows 上 rename 覆盖可能间歇性 EPERM/EBUSY，直接覆盖不会留下文件缺失窗口。
- * mode 传入时在 rename 之前收紧临时文件权限，避免目标文件出现权限窗口期。
+ * 用临时文件替换目标文件。
+ *
+ * POSIX 上 rename 覆盖是原子的，直接替换即可。
+ * Windows 上 rename 同样走 MoveFileEx(REPLACE_EXISTING)，但只要目标正被别的进程打开就可能失败，
+ * 因此做有限次短退避重试；仍然失败时退化为「删旧目标 → 改名临时文件」：
+ * 会有一个极短的目标缺失窗口（读侧看到 ENOENT 走默认值兜底），但绝不会像直接覆盖那样
+ * 让读侧读到「已截断 / 新旧混合」的半截 JSON（这正是要消灭的窗口）。
+ */
+async function replaceFile(tempPath: string, filePath: string): Promise<void> {
+  if (process.platform !== 'win32') {
+    await rename(tempPath, filePath)
+    return
+  }
+  for (let attempt = 1; attempt <= REPLACE_MAX_ATTEMPTS; attempt += 1) {
+    try {
+      await rename(tempPath, filePath)
+      return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code
+      if (typeof code !== 'string' || !REPLACE_RETRYABLE_CODES.has(code)) throw error
+      if (attempt < REPLACE_MAX_ATTEMPTS) {
+        await retryDelay(REPLACE_RETRY_BASE_DELAY_MS * attempt)
+        continue
+      }
+      // 重试耗尽：目标仍被短暂占用时选择删旧再改名，保证读侧要么 ENOENT、要么完整 JSON
+      await rm(filePath, { force: true })
+      await rename(tempPath, filePath)
+    }
+  }
+}
+
+/**
+ * 原子写文件：先写同目录临时文件，再一次性替换目标，任何时刻读到的目标要么是旧的完整内容、
+ * 要么是新的完整内容（Windows 上也不能直接覆盖写，否则并发读会读到截断/新旧混合的半截 JSON）。
+ * mode 传入时在替换之前收紧临时文件权限，避免目标文件出现权限窗口期；Windows 不支持 chmod 语义，保持不调用。
  */
 export async function writeFileAtomically(
   filePath: string,
@@ -184,14 +226,10 @@ export async function writeFileAtomically(
   options: { mode?: number } = {},
 ): Promise<void> {
   await mkdir(path.dirname(filePath), { recursive: true })
-  if (process.platform === 'win32') {
-    await writeFile(filePath, content, 'utf8')
-    return
-  }
   const tempPath = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`
   try {
     await writeFile(tempPath, content, 'utf8')
-    if (options.mode !== undefined) {
+    if (process.platform !== 'win32' && options.mode !== undefined) {
       try {
         await chmod(tempPath, options.mode)
       } catch (error) {
@@ -201,7 +239,7 @@ export async function writeFileAtomically(
         })
       }
     }
-    await rename(tempPath, filePath)
+    await replaceFile(tempPath, filePath)
   } catch (error) {
     await rm(tempPath, { force: true }).catch(() => {})
     throw error

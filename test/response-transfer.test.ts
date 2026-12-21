@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, setSystemTime, test } from 'bun:test'
 import {
   createResponseSender,
   MAX_RESPONSE_BYTES,
@@ -184,33 +184,92 @@ describe('response transfer', () => {
     }
   }, 1000)
 
-  test('deadline or send failure closes and releases the sender without retry loops', async () => {
-    for (const throws of [false, true]) {
-      const socket = mockSocket()
+  test('rejects an already expired response without closing the healthy socket', async () => {
+    const socket = mockSocket()
+    const sender = createResponseSender(socket)
+    try {
+      await expect(
+        sender.send(
+          { type: 'response', id: 'expired', ok: true, result: 'late' },
+          new Date(Date.now() - 1000).toISOString(),
+        ),
+      ).rejects.toThrow('Response transfer deadline already exceeded')
+      // 没发出过任何帧：socket 本身仍然健康，不应被误关，后续响应还能照常发送
+      expect(socket.readyState).toBe(1)
+      expect(socket.payloads).toHaveLength(0)
+      await sender.send({ type: 'response', id: 'next', ok: true, result: 'ok' })
+      expect(socket.payloads).toHaveLength(1)
+    } finally {
+      sender.dispose()
+    }
+  })
+
+  test('drops a response whose deadline passes before it starts sending without closing the socket', async () => {
+    const socket = mockSocket()
+    // 发送窗口已满：首帧发不出去，只会在 5ms 后由 pump 重新检查 deadline
+    socket.bufferedAmount = RESPONSE_BUFFER_BYTES
+    const sender = createResponseSender(socket)
+    const blocked = sender
+      .send({ type: 'response', id: 'blocked', ok: true, result: 'x'.repeat(2 * 1024 * 1024) })
+      .catch((error: unknown) => error)
+    const queued = sender.send(
+      { type: 'response', id: 'queued', ok: true, result: 'queued' },
+      new Date(Date.now() + 20_000).toISOString(),
+    )
+    try {
+      // 推进系统时间越过排队响应的 deadline，但仍早于首个响应的默认 deadline：
+      // 排队项在「发送前」被丢弃，socket 没有发过帧，应保持 OPEN
+      setSystemTime(new Date(Date.now() + 30_000))
+      await expect(queued).rejects.toThrow('Response transfer deadline exceeded before sending')
+      expect(socket.readyState).toBe(1)
+      expect(socket.payloads).toHaveLength(0)
+    } finally {
+      setSystemTime()
+      sender.dispose()
+    }
+    expect(await blocked).toBeInstanceOf(Error)
+  })
+
+  test('closes and releases the sender when the deadline passes after frames were sent', async () => {
+    const socket = mockSocket()
+    const sender = createResponseSender(socket)
+    try {
+      // 首帧发出时把系统时间推进到默认 deadline 之后：首轮 pump 是同步发送的，
+      // 下一轮 5ms 定时器 pump 必然看到「已开始发送 + 超过 deadline」，不依赖墙钟快慢
       socket.send = function (payload: string) {
-        if (throws) throw new Error('socket failed')
         this.payloads.push(payload)
         this.bufferedAmount += responseByteLength(payload)
+        setSystemTime(new Date(Date.now() + 10 * 60_000))
       }
-      const sender = createResponseSender(socket)
-      try {
-        await expect(
-          sender.send(
-            { type: 'response', id: 'a', ok: true, result: 'x'.repeat(2 * 1024 * 1024) },
-            new Date(Date.now() + 40).toISOString(),
-          ),
-        ).rejects.toMatchObject({ code: 'RESPONSE_TRANSFER_ERROR' })
-        expect(socket.readyState).toBe(3)
-        expect(socket.bufferedAmount).toBeLessThanOrEqual(RESPONSE_BUFFER_BYTES)
-        const sent = socket.payloads.length
-        await delay(20)
-        expect(socket.payloads).toHaveLength(sent)
-        await expect(sender.send({ type: 'response', id: 'b', ok: true })).rejects.toThrow(
-          'not open',
-        )
-      } finally {
-        sender.dispose()
-      }
+      await expect(
+        sender.send({ type: 'response', id: 'a', ok: true, result: 'x'.repeat(2 * 1024 * 1024) }),
+      ).rejects.toThrow('Response transfer deadline exceeded')
+      expect(socket.readyState).toBe(3)
+      expect(socket.bufferedAmount).toBeLessThanOrEqual(RESPONSE_BUFFER_BYTES)
+      const sent = socket.payloads.length
+      await delay(20)
+      expect(socket.payloads).toHaveLength(sent)
+      await expect(sender.send({ type: 'response', id: 'b', ok: true })).rejects.toThrow('not open')
+    } finally {
+      setSystemTime()
+      sender.dispose()
+    }
+  })
+
+  test('closes and releases the sender when sending a frame throws', async () => {
+    const socket = mockSocket()
+    socket.send = function () {
+      throw new Error('socket failed')
+    }
+    const sender = createResponseSender(socket)
+    try {
+      await expect(
+        sender.send({ type: 'response', id: 'a', ok: true, result: 'x'.repeat(2 * 1024 * 1024) }),
+      ).rejects.toThrow('Failed to send response over the socket')
+      expect(socket.readyState).toBe(3)
+      await expect(sender.send({ type: 'response', id: 'b', ok: true })).rejects.toThrow('not open')
+    } finally {
+      sender.dispose()
     }
   })
 

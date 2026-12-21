@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { access, mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -48,6 +48,46 @@ describe('protocol file helpers', () => {
       version: 3,
     })
   })
+
+  test('concurrent reads during writes never observe invalid or mixed JSON', async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-protocol-atomic-'))
+    tempDirs.push(tempDir)
+    const filePath = path.join(tempDir, '.autobrowser', 'state.json')
+    // 大小交替才能暴露「直接覆盖写」：旧文件尾巴没被截掉前，读侧会读到新旧混合的内容
+    const large = { version: 'large', payload: 'a'.repeat(200_000) }
+    const small = { version: 'small', payload: 'b'.repeat(100) }
+    await writeJsonFile(filePath, large)
+
+    let reading = true
+    let invalid = 0
+    let reads = 0
+    const reader = (async () => {
+      while (reading) {
+        try {
+          const text = await readFile(filePath, 'utf8')
+          reads += 1
+          try {
+            JSON.parse(text)
+          } catch {
+            invalid += 1
+          }
+        } catch (error) {
+          // 原子替换下最多只允许目标短暂缺失（读侧按 ENOENT 走默认值兜底），不允许非法内容
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        }
+      }
+    })()
+
+    for (let index = 0; index < 200; index += 1) {
+      await writeJsonFile(filePath, index % 2 === 0 ? small : large)
+    }
+    reading = false
+    await reader
+
+    expect(reads).toBeGreaterThan(0)
+    expect(invalid).toBe(0)
+    await expect(readJsonFile(filePath)).resolves.toEqual(large)
+  }, 30_000)
 
   test('returns the fallback when JSON content is corrupted', async () => {
     const tempDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-protocol-test-'))
