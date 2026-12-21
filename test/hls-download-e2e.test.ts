@@ -150,5 +150,6 @@ describe('HLS 真实合并（需要本机 ffmpeg）', () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
-  })
+    // 进程级慢用例：真实 spawn ffmpeg/ffprobe，显式给 30s 预算避免负载下被默认 5s 误杀。
+  }, 30_000)
 })

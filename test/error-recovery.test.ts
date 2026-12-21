@@ -13,9 +13,9 @@ import { runCli } from './command-line-test-utils.js'
 
 describe('error recovery contract', () => {
   test('derives retryability and repair guidance from the central error table', () => {
-    const timeout = createToolError('COMMAND_TIMEOUT', 'command timed out')
+    const timeout = createToolError('PLAYWRIGHT_SCRIPT_TIMEOUT', 'command timed out')
     expect(timeout).toMatchObject({
-      code: 'COMMAND_TIMEOUT',
+      code: 'PLAYWRIGHT_SCRIPT_TIMEOUT',
       retryable: true,
       suggestedAction: expect.stringContaining('command list'),
     })
@@ -28,12 +28,24 @@ describe('error recovery contract', () => {
       retryable: false,
     })
     expect(serializeCommandError(timeout)).toMatchObject({
-      code: 'COMMAND_TIMEOUT',
+      code: 'PLAYWRIGHT_SCRIPT_TIMEOUT',
       retryable: true,
     })
 
     const cli = buildCliErrorPayload(timeout, { command: 'eval' })
-    expect(cli.error).toMatchObject({ code: 'COMMAND_TIMEOUT', retryable: true })
+    expect(cli.error).toMatchObject({ code: 'PLAYWRIGHT_SCRIPT_TIMEOUT', retryable: true })
+
+    // legacy alias 仍可查，但按"结果未知绝不自动重放"固定为非重试
+    const legacy = createToolError('COMMAND_TIMEOUT', 'legacy command timeout')
+    expect(legacy).toMatchObject({
+      code: 'COMMAND_TIMEOUT',
+      retryable: false,
+      suggestedAction: expect.stringContaining('command status'),
+    })
+    expect(buildCliErrorPayload(legacy, { command: 'eval' }).error).toMatchObject({
+      code: 'COMMAND_TIMEOUT',
+      retryable: false,
+    })
 
     const hls = buildCliErrorPayload(
       new HlsDownloadError('ffmpeg 执行失败（退出码 254）', 'Error opening local segment'),

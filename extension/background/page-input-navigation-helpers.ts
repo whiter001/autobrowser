@@ -19,7 +19,7 @@ const DEFAULT_NAVIGATION_COMMIT_TIMEOUT_MS = NAVIGATION_DEFAULT_TIMEOUT_MS
 export const DEFAULT_NAVIGATION_SETTLE_TIMEOUT_MS = NAVIGATION_SETTLE_DEFAULT_TIMEOUT_MS
 // 导航指令本身（Page.reload / Page.navigate / navigateToHistoryEntry）的回执上界。
 // 导航会销毁旧 renderer，chrome.debugger 的回调在目标上下文消失后可能永远不触发；
-// 不设上界时扩展侧会一直挂着，relay 只能报 COMMAND_TIMEOUT，页面"其实已刷新"的事实被丢掉。
+// 不设上界时扩展侧会一直挂着，relay 只能报 COMMAND_DEADLINE_EXCEEDED，页面"其实已刷新"的事实被丢掉。
 // dispatchWithTabsApiFallback 里 Page.enable 与真正的导航指令是串行两段，各吃一份
 // budgetMs；计算总开销时必须按两份算，否则默认 100s 预算会被 5s 的低估吃掉余量。
 export const NAVIGATION_PREPARE_TIMEOUT_MS = NAVIGATION_DISPATCH_TIMEOUT_MS * 2

@@ -945,9 +945,13 @@ describe('runtime snapshot', () => {
 
     runtime.attachExtension(socket)
 
-    await expect(runtime.dispatchCommand('goto', { url: 'https://example.com' })).rejects.toThrow(
-      /command timed out after 150ms: goto/,
-    )
+    const gotoError = (await runtime
+      .dispatchCommand('goto', { url: 'https://example.com' })
+      .catch((error: unknown) => error)) as { code?: string; message?: string }
+    expect(gotoError.message).toMatch(/command timed out after 150ms: goto/)
+    expect(gotoError.code).toBe('COMMAND_DEADLINE_EXCEEDED')
+    // relay 兜底计时器只产出命令级 deadline 错误码，不再产出 legacy COMMAND_TIMEOUT
+    expect(gotoError.code).not.toBe('COMMAND_TIMEOUT')
     const messages = sent.map((message) => JSON.parse(message))
     const command = messages.find((message) => message.type === 'command')
     expect(command.deadlineAt).toBeString()
@@ -1103,6 +1107,9 @@ describe('runtime snapshot', () => {
     const successAt = runtime.snapshot().snapshot.lastSuccessAt
     await runtime.persist()
     runtime.detachExtension(socket)
+    // detach 会再调度一次后台落盘；Windows 上 writeFile 非原子覆盖，
+    // 不等待这次写入就立刻读取，负载下可能读到截断的 state.json（测试稳定性）。
+    await runtime.persist()
 
     const restored = await createTestRuntime({ homeDir })
     expect(restored.snapshot().snapshot.lastSuccessAt).toBe(successAt)

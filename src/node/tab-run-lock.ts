@@ -67,7 +67,7 @@ export class TabRunLock {
               const error = new Error(
                 `timed out waiting for existing commands on tab ${tabId} before running the Playwright script`,
               ) as ErrorWithCode
-              error.code = 'COMMAND_TIMEOUT'
+              error.code = 'PLAYWRIGHT_SCRIPT_TIMEOUT'
               error.retryable = true
               error.details = { tabId, runId }
               reject(error)

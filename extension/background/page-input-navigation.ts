@@ -453,7 +453,7 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       waitUntil,
       context,
     )
-    // 连分发前的响应预留都不够时不再发导航：与其让 relay 报 COMMAND_TIMEOUT，
+    // 连分发前的响应预留都不够时不再发导航：与其让 relay 报 COMMAND_DEADLINE_EXCEEDED，
     // 不如让调用方拿到明确的 partial 和剩余时间不足的原因。
     if (
       waitUntil !== 'none' &&
@@ -692,7 +692,7 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       waitUntil,
       context,
     )
-    // 连分发前的响应预留都不够时不再发导航：与其让 relay 报 COMMAND_TIMEOUT，
+    // 连分发前的响应预留都不够时不再发导航：与其让 relay 报 COMMAND_DEADLINE_EXCEEDED，
     // 不如让调用方拿到明确的 partial 和剩余时间不足的原因。
     if (
       waitUntil !== 'none' &&

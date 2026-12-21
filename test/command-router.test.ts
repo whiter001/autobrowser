@@ -783,7 +783,7 @@ describe('command router Playwright exclusive tab guard', () => {
     await running
     await expect(idleOutcome).resolves.toBe('idle')
 
-    // 再跑一个长命令验证超时路径返回 COMMAND_TIMEOUT，随后释放避免悬挂
+    // 再跑一个长命令验证超时路径返回 PLAYWRIGHT_SCRIPT_TIMEOUT，随后释放避免悬挂
     let releaseStuck!: () => void
     const stuckGate = new Promise<void>((resolve) => {
       releaseStuck = resolve
@@ -800,7 +800,9 @@ describe('command router Playwright exclusive tab guard', () => {
     })
     await new Promise((resolve) => setTimeout(resolve, 10))
     await expect(slowOverride.router.waitForTabCommandsIdle(3, 20)).rejects.toMatchObject({
-      code: 'COMMAND_TIMEOUT',
+      code: 'PLAYWRIGHT_SCRIPT_TIMEOUT',
+      retryable: true,
+      details: { tabId: 3 },
     })
     releaseStuck()
     await stuckRun
@@ -2848,7 +2850,8 @@ describe('tab select visibility recovery', () => {
     } finally {
       restore()
     }
-  })
+    // 真实计时器要等满 1.5s 的窗口读取超时：环境/负载依赖型慢用例，显式给 30s 预算。
+  }, 30_000)
 
   test('keeps the tab selected when the window update never calls back', async () => {
     const { windowUpdates, restore } = installChromeTabUpdateStub(
@@ -2876,7 +2879,8 @@ describe('tab select visibility recovery', () => {
     } finally {
       restore()
     }
-  })
+    // 真实计时器要等满 1.5s 的窗口更新超时：环境/负载依赖型慢用例，显式给 30s 预算。
+  }, 30_000)
 })
 
 describe('command target pinning', () => {

@@ -58,4 +58,6 @@ test.skipIf(!existsSync(launcher))(
       await rm(prefix, { recursive: true, force: true })
     }
   },
+  // 进程级慢用例：真实 spawnSync 原生 launcher，显式给 30s 预算。
+  30_000,
 )

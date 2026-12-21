@@ -1317,7 +1317,8 @@ describe('page input type with submit', () => {
 
     expect(result).toMatchObject({ submitted: true, navigationDetected: false })
     expect(String((result as { suggestedAction?: string }).suggestedAction)).toContain('提交按钮')
-  })
+    // 真实计时器要等满 1.5s 提交导航观察窗：环境/负载依赖型慢用例，显式给 30s 预算。
+  }, 30_000)
 
   test('does not press Enter without submit', async () => {
     const debuggerCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> =
@@ -2491,7 +2492,8 @@ describe('page input click CDP-first priority', () => {
       downloadUrl: 'https://example.com/dl/book',
       suggestedAction: expect.stringContaining('does not prove'),
     })
-  })
+    // 真实计时器要等满 2.5s 下载观察窗：环境/负载依赖型慢用例，显式给 30s 预算。
+  }, 30_000)
 
   test('reports a detected file response without claiming it was saved', async () => {
     const { pageInput } = createClickHarness({

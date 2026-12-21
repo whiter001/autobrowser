@@ -66,7 +66,7 @@ autobrowser 是面向 Chrome/Edge 的浏览器自动化 CLI，通过本地 relay
 - `goto`/`open` 返回 `outcome`（dispatched|completed|partial）、`phase`（dispatch|commit|settle）、`settled`/`settleReason`；`reload` 另带 `committed`、`dispatchTimedOut`、`observedUrl`/`observedTitle`/`observedEpoch` 和回显 `waitUntil`；`back`/`forward` 返回 `navigated`/`settled`。
 - 只改 hash 是同文档导航，不整页刷新（`navigationType:"same-document"`、`documentReloaded:false`）。`completed` 不代表 SPA 已渲染目标路由，用 `--wait-for selector <目标路由独有元素>` 验证；确实需要整页初始化才 `reload`。
 - `partial` 先看字段：`phase:"commit"` + `committed:false` 是没提交；`phase:"settle"` + `committed:true` 是已提交但未稳定（长轮询常见，不等于失败）。先 `get url`、必要时 `eval document.readyState` 核实，**不要因为 partial 重发 `reload`**。
-- `COMMAND_TIMEOUT`（`error.details.commandId`）时导航往往已发生：用 `command status <id>` 查最终状态并核对页面。`completed_late` 的 `result` 是迟到结果，不要重复执行；`failed_late` 看 `error` 再检查页面。
+- `COMMAND_DEADLINE_EXCEEDED`（`error.details.commandId`）时导航往往已发生：用 `command status <id>` 查最终状态并核对页面。`completed_late` 的 `result` 是迟到结果，不要重复执行；`failed_late` 看 `error` 再检查页面。Playwright 脚本桥自身的域内超时（等待在途命令收尾 / 脚本执行超时）是 `PLAYWRIGHT_SCRIPT_TIMEOUT`，同样先用 `command status <id>` 核对现场，不要重放有副作用的脚本。
 - `COMMAND_EXECUTION_UNKNOWN` 时 relay 会先在剩余预算内等重连，并按原 commandId 查询历史；若已有保留结果的 `completed_late`，会直接恢复原结果。仍返回 unknown 时再手工查 `command status` 和页面。只有 `snapshot/get/tab.list/status` 等白名单只读命令会在恢复失败后按剩余预算自动重试一次，点击/填写/导航等副作用绝不重放。batch 的 `retries` 不是幂等保证，提交/付款/删除不要仅因报错重放。
 - `pageEpoch` 在重连/重载后从 1 重计，旧 `@eN#pX`/`@fN#pX` 会过期：先 `snapshot` 再操作。页面卡死时用 `command list`、`tab list`、`target clear`、`tab close <tN>` 恢复；页面仍可响应时再运行 `snapshot`，不要连续重试堆积命令。
 - 请求预算默认 100 秒，显式超时加 5 秒传输余量；完整预算、feed/batch 上限见 [diagnostics-and-waiting.md](references/diagnostics-and-waiting.md)。

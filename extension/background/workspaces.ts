@@ -121,7 +121,7 @@ export function createWorkspaceManager({
 
   /**
    * 归属提交之后的展示层/落盘尾部必须有界等待：chrome.* 回调或 storage 写挂住时，
-   * relay 会先报 COMMAND_TIMEOUT，而内存里的 attachment/target 其实已经生效。
+   * relay 会先报 COMMAND_DEADLINE_EXCEEDED，而内存里的 attachment/target 其实已经生效。
    * 超时只记 warning，绝不把已提交的归属回滚成失败。
    */
   async function boundedTailTask<T>(

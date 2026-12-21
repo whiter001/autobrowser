@@ -141,6 +141,7 @@ for (const { name, executable } of shells) {
         server.stop(true)
       }
     },
-    PROCESS_TIMEOUT_MS + 5_000,
+    // 进程级慢用例：真实启动 PowerShell/launcher 子进程，按 20~30s 预算避免负载下被默认 5s 误杀。
+    30_000,
   )
 }

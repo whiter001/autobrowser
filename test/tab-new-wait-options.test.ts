@@ -219,7 +219,7 @@ describe('tab new navigation wait options', () => {
 
   test('falls back to meta url/title when the tab summary refresh fails', async () => {
     for (const tabListPayload of [
-      { ok: false, error: { code: 'COMMAND_TIMEOUT', message: 'tab list timed out' } },
+      { ok: false, error: { code: 'PLAYWRIGHT_SCRIPT_TIMEOUT', message: 'tab list timed out' } },
       { ok: true, result: { tabs: [] } },
       { ok: true, result: { tabs: [{ id: 7, handle: 't7', url: 'https://other.example/' }] } },
     ]) {
@@ -251,7 +251,7 @@ describe('tab new navigation wait options', () => {
       {
         fetchImpl: navigationFetchMock({
           ok: false,
-          error: { code: 'COMMAND_TIMEOUT', message: 'navigation timed out' },
+          error: { code: 'PLAYWRIGHT_SCRIPT_TIMEOUT', message: 'navigation timed out' },
         }),
       },
     )

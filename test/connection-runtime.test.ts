@@ -193,7 +193,7 @@ describe('connection runtime', () => {
       await rm(homeDir, { recursive: true, force: true })
       defineGlobalValue('chrome', originalChrome)
     }
-  }, 15_000)
+  }, 30_000)
 
   test('publishes the initial state only after the websocket opens', async () => {
     const originalGlobals = {

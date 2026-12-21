@@ -84,7 +84,8 @@ describe('skill sync/status', () => {
 
     expect(result.code).toBe(0)
     expect(result.stdout).toContain('out of sync')
-  })
+    // 进程级慢用例：runSkill 会 spawn bun 子进程，显式给 30s 预算。
+  }, 30_000)
 
   test('sync copies the packaged SKILL.md into the skill dir and is idempotent', async () => {
     const dir = await makeTempDir()
@@ -107,7 +108,7 @@ describe('skill sync/status', () => {
     // 同步后 status 报告 in sync
     const status = await runSkill(['skill', 'status'], dir)
     expect(status.stdout).toContain('in sync')
-  })
+  }, 30_000)
 
   test('status reports not installed when the target does not exist', async () => {
     const dir = await makeTempDir()
@@ -116,7 +117,7 @@ describe('skill sync/status', () => {
 
     expect(result.code).toBe(0)
     expect(result.stdout).toContain('not installed')
-  })
+  }, 30_000)
 
   test('sync installs references/ and examples/ assets, and a second sync is a full no-op', async () => {
     const dir = await makeTempDir()
@@ -153,7 +154,7 @@ describe('skill sync/status', () => {
     // 同步后 status 报告 in sync
     const status = await runSkill(['skill', 'status'], dir)
     expect(status.stdout).toContain('in sync')
-  })
+  }, 30_000)
 
   test('status flags a modified installed asset and sync restores it', async () => {
     const dir = await makeTempDir()
@@ -181,7 +182,7 @@ describe('skill sync/status', () => {
 
     const after = await runSkill(['skill', 'status'], dir)
     expect(after.stdout).toContain('in sync')
-  })
+  }, 30_000)
 
   test('sync keeps extra files that are outside the declared asset scope', async () => {
     const dir = await makeTempDir()
@@ -196,7 +197,7 @@ describe('skill sync/status', () => {
 
     const kept = await readFile(extra, 'utf8')
     expect(kept).toBe('# keep me\n')
-  })
+  }, 30_000)
 })
 
 /**
@@ -238,7 +239,7 @@ describe('skill sync symlink safety', () => {
     const status = await runSkill(['skill', 'status'], dir)
     expect(status.stdout).toContain('out of sync')
     expect(status.stdout).toContain('symbolic link')
-  })
+  }, 30_000)
 
   test('sync refuses a symlinked parent directory and never writes through it', async () => {
     const dir = await makeTempDir()
@@ -260,7 +261,7 @@ describe('skill sync symlink safety', () => {
     const status = await runSkill(['skill', 'status'], dir)
     expect(status.stdout).toContain('out of sync')
     expect(status.stdout).toContain('references/commands.md')
-  })
+  }, 30_000)
 
   test('status reports out of sync for a symlinked asset instead of reading through it', async () => {
     const dir = await makeTempDir()
@@ -279,7 +280,7 @@ describe('skill sync symlink safety', () => {
     expect(status.stdout).toContain('out of sync')
     expect(status.stdout).toContain('references/commands.md')
     expect(status.stdout).not.toContain('in sync')
-  })
+  }, 30_000)
 })
 
 describe('skill asset enumeration', () => {

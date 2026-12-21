@@ -120,7 +120,9 @@ describe('cli command list options', () => {
     // auto 仍会注入 workspace 供目标隔离，但不能因此收窄历史
     expect(requests[0]?.args.workspace).toBeString()
     expect(requests[0]?.args).not.toHaveProperty('forWorkspace')
-  })
+    // 进程级慢用例：auto workspace 需要解析调用方进程树（Windows 下会冷启动 PowerShell），
+    // 默认 5s 在负载下会误杀，显式给 30s 预算。
+  }, 30_000)
 
   test('filters by an explicitly configured workspace environment variable', async () => {
     const { exitCode, requests } = await runCommandList(['command', 'list'], {

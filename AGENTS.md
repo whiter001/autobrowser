@@ -47,6 +47,20 @@ autobrowser的提示宗旨,为了让AI更好的了解和使用autobrowser的操�
 - **取消传播**：relay 的 `cancel` → `extension/background/connection.ts` → `command-router` 的 `cancelCommandAfterReady` → `commandQueue.cancel`（`COMMAND_CANCELLED`）。relay 因命令级 deadline 到期发来的 `cancel`（`reason: 'relay timeout'`）走 `commandQueue.expireDeadline`，与本地 deadline 计时器同一条 `settleDeadlineExceeded` 路径（终态 `failed` + `COMMAND_DEADLINE_EXCEEDED`），避免 relay 计时器抢跑时留下 `cancelled`/`failed_late` 的分叉语义；父 batch 的 context signal 通过 `parentSignal` 联动取消未执行的子步骤；已执行的副作用不可撤销。
 - `test/cancellation-contract.test.ts` 锁定这套契约：排队/执行中取消、运行中 deadline 到期必须 settle 为 `failed`（旧语义"只 abort signal、队列项仍 running"已被有意替换）、deadline 边界（正好到期 / 差 1ms）、父子取消传播、扩展重载恢复、relay↔扩展断连清理与迟到结果恢复、不重复结算（同一 commandId 唯一终态）、deadline 错误 `retryable=false` 与稳定形状。修改 deadline/取消/队列语义时必须同步更新并跑该文件。
 
+### 错误码改名与迁移
+
+- **`COMMAND_TIMEOUT` 已拆分**，旧码不再由生产代码产出：
+  - 命令级 deadline 超时 → `COMMAND_DEADLINE_EXCEEDED`（`src/core/command-deadline.ts` 的 `createCommandDeadlineError`、`src/node/runtime.ts` 的 relay 兜底计时器、`extension/background/command-queue.ts` 的 `settleDeadlineExceeded`；`retryable: false`，结果未知绝不自动重放）。
+  - Playwright 脚本桥自身的域内超时（等待在途页面命令收尾 / 脚本执行超时）→ `PLAYWRIGHT_SCRIPT_TIMEOUT`（`extension/background/command-router.ts` 的 `waitForTabCommandsIdle`、`src/node/tab-run-lock.ts` 的 `TabRunLock.acquireRun`、`src/node/playwright-runner.ts` 的 `withTimeout`；中央表默认 `retryable: true`，`playwright-runner.ts` 因副作用可能已发生显式覆盖为 `false`）。
+- **legacy alias 保留**：`COMMAND_TIMEOUT` 仍留在 `src/core/error-actions.ts` 的 `ERROR_ACTIONS` 中，`retryable: false`（对齐"结果未知绝不自动重放"），`action` 与 `COMMAND_DEADLINE_EXCEEDED` 共用同一文案。新代码不得再产出该码；它只为兼容旧 agent / 外部脚本按码字符串判断保留，不要删除。
+- **`mapDiagnoseCause` 不新增取值**：`COMMAND_DEADLINE_EXCEEDED` 与 legacy `COMMAND_TIMEOUT` 显式映射为 `unknown`（命令级超时结果未知，宁可给 `unknown` 也不猜），不修改 `DiagnoseCause` 集合与既有 cause 文案。
+- **迁移规则**：新增/修改代码只产出新码；测试与文档按新码书写；旧码只出现在 legacy alias 的兼容性断言中。
+
+## 测试稳定性约定
+
+- bun 默认单用例超时是 5 秒。进程级 / 环境依赖型慢用例（真实跑 CLI 主流程并触发进程树查询、起临时目录与改环境变量、spawn 外部 shell / launcher、真实 socket、等待真实计时器窗口等）在负载下会超过 5 秒，**必须显式给 `test(name, fn, timeoutMs)` 第三参数**，取值 20~30 秒（如 `30_000`）。
+- 保持断言不变，不要靠放宽断言或跳过测试来"解决"超时；不属于进程级 / 环境依赖型的快用例保持默认预算，不要无差别加超时。
+
 ## 本仓库安装与升级约定
 
 在本仓库安装或升级本机 autobrowser 时，默认使用当前源码构建并全局链接，不使用 `npm i -g @whiter001/autobrowser`、`npm rebuild -g` 等 npm 发布包安装方式，也不要把 `bun run src/cli.ts` 当成安装后的日常入口。

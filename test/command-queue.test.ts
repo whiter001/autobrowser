@@ -172,6 +172,27 @@ describe('command queue', () => {
     expect(ran).toBe(false)
   })
 
+  test('deadline settlement only reports COMMAND_DEADLINE_EXCEEDED, never legacy COMMAND_TIMEOUT', async () => {
+    const queue = createCommandQueue()
+    const running = queue.enqueue('tab:1', async () => new Promise(() => {}), {
+      id: 'running-deadline',
+      deadlineAt: new Date(Date.now() + 10).toISOString(),
+      deadlineSource: 'relay',
+    })
+    const runningError = (await running.catch((error: unknown) => error)) as { code?: string }
+    expect(runningError.code).toBe('COMMAND_DEADLINE_EXCEEDED')
+    expect(runningError.code).not.toBe('COMMAND_TIMEOUT')
+
+    const queued = queue.enqueue('tab:2', async () => 'never', {
+      id: 'queued-deadline',
+      deadlineAt: new Date(Date.now() - 1).toISOString(),
+      deadlineSource: 'relay',
+    })
+    const queuedError = (await queued.catch((error: unknown) => error)) as { code?: string }
+    expect(queuedError.code).toBe('COMMAND_DEADLINE_EXCEEDED')
+    expect(queuedError.code).not.toBe('COMMAND_TIMEOUT')
+  })
+
   test('keeps a late result available after the caller deadline', async () => {
     const queue = createCommandQueue()
     let finish!: (result: unknown) => void

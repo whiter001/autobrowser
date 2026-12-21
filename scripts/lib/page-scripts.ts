@@ -112,6 +112,11 @@ const WRAPPED_SCRIPTS: readonly WrappedScriptSpec[] = [
     bindings: ['scanPageText'],
   },
   {
+    constant: 'PAGE_ROLE_NAME_HELPER_SOURCE',
+    entry: 'scripts/page-script-entries/page-role-name-helper.ts',
+    bindings: ['createRoleNameResolver'],
+  },
+  {
     constant: 'PAGE_WAIT_CONDITION_HELPER_SOURCE',
     entry: 'scripts/page-script-entries/page-wait-condition-helper.ts',
     bindings: ['matchesWaitUrlPattern', 'waitForPageCondition', 'watchPageUrlChanges'],

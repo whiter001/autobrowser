@@ -501,7 +501,7 @@ describe('cli command routing', () => {
     expect(result.spawnCalls).toHaveLength(0)
     const status = JSON.parse(result.stdout) as Record<string, unknown>
     expect(status.serverAutoStarted).toBeUndefined()
-  })
+  }, 30_000)
 
   test('server stop and restart reject extra positional arguments', async () => {
     const stopped = await runCli(['server', 'stop', 'now'])

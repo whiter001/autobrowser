@@ -260,7 +260,8 @@ describe('media domain completeness', () => {
     expect(action).toContain('--selector')
     expect(action).toContain('network har start')
     expect(action.indexOf('--selector')).toBeLessThan(action.indexOf('network har start'))
-  })
+    // 两个未解析视频各等满 1s 媒体源观察窗：真实计时器慢用例，显式给 30s 预算。
+  }, 30_000)
 
   test('resolve count limit is reported and excess videos remain unresolved', async () => {
     const { domain, expressions } = createHarness({

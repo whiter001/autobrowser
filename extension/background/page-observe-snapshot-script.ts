@@ -1,5 +1,5 @@
 import { ANT_TREE_NODE_SELECTOR } from './page-observe-helpers.js'
-import { PAGE_CONTEXT_HELPERS_SOURCE } from './page-script-sources.js'
+import { PAGE_CONTEXT_HELPERS_SOURCE, PAGE_ROLE_NAME_HELPER_SOURCE } from './page-script-sources.js'
 
 export interface SnapshotExpressionParams {
   refAttribute: string
@@ -29,6 +29,8 @@ export function buildSnapshotExpression(params: SnapshotExpressionParams): strin
         const previousSignatures = ${JSON.stringify(params.previousSignatures)};
 
 ${PAGE_CONTEXT_HELPERS_SOURCE}
+
+${PAGE_ROLE_NAME_HELPER_SOURCE}
 
         // 隐藏或冻结标签页可能不再执行宏任务，等待 timer 会让 CDP awaitPromise 永久挂起。
         const yieldToBrowser = () => document.hidden
@@ -74,51 +76,21 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
           if (result.length < text.length) fieldsTruncated = true;
           return result;
         };
-        const isPassword = (node) => node instanceof HTMLInputElement && node.type.toLowerCase() === 'password';
-        // 密码值不参与名称兜底、文本或签名；保留显式可访问名称以便定位。
-        const readValue = (node) => !isPassword(node) && typeof node.value === 'string' ? node.value : null;
-        const readText = (node) => isPassword(node) ? '' : collapseWhitespace(bounded(node.innerText || node.textContent || '', 2048));
-        const getAssociatedLabel = (node) => {
-          const label = nameIndex.lookupLabel(node, node.id);
-          return label ? readText(label) : '';
-        };
-        const getAriaLabelledByText = (node) => splitWhitespaceTokens(node.getAttribute('aria-labelledby'))
-          .map((id) => nameIndex.lookupId(node, id)).filter(Boolean).map(readText).filter(Boolean).join(' ');
-
-        const inferRole = (node) => {
-          const explicitRole = node.getAttribute('role');
-          if (explicitRole) {
-            return explicitRole;
-          }
-
-          if (node.matches(antTreeNodeSelector)) return 'treeitem';
-
-          const tagName = node.tagName.toLowerCase();
-          if (tagName === 'a' && node.getAttribute('href')) return 'link';
-          if (tagName === 'button') return 'button';
-          if (tagName === 'select') return 'combobox';
-          if (tagName === 'textarea') return 'textbox';
-          if (tagName === 'summary') return 'button';
-          if (tagName === 'input') {
-            const inputType = (node.getAttribute('type') || 'text').toLowerCase();
-            if (['button', 'submit', 'reset'].includes(inputType)) return 'button';
-            if (inputType === 'checkbox') return 'checkbox';
-            if (inputType === 'radio') return 'radio';
-            return 'textbox';
-          }
-
-          return null;
-        };
-
-        const names = new Map();
-        const getName = (node) => {
-          if (!names.has(node)) names.set(node,
-            node.getAttribute('aria-label')?.trim() || getAriaLabelledByText(node) ||
-            getAssociatedLabel(node) || node.getAttribute('alt')?.trim() ||
-            node.getAttribute('title')?.trim() || node.getAttribute('placeholder')?.trim() ||
-            readValue(node)?.trim() || readText(node));
-          return names.get(node);
-        };
+        const {
+          isPassword,
+          readValue,
+          readText,
+          getAccessibleName,
+          inferRole,
+        } = createRoleNameResolver({
+          nameIndex,
+          antTreeNodeSelector,
+          // 属性只 trim、文本折叠前按 2048 字节截断、不合并原生 node.labels：
+          // 保持 snapshot 既有名称/文本输出，本波只统一显式 role 归一化。
+          normalizeAttribute: (value) => (value == null ? '' : String(value).trim()),
+          limitText: (text) => bounded(text, 2048),
+          includeNativeLabels: false,
+        });
 
         const toNodeSummary = (node) => ({
           tag: bounded(node.tagName),
@@ -227,7 +199,7 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
           const item = {
             ref: '@e' + index + '#p' + pageEpoch,
             tag: bounded(element.tagName.toLowerCase()), role: role ? bounded(role) : null,
-            text: bounded(readText(element), 240), name: bounded(getName(element), 240),
+            text: bounded(readText(element), 240), name: bounded(getAccessibleName(element), 240),
             value: readValue(element) === null ? null : bounded(readValue(element)),
             placeholder: bounded(element.getAttribute('placeholder')) || null,
             type: element instanceof HTMLInputElement ? bounded(element.type || 'text') : null,

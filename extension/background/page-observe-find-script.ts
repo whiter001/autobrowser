@@ -1,6 +1,6 @@
 import { AGENT_ELEMENT_REF_ATTRIBUTE } from '../../src/core/agent-selectors.js'
 import { ANT_TREE_NODE_SELECTOR } from './page-observe-helpers.js'
-import { PAGE_CONTEXT_HELPERS_SOURCE } from './page-script-sources.js'
+import { PAGE_CONTEXT_HELPERS_SOURCE, PAGE_ROLE_NAME_HELPER_SOURCE } from './page-script-sources.js'
 
 export interface SemanticFindExpressionParams {
   pageEpoch: number
@@ -34,6 +34,8 @@ export function buildSemanticFindExpression(params: SemanticFindExpressionParams
 
 ${PAGE_CONTEXT_HELPERS_SOURCE}
 
+${PAGE_ROLE_NAME_HELPER_SOURCE}
+
         const shadowTraversal = deepCollectElementsWithStats(document);
         const deepElements = shadowTraversal.elements;
         const shadowStats = shadowTraversal.stats;
@@ -54,6 +56,20 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
 
         const normalizeText = (value) => collapseWhitespace(value);
 
+        const {
+          readText,
+          getAssociatedLabelText,
+          getAccessibleName,
+          inferRole,
+        } = createRoleNameResolver({
+          nameIndex,
+          antTreeNodeSelector,
+          // 与 find 既有行为一致：属性与 value 用 collapseWhitespace 归一化、文本不截断、
+          // 关联 label 合并原生 node.labels。
+          normalizeAttribute: (value) => normalizeText(value),
+          includeNativeLabels: true,
+        });
+
         const matchesText = (candidate, needle) => {
           const normalizedCandidate = normalizeText(candidate).toLowerCase();
           const normalizedNeedle = normalizeText(needle).toLowerCase();
@@ -64,77 +80,6 @@ ${PAGE_CONTEXT_HELPERS_SOURCE}
           return exact
             ? normalizedCandidate === normalizedNeedle
             : normalizedCandidate.includes(normalizedNeedle);
-        };
-
-        const isPassword = (node) => node instanceof HTMLInputElement && node.type.toLowerCase() === 'password';
-        // 与 snapshot 一致：密码不参与名称或文本兜底，也不读取 value getter。
-        const readValue = (node) => !isPassword(node) && typeof node.value === 'string' ? normalizeText(node.value) : '';
-        const readText = (node) => isPassword(node) ? '' : normalizeText(node?.innerText || node?.textContent || '');
-
-        const getAssociatedLabelText = (node) => {
-          // 原生 labels 已包含 for 关联；按节点身份合并双来源，保留不同 label 的同文语义。
-          const labels = new Set();
-          if ('labels' in node && node.labels) {
-            for (const label of node.labels) labels.add(label);
-          }
-          if (node.id) {
-            const externalLabel = nameIndex.lookupLabel(node, node.id);
-            if (externalLabel) labels.add(externalLabel);
-          }
-          return normalizeText(Array.from(labels, readText).filter(Boolean).join(' '));
-        };
-
-        const getAriaLabelledByText = (node) => {
-          const labelledBy = normalizeText(node.getAttribute('aria-labelledby'));
-          if (!labelledBy) {
-            return '';
-          }
-
-          return normalizeText(
-            splitWhitespaceTokens(labelledBy)
-              .map((id) => nameIndex.lookupId(node, id))
-              .filter(Boolean)
-              .map((element) => readText(element))
-              .filter(Boolean)
-              .join(' '),
-          );
-        };
-
-        const inferRole = (node) => {
-          const explicitRole = normalizeText(node.getAttribute('role'));
-          if (explicitRole) {
-            return explicitRole.toLowerCase();
-          }
-
-          if (node.matches(antTreeNodeSelector)) {
-            return 'treeitem';
-          }
-
-          const tagName = String(node.tagName || '').toLowerCase();
-          if (tagName === 'a' && node.getAttribute('href')) return 'link';
-          if (tagName === 'button') return 'button';
-          if (tagName === 'select') return 'combobox';
-          if (tagName === 'textarea') return 'textbox';
-          if (tagName === 'summary') return 'button';
-          if (tagName === 'input') {
-            const inputType = normalizeText(node.getAttribute('type') || 'text').toLowerCase();
-            if (['button', 'submit', 'reset'].includes(inputType)) return 'button';
-            if (inputType === 'checkbox') return 'checkbox';
-            if (inputType === 'radio') return 'radio';
-            return 'textbox';
-          }
-
-          return null;
-        };
-
-        const names = new Map();
-        const getAccessibleName = (node) => {
-          if (!names.has(node)) names.set(node,
-            normalizeText(node.getAttribute('aria-label')) || getAriaLabelledByText(node) ||
-            getAssociatedLabelText(node) || normalizeText(node.getAttribute('alt')) ||
-            normalizeText(node.getAttribute('title')) || normalizeText(node.getAttribute('placeholder')) ||
-            readValue(node) || readText(node));
-          return names.get(node);
         };
 
         // ---- within：逐层把搜索根收窄到唯一容器 ----

@@ -17,6 +17,13 @@ const GENERIC_ACTION: ErrorAction = {
     "Inspect 'status', 'command list' and the current page state before retrying, and keep using autobrowser rather than switching to another automation framework.",
 }
 
+/**
+ * 命令级 deadline 超时的统一下一步动作：COMMAND_DEADLINE_EXCEEDED 与 legacy alias
+ * COMMAND_TIMEOUT 共用同一份文案，避免两者在迁移期给出不同建议。
+ */
+const COMMAND_DEADLINE_ACTION =
+  "The command reached its deadline while its result was still unknown. Run 'command status <id>', 'command list' and 'diagnose <id>' first, then inspect the page before deciding whether to continue; never replay side-effecting commands automatically."
+
 export const ERROR_ACTIONS: Record<string, ErrorAction> = {
   AMBIGUOUS_FRAME: {
     retryable: false,
@@ -165,15 +172,30 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
   },
   COMMAND_DEADLINE_EXCEEDED: {
     retryable: false,
-    action:
-      "The command reached its deadline while its result was still unknown. Run 'command status <id>', 'command list' and 'diagnose <id>' first, then inspect the page before deciding whether to continue; never replay side-effecting commands automatically.",
+    action: COMMAND_DEADLINE_ACTION,
   },
   COMMAND_EXECUTION_UNKNOWN: {
     retryable: false,
     action:
       "The relay automatically waits for reconnection and queries error.details.commandId for a retained completed_late result. If the error persists, run 'command status <id>' and inspect the page; never replay side-effecting commands blindly.",
   },
+  // legacy alias：新代码不再产出，仅为兼容保留；新码见 COMMAND_DEADLINE_EXCEEDED / PLAYWRIGHT_SCRIPT_TIMEOUT。
+  // retryable 对齐第五波的安全语义："结果未知绝不自动重放"；action 与 COMMAND_DEADLINE_EXCEEDED 共用，
+  // 避免旧码与新码给出相互矛盾的下一步动作。
   COMMAND_TIMEOUT: {
+    retryable: false,
+    action: COMMAND_DEADLINE_ACTION,
+  },
+  /**
+   * Playwright 脚本桥自身的域内超时：等在途页面命令收尾超时 / 脚本执行超时。
+   * 与命令级 deadline（COMMAND_DEADLINE_EXCEEDED）彻底分开：它只说明桥接等待或脚本预算耗尽，
+   * 不代表整条命令的 relay deadline 到期。
+   *
+   * 中央表默认 retryable=true；playwright-runner.ts 的脚本执行超时（副作用可能已发生）
+   * 继续显式覆盖为 false。action 沿用旧 COMMAND_TIMEOUT 文案：tab-run-lock 等未显式设置
+   * suggestedAction 的域内超时路径依赖这里兜底，改文案会改变既有 CLI 提示。
+   */
+  PLAYWRIGHT_SCRIPT_TIMEOUT: {
     retryable: true,
     action:
       "Read error.details.commandId and run 'command status <id>' first: the browser operation may still be finishing. Then inspect 'status'/'command list' and the page before retrying.",
@@ -427,3 +449,11 @@ export function describeErrorCode(code: string | null | undefined): ErrorAction 
  * 因此必须保持 retryable=false，只提供"先核对现场"的下一步动作。
  */
 export const COMMAND_DEADLINE_EXCEEDED = 'COMMAND_DEADLINE_EXCEEDED'
+
+/**
+ * Playwright 脚本桥自身的域内超时错误码（等在途页面命令收尾超时 / 脚本执行超时）。
+ *
+ * 与命令级 deadline（COMMAND_DEADLINE_EXCEEDED）彻底分开：避免把桥接等待或脚本预算
+ * 误判成整条命令的 relay deadline 到期。旧码 COMMAND_TIMEOUT 仅作为 legacy alias 保留。
+ */
+export const PLAYWRIGHT_SCRIPT_TIMEOUT = 'PLAYWRIGHT_SCRIPT_TIMEOUT'

@@ -16,7 +16,7 @@
 - 页面有持续后台请求（日志检索、监控看板、轮询/长轮询类页面）时，不要指望 `networkidle`：优先等待具体 DOM 状态或关键文本（`wait <selector> --state new|stable`、`wait --text <text>`），或确认目标请求已出现在 `network requests` 中。
 - `wait --load networkidle` 超时只表示该窗口内网络没有空闲，**不等于**导航失败或业务查询失败。先查 `pageEpoch` 是否推进、`snapshot`/`get url` 是否已到目标页面、`command status` 的最终状态；页面已经就绪就沿原任务继续，不要重放 `reload`/`goto` 去"修"这个超时。
 - `goto/open/reload/tab new` 可用 `--wait-until none|commit|domcontentloaded|interactive|load|networkidle|domquiet` 选择等待阶段，并可追加 `--wait-for url <pattern>` 或 `--wait-for selector <sel>` 等最终结果。`tab new` 固定等待新建 handle；`--wait` 按默认 `domquiet` 等待新页导航（可配 `--timeout-ms`），`--no-wait` 跳过导航等待（即使同时给了 `--wait-until`），同时带 `--wait-for` 仍等待目标条件；协议 `tab.new` 只接受 `url` 等通用字段（等待字段由 CLI 本地编排，batch 中拆成 `tab.new` 与 `goto`/`wait` 步骤）。等待失败仍在 `result.tab` 保留新 tab。等待成功后 `result.tab`/`result.meta` 会刷新为最后观察到的页面状态，`wait.meta` 仍可用于核对等待时的上下文。旧扩展缺少 wait 执行证明时 CLI 返回失败，不伪造已等待。
-- Vite/HMR 开发页的 `load`/`domcontentloaded` 可能因导航观测迟迟不到完成点而 `COMMAND_TIMEOUT`，日志里往往显示已经导航成功。这类页面改用 `--wait-until commit` 让它尽快返回，紧接着 `wait <该路由独有的 selector>` 或 `wait --text <独有文案>` 等业务渲染；commit 只表示文档已提交，不能当成渲染完成，也不要凭它就去点击或断言空态。等待失败先看 `pageEpoch`、`get url` 和 `command status`，再决定下一步。
+- Vite/HMR 开发页的 `load`/`domcontentloaded` 可能因导航观测迟迟不到完成点而 `COMMAND_DEADLINE_EXCEEDED`，日志里往往显示已经导航成功。这类页面改用 `--wait-until commit` 让它尽快返回，紧接着 `wait <该路由独有的 selector>` 或 `wait --text <独有文案>` 等业务渲染；commit 只表示文档已提交，不能当成渲染完成，也不要凭它就去点击或断言空态。等待失败先看 `pageEpoch`、`get url` 和 `command status`，再决定下一步。
 
 ## 导航回执语义
 

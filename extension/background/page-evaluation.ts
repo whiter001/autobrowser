@@ -146,7 +146,7 @@ export function createPageEvaluation({
         commandContext,
       )
       // CDP 的 timeout 无法中断 awaitPromise 的挂起等待；看门狗到点后立即以
-      // EVALUATION_TIMEOUT 返回，避免 relay 先报 COMMAND_TIMEOUT。
+      // EVALUATION_TIMEOUT 返回，避免 relay 先报 COMMAND_DEADLINE_EXCEEDED。
       // 这里的 timeoutMs 是域内求值预算（默认 60s 或用户 --timeout-ms），不是命令级 deadline：
       // 命令级 deadline 由队列的唯一计时器负责 abort commandContext.signal，下面通过 abortAware
       // 立即以同一原因（COMMAND_DEADLINE_EXCEEDED / COMMAND_CANCELLED）返回，不被本看门狗替代。

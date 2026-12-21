@@ -136,6 +136,12 @@ export function mapDiagnoseCause(
   if (normalized === 'AMBIGUOUS_TARGET') {
     return 'ambiguous_target'
   }
+  // 命令级 deadline 超时（以及 legacy alias COMMAND_TIMEOUT）的诚实结论是"结果未知"：
+  // 命令可能已经发出并产生副作用，无法确定属于哪类页面原因，宁可给 unknown 也不猜；
+  // 这里显式列出映射，不依赖落到末尾隐式成立，也不新增 DiagnoseCause 取值。
+  if (normalized === 'COMMAND_DEADLINE_EXCEEDED' || normalized === 'COMMAND_TIMEOUT') {
+    return 'unknown'
+  }
 
   return 'unknown'
 }

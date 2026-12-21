@@ -572,7 +572,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
       if (remainingMs <= 0) {
         throw createCodedError(
           `timed out waiting for running commands on tab ${tabId} before starting a Playwright script`,
-          'COMMAND_TIMEOUT',
+          'PLAYWRIGHT_SCRIPT_TIMEOUT',
           {
             retryable: true,
             suggestedAction:

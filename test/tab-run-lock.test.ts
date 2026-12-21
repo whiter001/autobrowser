@@ -30,7 +30,9 @@ describe('TabRunLock', () => {
     const lock = new TabRunLock()
     const releaseCommand = lock.beginCommand(7)
     await expect(lock.acquireRun(7, 'run-1', 5)).rejects.toMatchObject({
-      code: 'COMMAND_TIMEOUT',
+      code: 'PLAYWRIGHT_SCRIPT_TIMEOUT',
+      retryable: true,
+      details: { tabId: 7, runId: 'run-1' },
     })
     releaseCommand()
 

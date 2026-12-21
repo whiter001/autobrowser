@@ -187,6 +187,8 @@ describe('diagnose 失败原因映射', () => {
     expect(mapDiagnoseCause('MODAL_OPEN')).toBe('dialog_open')
     expect(mapDiagnoseCause('ELEMENT_NOT_FOUND')).toBe('not_rendered')
     expect(mapDiagnoseCause('AMBIGUOUS_TARGET')).toBe('ambiguous_target')
+    // 命令级 deadline 与 legacy alias 都显式映射为 unknown：结果未知，不猜原因
+    expect(mapDiagnoseCause('COMMAND_DEADLINE_EXCEEDED')).toBe('unknown')
     expect(mapDiagnoseCause('COMMAND_TIMEOUT')).toBe('unknown')
     expect(mapDiagnoseCause('SOMETHING_ELSE')).toBe('unknown')
     expect(mapDiagnoseCause(undefined)).toBe('unknown')

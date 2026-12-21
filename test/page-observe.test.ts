@@ -2494,6 +2494,97 @@ describe('executed observation expressions', () => {
     expect(JSON.stringify(h.payloads.slice(0, -1))).not.toContain(secret)
   })
 
+  test('snapshot and find derive identical roles and names for the same DOM fixture', async () => {
+    const submitLabel = new ObserveNode('SPAN')
+    submitLabel.id = 'submit-label'
+    submitLabel.innerText = 'Submit order'
+    const button = new ObserveNode('BUTTON')
+    // 显式大写 role：统一归一化后 snapshot 与 find 都必须输出小写 button
+    button.setAttribute('role', 'BUTTON')
+    button.setAttribute('aria-labelledby', 'submit-label')
+    const emailLabel = new ObserveNode('LABEL')
+    emailLabel.setAttribute('for', 'email')
+    emailLabel.innerText = 'Email address'
+    const email = new ObserveInput()
+    email.id = 'email'
+    const passwordLabel = new ObserveNode('LABEL')
+    passwordLabel.setAttribute('for', 'password')
+    passwordLabel.innerText = 'Account password'
+    const password = new ObserveInput()
+    password.id = 'password'
+    password.type = 'password'
+    password.setAttribute('type', 'password')
+    password.value = 'secret-value'
+    const menuItem = new ObserveNode('DIV')
+    menuItem.setAttribute('role', 'MENUITEM')
+    menuItem.setAttribute('tabindex', '0')
+    menuItem.setAttribute('aria-label', 'Open menu')
+    const doc = new ObserveDocument([
+      submitLabel,
+      button,
+      emailLabel,
+      email,
+      passwordLabel,
+      password,
+      menuItem,
+    ])
+    const h = expressionHarness(doc)
+
+    const snapshot = (await h.domain.snapshotTab(1, null, {
+      responseFormat: 'detailed',
+    })) as ObservedSnapshot
+    const sortPairs = (pairs: Array<{ role?: string | null; name?: string }>) =>
+      pairs
+        .map((pair) => ({ role: pair.role ?? null, name: pair.name ?? '' }))
+        .sort((a, b) => `${a.role}:${a.name}`.localeCompare(`${b.role}:${b.name}`))
+
+    // 显式 role 统一小写：role="BUTTON"/"MENUITEM" 不再原样透出
+    const snapshotPairs = sortPairs(snapshot.elements)
+    expect(snapshotPairs).toEqual([
+      { role: 'button', name: 'Submit order' },
+      { role: 'menuitem', name: 'Open menu' },
+      { role: 'textbox', name: 'Account password' },
+      { role: 'textbox', name: 'Email address' },
+    ])
+    // 密码值不进入 snapshot 的名称或 value
+    expect(JSON.stringify(snapshot)).not.toContain('secret-value')
+
+    const findRoleCandidates = async (role: string) => {
+      const result = await h.domain.findSemanticTarget(
+        1,
+        stub<FindSemanticTargetOptions>({ strategy: 'role', role, candidates: 10 }),
+        null,
+      )
+      return result.candidates ?? []
+    }
+    const findPairs = sortPairs([
+      ...(await findRoleCandidates('button')),
+      ...(await findRoleCandidates('menuitem')),
+      ...(await findRoleCandidates('textbox')),
+    ])
+    expect(findPairs).toEqual(snapshotPairs)
+    expect(JSON.stringify(findPairs)).not.toContain('secret-value')
+
+    // 外部 <label for> 与 aria-labelledby 的 find 匹配使用同一份名称推导
+    const byLabel = await h.domain.findSemanticTarget(
+      1,
+      stub<FindSemanticTargetOptions>({ strategy: 'label', query: 'Email address', exact: true }),
+      null,
+    )
+    expect(byLabel.match).toMatchObject({ role: 'textbox', name: 'Email address' })
+    const byName = await h.domain.findSemanticTarget(
+      1,
+      stub<FindSemanticTargetOptions>({
+        strategy: 'role',
+        role: 'button',
+        name: 'Submit order',
+        exact: true,
+      }),
+      null,
+    )
+    expect(byName.match).toMatchObject({ role: 'button', name: 'Submit order' })
+  })
+
   test('all visibility layout reads precede any ref attribute writes', async () => {
     const events: string[] = []
     const nodes = [

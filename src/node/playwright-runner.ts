@@ -38,7 +38,7 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, runId: str
     timer = setTimeout(() => {
       const error = runError(
         `Playwright script timed out after ${timeoutMs}ms; the connection was closed, but browser side effects may already have happened`,
-        'COMMAND_TIMEOUT',
+        'PLAYWRIGHT_SCRIPT_TIMEOUT',
         { runId, timeoutMs },
       )
       error.retryable = false

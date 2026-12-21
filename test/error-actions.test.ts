@@ -36,7 +36,7 @@ describe('error action table', () => {
   })
 
   test('marks genuinely retryable failures so callers do not treat them as fatal', () => {
-    expect(describeErrorCode('COMMAND_TIMEOUT')?.retryable).toBe(true)
+    expect(describeErrorCode('PLAYWRIGHT_SCRIPT_TIMEOUT')?.retryable).toBe(true)
     // 命令级 deadline 超时结果未知，绝不能自动重放
     expect(describeErrorCode('COMMAND_DEADLINE_EXCEEDED')?.retryable).toBe(false)
     expect(describeErrorCode('COMMAND_DEADLINE_EXCEEDED')?.action).toContain('command status')
@@ -47,5 +47,21 @@ describe('error action table', () => {
     expect(describeErrorCode('COMMAND_EXECUTION_UNKNOWN')?.retryable).toBe(false)
     expect(describeErrorCode('DOWNLOAD_INVALID_STATE')?.action).toContain('canResume')
     expect(describeErrorCode('DOWNLOAD_FILE_ERROR')?.action).toContain('exists')
+  })
+
+  test('keeps COMMAND_TIMEOUT as a non-retryable legacy alias aligned with COMMAND_DEADLINE_EXCEEDED', () => {
+    const legacy = describeErrorCode('COMMAND_TIMEOUT')
+    const deadline = describeErrorCode('COMMAND_DEADLINE_EXCEEDED')
+    expect(legacy).not.toBeNull()
+    expect(legacy?.retryable).toBe(false)
+    expect(legacy?.action).toBe(deadline?.action)
+    expect(legacy?.action).toContain('command status')
+  })
+
+  test('production code no longer emits the legacy COMMAND_TIMEOUT code', async () => {
+    // 静态扫描只能识别直接字面量赋值；命令级 deadline 码通过常量工厂产出，由 runtime/queue 测试锁定。
+    const codes = await collectSourceCodes()
+    expect(codes).toContain('PLAYWRIGHT_SCRIPT_TIMEOUT')
+    expect(codes).not.toContain('COMMAND_TIMEOUT')
   })
 })
