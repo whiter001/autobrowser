@@ -1,45 +1,30 @@
-import { tabsQuery, tabsRemove, windowsCreate } from './chrome.js'
-import { createCodedError, unsupportedCommandError } from './errors.js'
-import { isRecord } from '../../src/core/record.js'
-import { getProtocolActionValues } from '../../src/core/command-spec/protocol-actions.js'
-import {
-  FEED_DEFAULT_DEDUPE,
-  FEED_DEFAULT_LIMIT,
-  FEED_DEFAULT_MAX_SCROLLS,
-  FEED_DEFAULT_PAUSE_MS,
-  FEED_DEFAULT_SELECTOR,
-  FEED_DEFAULT_STALL_ROUNDS,
-} from '../../src/core/feed.js'
-import {
-  DEFAULT_WAIT_STATE,
-  DEFAULT_WAIT_TIMEOUT_MS,
-  DEFAULT_WAIT_TYPE,
-  WAIT_CONDITION_KEYS,
-  WAIT_TYPES,
-} from '../../src/core/wait.js'
+import { unsupportedCommandError } from './errors.js'
 import { createToolError } from '../../src/core/tool-error.js'
-import { CLICK_DEFAULT_TIMEOUT_MS, NAVIGATION_DEFAULT_TIMEOUT_MS } from '../../src/core/timeouts.js'
-import { getPageEpoch, rememberTargetTab } from './targeting.js'
+import { DEFAULT_WAIT_STATE } from '../../src/core/wait.js'
+import { CLICK_DEFAULT_TIMEOUT_MS } from '../../src/core/timeouts.js'
 import type { CommandExecutionContext } from './command-queue.js'
 import type { CommandRunScope } from './command-router-context.js'
 import {
   readBooleanArg,
   readNumberArg,
-  readObjectArg,
   readOptionalNumberArg,
   readOptionalStringArg,
   readStringArg,
   readStringArrayArg,
 } from './command-router-context.js'
 import type { CommandDomainDependencies } from './command-domains.js'
-import type { CollectFeedOptions, FindSemanticTargetOptions } from './page-observe.js'
-import type {
-  CommandArgs,
-  ErrorWithCode,
-  FrameSelector,
-  ScreenshotCaptureOptions,
-  TabInput,
-} from './types.js'
+import type { CommandArgs, FrameSelector } from './types.js'
+import { readFillFormFields } from './handlers/args.js'
+import { createFindCommandHandler } from './handlers/find.js'
+import { createWaitHandler } from './handlers/wait.js'
+import { createTabLifecycleHandlers } from './handlers/tabs.js'
+import { createNavigationCommandHandlers } from './handlers/navigation.js'
+import { createMediaCommandHandler } from './handlers/media.js'
+import { createScriptCommandHandler } from './handlers/script.js'
+import { createWebMcpCommandHandler } from './handlers/webmcp.js'
+import { createKeyboardCommandHandler } from './handlers/keyboard.js'
+import { createEvalCommandHandler } from './handlers/eval.js'
+import { createObserveCommandHandlers } from './handlers/observe.js'
 
 interface CommandHandlerInput {
   scope: CommandRunScope
@@ -64,29 +49,6 @@ interface CommandHandlerDependencies extends CommandDomainDependencies {
     context?: CommandExecutionContext,
     heldQueueKey?: string,
   ) => Promise<unknown>
-}
-
-function readFillFormFields(args: CommandArgs): Array<{ selector: string; value: string }> {
-  return Array.isArray(args.fields)
-    ? args.fields.filter(
-        (field): field is { selector: string; value: string } =>
-          isRecord(field) && typeof field.selector === 'string' && typeof field.value === 'string',
-      )
-    : []
-}
-
-function readScreenshotOptions(args: CommandArgs): ScreenshotCaptureOptions {
-  const element = readOptionalStringArg(args, 'element')
-  const format = readOptionalStringArg(args, 'format')
-  const quality = readOptionalNumberArg(args, 'quality')
-  return {
-    full: readBooleanArg(args, 'full', false),
-    annotate: readBooleanArg(args, 'annotate', false),
-    ...(element ? { element } : {}),
-    ...(format !== undefined ? { format } : {}),
-    // quality=0 是合法取值，不能用真值判断丢掉
-    ...(quality !== undefined ? { quality } : {}),
-  }
 }
 
 /** 业务命令注册表；目标固定、队列、meta 和日志由调用方的统一管线负责。 */
@@ -114,211 +76,22 @@ export function createCommandHandlers({
     for (const command of commands) handlers.set(command, handler)
   }
 
-  const findActions = getProtocolActionValues('find')
-
-  async function handleFindCommand(
-    tabId: TabInput,
-    args: CommandArgs,
-    frameSelector: FrameSelector,
-    context?: CommandExecutionContext,
-  ) {
-    const action = readStringArg(args, 'action', 'locate').trim()
-    if (!findActions.includes(action)) {
-      const err = createCodedError(`unsupported find action: ${action}`, 'INVALID_ACTION', {
-        suggestedAction: `Supported actions are: ${findActions.join(', ')}.`,
-      })
-      throw err
-    }
-    const actionValue = readStringArg(args, 'value')
-    const position = readStringArg(args, 'position').trim()
-    const candidatesCount = Math.floor(readNumberArg(args, 'candidates', 0))
-    // within 优先走协议校验（batch 已在 relay 侧拦截），这里只做透传；
-    // 直接调用扩展时由 findSemanticTarget 内部统一归一 string|string[]
-    const within = args.within
-    const findOptions: FindSemanticTargetOptions = {
-      strategy: readStringArg(args, 'strategy').trim(),
-      role: readStringArg(args, 'role').trim(),
-      query: readStringArg(args, 'query').trim(),
-      name: readStringArg(args, 'name').trim(),
-      exact: args.exact === true,
-      requireUnique: action !== 'locate' && action !== 'text' && !position,
-      allowNoMatch: action === 'locate',
-      ...(within === undefined || within === null ? {} : { within: within as string | string[] }),
-      ...(position ? { position } : {}),
-      ...(candidatesCount > 0 ? { candidates: candidatesCount } : {}),
-    }
-    const result = await pageObserve.findSemanticTarget(tabId, findOptions, frameSelector)
-    context?.throwIfCancelled()
-    if (findOptions.candidates && Array.isArray(result.candidates)) return result
-    if (action === 'locate' && result.empty === true) return result
-    const ref = result.match?.ref
-    if (!ref) {
-      throw createToolError('ELEMENT_NOT_FOUND', result.reason || 'semantic target ref missing', {
-        ...(Array.isArray(result.candidates) && result.candidates.length > 0
-          ? { details: { candidates: result.candidates.slice(0, 10) } }
-          : {}),
-        suggestedAction:
-          'Change the query or inspect the limited candidates in details; use snapshot to refresh the current page state.',
-      })
-    }
-    if (action === 'locate') return result
-    if (action === 'click') {
-      return {
-        ...result,
-        action,
-        result: await pageInput.clickSelector(tabId, ref, frameSelector, undefined, context),
-      }
-    }
-    if (action === 'fill') {
-      return {
-        ...result,
-        action,
-        result: await pageInput.fillSelector(tabId, ref, actionValue, frameSelector, context),
-      }
-    }
-    if (action === 'type') {
-      return {
-        ...result,
-        action,
-        result: await pageInput.typeIntoSelector(
-          tabId,
-          ref,
-          actionValue,
-          frameSelector,
-          undefined,
-          context,
-        ),
-      }
-    }
-    if (action === 'hover') {
-      return {
-        ...result,
-        action,
-        result: await pageInput.hoverElement(tabId, ref, frameSelector, context),
-      }
-    }
-    if (action === 'focus') {
-      return {
-        ...result,
-        action,
-        result: await pageInput.focusElement(tabId, ref, frameSelector, context),
-      }
-    }
-    if (action === 'check' || action === 'uncheck') {
-      return {
-        ...result,
-        action,
-        result: await pageInput.checkElement(tabId, ref, action === 'check', frameSelector),
-      }
-    }
-    if (action === 'text') {
-      const textResult = await pageInput.getAttribute(tabId, ref, 'text', frameSelector)
-      return { ...result, action, result: { found: true, value: textResult.value } }
-    }
-    throw createToolError('INVALID_COMMAND_ARGS', `unsupported find action: ${action}`)
-  }
-
-  async function handleWait(
-    tabId: TabInput,
-    args: CommandArgs,
-    frameSelector: FrameSelector,
-    context?: CommandExecutionContext,
-  ) {
-    const timeout = readNumberArg(args, 'timeout', DEFAULT_WAIT_TIMEOUT_MS)
-    const waitType = readStringArg(args, 'type')
-    const waitMs = readNumberArg(args, 'ms', 0)
-    const waitSelector = readStringArg(args, 'selector')
-    const waitState = readStringArg(args, 'state', DEFAULT_WAIT_STATE)
-    const waitUrl = readStringArg(args, 'url')
-    const waitText = readStringArg(args, 'text')
-    const waitFn = readStringArg(args, 'fn')
-    const waitGone = readBooleanArg(args, 'gone', false)
-
-    if (waitGone && waitType !== 'text' && !waitText) {
-      throw createToolError('INVALID_COMMAND_ARGS', 'wait --gone requires --text <text>')
-    }
-    if (waitType === 'time' || waitMs > 0) {
-      if (waitMs <= 0) {
-        throw createToolError(
-          'INVALID_COMMAND_ARGS',
-          'wait type "time" requires a positive ms duration (pass --ms <ms>)',
-        )
-      }
-      return await pageObserve.waitWithTimeout(tabId, waitMs, context)
-    }
-    if (waitType === 'selector' || waitSelector) {
-      return await pageObserve.waitForSelectorState(
-        tabId,
-        waitSelector,
-        waitState,
-        timeout,
-        frameSelector,
-        context,
-      )
-    }
-    if (waitType === 'url' || waitUrl) {
-      return await pageObserve.waitForUrl(tabId, waitUrl, timeout, frameSelector, context)
-    }
-    if (waitType === 'text' || waitText) {
-      return await pageObserve.waitForText(
-        tabId,
-        waitText,
-        timeout,
-        frameSelector,
-        waitGone,
-        context,
-      )
-    }
-    if (waitType === 'load') return await pageObserve.waitForLoadEvent(tabId, timeout, context)
-    if (waitType === DEFAULT_WAIT_TYPE) {
-      return await pageObserve.waitForNetworkIdle(tabId, timeout, context)
-    }
-    if (waitType === 'fn' || waitFn) {
-      return await pageObserve.waitForExpression(tabId, waitFn, timeout, frameSelector, context)
-    }
-    // 兜底路径：等待条件缺失或类型拼错时给出可用类型清单，避免只抛出空串错误
-    const waitTypeLabel = waitType.trim() ? waitType : '(empty)'
-    throw createToolError(
-      'INVALID_COMMAND_ARGS',
-      `unsupported wait type: ${waitTypeLabel} (valid types: ${WAIT_TYPES.join(', ')})` +
-        (waitType.trim() ? '' : `; pass one of ${WAIT_CONDITION_KEYS.join(', ')}`),
-    )
-  }
-
-  async function closeTabs(tabId: TabInput, closeAll: boolean, workspace: string | null) {
-    if (closeAll) {
-      const tabs = await tabsQuery({ currentWindow: true })
-      const tabIds = workspace
-        ? Array.from(state.workspaces.attachments.values())
-            .filter(
-              (attachment) => attachment.workspaceId === workspace && attachment.mode === 'owned',
-            )
-            .map((attachment) => attachment.tabId)
-        : tabs.map((tab) => tab.id).filter((candidate) => typeof candidate === 'number')
-      if (tabIds.length > 0) await tabsRemove(tabIds)
-      if (workspace) {
-        for (const id of tabIds) state.workspaces.attachments.delete(id)
-        const record = state.workspaces.workspaces.get(workspace)
-        if (record && tabIds.includes(record.targetTabId ?? -1)) record.targetTabId = null
-      }
-      return {
-        closed: true,
-        all: true,
-        count: tabIds.length,
-        ...(workspace ? { workspace, tabIds } : {}),
-      }
-    }
-    const tab = await getTargetTab(tabId)
-    await tabsRemove([tab.id])
-    return { closed: true, all: false, tabId: tab.id }
-  }
-
-  async function createWindow() {
-    const window = await windowsCreate({ url: 'about:blank', focused: true })
-    const tabId = window?.tabs?.[0]?.id
-    if (typeof tabId === 'number') rememberTargetTab(state, tabId)
-    return { windowId: window?.id ?? null, tabId: tabId ?? null }
-  }
+  // 内嵌业务逻辑已按领域拆到 ./handlers/；这里只做依赖注入与命令注册
+  const handleFindCommand = createFindCommandHandler({ pageInput, pageObserve })
+  const handleWait = createWaitHandler({ pageObserve })
+  const { closeTabs, createWindow } = createTabLifecycleHandlers({ state, getTargetTab })
+  const { handleNavigate, handleReload } = createNavigationCommandHandlers({
+    pageInput,
+    pageObserve,
+    wait: handleWait,
+  })
+  const handleMediaCommand = createMediaCommandHandler({ state, mediaDomain, wait: handleWait })
+  const handleScriptCommand = createScriptCommandHandler({ initScripts, getTargetTab })
+  const handleWebMcpCommand = createWebMcpCommandHandler({ webmcp })
+  const handleKeyboardCommand = createKeyboardCommandHandler({ pageInput })
+  const handleEvalCommand = createEvalCommandHandler({ pageInput })
+  const { handleSnapshot, handleFeed, handleSearch, handleReadPage, handleScreenshot } =
+    createObserveCommandHandlers({ pageObserve })
 
   register(['extension', 'status'], async ({ scope }) => await handleTabsCommand(scope))
   register(['actions', 'tracing', 'video', 'diagnose'], async ({ scope }) => {
@@ -342,85 +115,15 @@ export function createCommandHandlers({
   )
 
   register(['webmcp'], async ({ scope, context }) => {
-    const { action, tabId, frameSelector, args } = scope
-    if (action === 'list') return await webmcp.list(tabId, frameSelector, context)
-    if (action === 'call') {
-      return await webmcp.call(
-        tabId,
-        frameSelector,
-        readStringArg(args, 'name'),
-        readObjectArg(args, 'args') || {},
-        context,
-      )
-    }
-    throw createToolError('INVALID_COMMAND_ARGS', `unsupported webmcp action: ${action}`)
+    return await handleWebMcpCommand(scope, context)
   })
 
   register(['goto', 'open'], async ({ scope, context }) => {
-    const { args, tabId, url, frameSelector } = scope
-    const navigationResult = await pageInput.navigateTo(tabId, url, {
-      timeoutMs: readNumberArg(args, 'timeoutMs', NAVIGATION_DEFAULT_TIMEOUT_MS),
-      wait: readBooleanArg(args, 'wait', true),
-      waitUntil: readStringArg(args, 'waitUntil', 'domquiet'),
-      settleTimeoutMs: readOptionalNumberArg(args, 'settleTimeoutMs'),
-      domQuietMs: readOptionalNumberArg(args, 'domQuietMs'),
-      commandContext: context,
-    })
-    const waitFor = readOptionalStringArg(args, 'waitFor')
-    if (!waitFor) return navigationResult
-    const value = readStringArg(args, waitFor === 'url' ? 'waitUrl' : 'selector')
-    try {
-      const wait = await handleWait(
-        tabId,
-        {
-          type: waitFor,
-          timeout: readNumberArg(args, 'timeoutMs', DEFAULT_WAIT_TIMEOUT_MS),
-          ...(waitFor === 'url' ? { url: value } : { selector: value, state: DEFAULT_WAIT_STATE }),
-        },
-        frameSelector,
-        context,
-      )
-      return {
-        ...(navigationResult as Record<string, unknown>),
-        wait: { ...(wait as Record<string, unknown>), type: waitFor, value, completed: true },
-      }
-    } catch (error) {
-      const failure =
-        error instanceof Error
-          ? (error as ErrorWithCode)
-          : (new Error(String(error)) as ErrorWithCode)
-      failure.details = {
-        ...(isRecord(failure.details) ? failure.details : {}),
-        result: {
-          ...(navigationResult as Record<string, unknown>),
-          navigationResult,
-          wait: { type: waitFor, value, completed: false },
-        },
-      }
-      throw failure
-    }
+    return await handleNavigate(scope, context)
   })
 
   register(['eval'], async ({ scope, context }) => {
-    const { args, tabId, frameSelector } = scope
-    const evalArgs = readObjectArg(args, 'args')
-    const offset = readOptionalNumberArg(args, 'offset')
-    const limit = readOptionalNumberArg(args, 'limit')
-    return await pageInput.evaluateScript(
-      tabId,
-      readStringArg(args, 'script', 'document.title'),
-      frameSelector,
-      readOptionalNumberArg(args, 'timeoutMs'),
-      readOptionalStringArg(args, 'element'),
-      readOptionalNumberArg(args, 'maxResultBytes') ??
-        (args.responseFormat === 'detailed' ? undefined : 32_768),
-      {
-        ...(evalArgs ? { args: evalArgs } : {}),
-        ...(offset !== undefined ? { offset } : {}),
-        ...(limit !== undefined ? { limit } : {}),
-      },
-      context,
-    )
+    return await handleEvalCommand(scope, context)
   })
   register(['locator'], async ({ scope }) => {
     return await pageInput.generateLocator(
@@ -452,79 +155,19 @@ export function createCommandHandlers({
   })
 
   register(['snapshot'], async ({ scope }) => {
-    const roles = readStringArrayArg(scope.args, 'roles')
-    const selector = readStringArg(scope.args, 'selector')
-    // includeAllFields 是 CLI 本地 export/extract 的内部开关：它们需要完整字段重建 JSONL，
-    // 而根级 --response-format 只描述用户可见的输出形态，不能由子命令覆盖。
-    const detailed =
-      scope.args.responseFormat === 'detailed' || scope.args.includeAllFields === true
-    return await pageObserve.snapshotTab(scope.tabId, scope.frameSelector, {
-      selector: selector.trim() || undefined,
-      ...(roles.length > 0 ? { roles } : {}),
-      ...(readBooleanArg(scope.args, 'changed') ? { changed: true } : {}),
-      ...(scope.args.limit !== undefined
-        ? { limit: readOptionalNumberArg(scope.args, 'limit') }
-        : {}),
-      ...(readBooleanArg(scope.args, 'includeText') ? { includeText: true } : {}),
-      responseFormat: detailed ? 'detailed' : 'concise',
-    })
+    return await handleSnapshot(scope)
   })
   register(['feed'], async ({ scope, context }) => {
-    const { args } = scope
-    return await pageObserve.collectFeed(
-      scope.tabId,
-      {
-        selector: readOptionalStringArg(args, 'selector')?.trim() || FEED_DEFAULT_SELECTOR,
-        limit: readNumberArg(args, 'limit', FEED_DEFAULT_LIMIT),
-        dedupe: readStringArg(args, 'dedupe', FEED_DEFAULT_DEDUPE) as CollectFeedOptions['dedupe'],
-        maxScrolls: readNumberArg(args, 'maxScrolls', FEED_DEFAULT_MAX_SCROLLS),
-        pauseMs: readNumberArg(args, 'pauseMs', FEED_DEFAULT_PAUSE_MS),
-        stallRounds: readNumberArg(args, 'stallRounds', FEED_DEFAULT_STALL_ROUNDS),
-      },
-      scope.frameSelector,
-      context,
-    )
+    return await handleFeed(scope, context)
   })
   register(['search'], async ({ scope }) => {
-    const { args } = scope
-    return await pageObserve.searchPageText(
-      scope.tabId,
-      {
-        query: readStringArg(args, 'query'),
-        context: readNumberArg(args, 'context', 3),
-        limit: readNumberArg(args, 'limit', args.responseFormat === 'detailed' ? 20 : 10),
-        responseFormat: args.responseFormat === 'detailed' ? 'detailed' : 'concise',
-        ...(args.startLine !== undefined ? { startLine: readNumberArg(args, 'startLine', 1) } : {}),
-      },
-      scope.frameSelector,
-    )
+    return await handleSearch(scope)
   })
   register(['read_page'], async ({ scope, context }) => {
-    const { args } = scope
-    const cursor = readOptionalStringArg(args, 'cursor')
-    const maxChars = readOptionalNumberArg(args, 'maxChars')
-    const maxScreens = readOptionalNumberArg(args, 'maxScreens')
-    const timeoutMs = readOptionalNumberArg(args, 'timeoutMs')
-    return await pageObserve.readPage(
-      scope.tabId,
-      {
-        ...(cursor ? { cursor } : {}),
-        ...(maxChars !== undefined ? { maxChars } : {}),
-        ...(maxScreens !== undefined ? { maxScreens } : {}),
-        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-        ...(readBooleanArg(args, 'includeCapturedText') ? { includeCapturedText: true } : {}),
-      },
-      scope.frameSelector,
-      context,
-    )
+    return await handleReadPage(scope, context)
   })
   register(['screenshot'], async ({ scope, context }) => {
-    return await pageObserve.captureScreenshot(
-      scope.tabId,
-      readScreenshotOptions(scope.args),
-      scope.frameSelector,
-      context,
-    )
+    return await handleScreenshot(scope, context)
   })
 
   register(['click'], async ({ scope, context }) => {
@@ -592,16 +235,7 @@ export function createCommandHandlers({
     return await pageInput.pressKey(scope.tabId, readStringArg(scope.args, 'key'), context)
   })
   register(['keyboard'], async ({ scope, context }) => {
-    const text = readStringArg(scope.args, 'text')
-    if (scope.action === 'type') {
-      return await pageInput.insertTextSequentially(scope.tabId, text, context)
-    }
-    if (scope.action === 'inserttext') {
-      return await pageInput.insertTextOnce(scope.tabId, text, context)
-    }
-    if (scope.action === 'keydown') return await pageInput.keyDownOnly(scope.tabId, text, context)
-    if (scope.action === 'keyup') return await pageInput.keyUpOnly(scope.tabId, text, context)
-    throw createToolError('INVALID_COMMAND_ARGS', `unsupported keyboard action: ${scope.action}`)
+    return await handleKeyboardCommand(scope, context)
   })
 
   register(['focus'], async ({ scope, context }) => {
@@ -709,43 +343,7 @@ export function createCommandHandlers({
     async ({ scope, context }) => await pageInput.navigateForward(scope.tabId, context),
   )
   register(['reload'], async ({ scope, context }) => {
-    const { args, tabId, frameSelector } = scope
-    const reloadResult = await pageInput.reloadPage(tabId, {
-      timeoutMs: readOptionalNumberArg(args, 'timeoutMs'),
-      waitUntil: readOptionalStringArg(args, 'waitUntil'),
-      commandContext: context,
-    })
-    const waitFor = readOptionalStringArg(args, 'waitFor')
-    const timeout = readNumberArg(args, 'timeoutMs', DEFAULT_WAIT_TIMEOUT_MS)
-    if (waitFor === 'url') {
-      return {
-        ...(reloadResult as Record<string, unknown>),
-        wait: await pageObserve.waitForUrl(
-          tabId,
-          readStringArg(args, 'url'),
-          timeout,
-          frameSelector,
-          context,
-        ),
-      }
-    }
-    if (waitFor === 'selector') {
-      return {
-        ...(reloadResult as Record<string, unknown>),
-        wait: await pageObserve.waitForSelectorState(
-          tabId,
-          readStringArg(args, 'selector'),
-          DEFAULT_WAIT_STATE,
-          timeout,
-          frameSelector,
-          context,
-        ),
-      }
-    }
-    if (waitFor) {
-      throw createToolError('INVALID_COMMAND_ARGS', 'reload waitFor must be url or selector')
-    }
-    return reloadResult
+    return await handleReload(scope, context)
   })
   register(['close'], async ({ scope }) => {
     return await closeTabs(scope.tabId, readBooleanArg(scope.args, 'all'), scope.workspace)
@@ -794,41 +392,7 @@ export function createCommandHandlers({
     })
   })
   register(['media'], async ({ scope, executionFrame, context }) => {
-    const { args, tabId } = scope
-    if (typeof tabId !== 'number') throw new Error('media list requires a resolved tab')
-    const waitFor = readOptionalStringArg(args, 'waitFor')
-    const wait = waitFor
-      ? {
-          selector: waitFor,
-          completed: true,
-          result: await handleWait(
-            tabId,
-            {
-              type: 'selector',
-              selector: waitFor,
-              state: DEFAULT_WAIT_STATE,
-              timeout: readNumberArg(args, 'timeoutMs', DEFAULT_WAIT_TIMEOUT_MS),
-            },
-            executionFrame,
-            context,
-          ),
-        }
-      : undefined
-    const mediaEpoch = readOptionalNumberArg(args, 'mediaEpoch')
-    if (mediaEpoch !== undefined && mediaEpoch !== getPageEpoch(state, tabId)) {
-      throw createCodedError('media epoch changed; collect again', 'STALE_MEDIA_STATE')
-    }
-    const result = await mediaDomain.list(
-      tabId,
-      executionFrame,
-      {
-        resolve: readBooleanArg(args, 'resolve'),
-        selector: readOptionalStringArg(args, 'selector') ?? null,
-        includeBackground: readBooleanArg(args, 'includeBackground'),
-      },
-      context,
-    )
-    return { ...result, ...(wait ? { wait } : {}) }
+    return await handleMediaCommand(scope, executionFrame, context)
   })
   register(['wait'], async ({ scope, context }) => {
     return await handleWait(scope.tabId, scope.args, scope.frameSelector, context)
@@ -840,27 +404,7 @@ export function createCommandHandlers({
       await handleBatchCommand(scope.args, context, scope.batchHeldQueueKey),
   )
   register(['script'], async ({ scope }) => {
-    const { action, args } = scope
-    if (action === 'add') {
-      const source = readStringArg(args, 'source')
-      if (readBooleanArg(args, 'global', false)) {
-        return await initScripts.addScript(source, { global: true })
-      }
-      // 默认只绑定本次命令解析出的目标 tab；解析不出目标时直接报错，
-      // 不能退化成 global 把脚本注入到其他 workspace 的页面。
-      const tab = await getTargetTab(scope.tabId)
-      return await initScripts.addScript(source, { targetTabId: tab.id })
-    }
-    if (action === 'list') return await initScripts.listScripts()
-    if (action === 'remove') {
-      if (readBooleanArg(args, 'all')) return await initScripts.removeAllScripts()
-      const scriptId = readStringArg(args, 'id')
-      if (!scriptId) {
-        throw createToolError('INVALID_COMMAND_ARGS', 'script remove requires an id or --all')
-      }
-      return await initScripts.removeScript(scriptId)
-    }
-    throw createToolError('INVALID_COMMAND_ARGS', `unsupported script action: ${action}`)
+    return await handleScriptCommand(scope)
   })
   register(['network'], async ({ scope }) => await handleNetworkCommand(scope))
   register(['bookmark'], async ({ scope }) => await handleBookmarksCommand(scope))

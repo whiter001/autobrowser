@@ -256,10 +256,16 @@ describe('command catalog queue and auto-snapshot capabilities', () => {
   })
 
   test('extension router derives both capabilities from the shared catalog instead of local lists', async () => {
-    const source = await readFile(
-      path.resolve(import.meta.dir, '../extension/background/command-router.ts'),
-      'utf8',
-    )
+    const source = (
+      await Promise.all(
+        ['entry.ts', 'execution-context.ts'].map((file) =>
+          readFile(
+            path.resolve(import.meta.dir, `../extension/background/command-router/${file}`),
+            'utf8',
+          ),
+        ),
+      )
+    ).join('\n')
     expect(source).not.toContain('CONTROL_COMMANDS')
     expect(source).not.toContain('AUTO_SNAPSHOT_COMMANDS')
     expect(source).toContain('commandSkipsTabQueue')

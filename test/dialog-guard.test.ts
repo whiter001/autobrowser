@@ -108,7 +108,7 @@ describe('dialog blocking guard', () => {
 
   test('the extension router no longer keeps its own copy of the guard list', async () => {
     const source = await readFile(
-      path.resolve(import.meta.dir, '../extension/background/command-router.ts'),
+      path.resolve(import.meta.dir, '../extension/background/command-router/guards.ts'),
       'utf8',
     )
     expect(source).not.toContain('DIALOG_BLOCKED_COMMANDS')

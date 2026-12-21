@@ -91,7 +91,7 @@ const NON_TIMEOUT_LITERAL_ALLOWLIST: ReadonlyArray<{
     reason: 'extract 条目上限，不是超时',
   },
   {
-    file: 'extension/background/command-router.ts',
+    file: 'extension/background/command-router/targets.ts',
     pattern: /ELEMENT_REF_SCAN_NODE_LIMIT\s*=\s*5000/,
     reason: '元素引用扫描节点上限，不是超时',
   },
