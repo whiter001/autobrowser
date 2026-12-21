@@ -38,6 +38,7 @@ import {
   validateCommandArgs,
 } from '../../src/core/command-spec.js'
 import {
+  FIND_MAX_WITHIN_LAYERS,
   commandAutoSnapshots,
   commandBlockedByDialog,
   commandSkipsTabQueue,
@@ -101,8 +102,8 @@ function collectElementRefsFromArgs(args: CommandArgs): string[] {
   if (typeof within === 'string') {
     refs.push(within)
   } else if (Array.isArray(within)) {
-    // 协议已限 6 层；这里再设 10 项防御上限，避免异常负载拖慢路由扫描
-    for (const layer of within.slice(0, 10)) {
+    // 按协议层的 within 上限截断，避免异常负载拖慢路由扫描
+    for (const layer of within.slice(0, FIND_MAX_WITHIN_LAYERS)) {
       if (typeof layer === 'string') refs.push(layer)
     }
   }

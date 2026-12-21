@@ -1,3 +1,4 @@
+import { FIND_MAX_WITHIN_LAYERS } from '../../src/core/command-definitions.js'
 import { createToolError } from '../../src/core/tool-error.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
 import { buildSemanticFindExpression } from './page-observe-find-script.js'
@@ -51,9 +52,6 @@ export interface FindSemanticTargetOptions {
   within?: string | string[]
 }
 
-/** within 的最大嵌套层数；再深通常意味着应该用 snapshot 或更精确的容器选择器。 */
-const MAX_WITHIN_LAYERS = 6
-
 /** 归一并校验 within：字符串视作单层，数组保持顺序；空值报 INVALID_COMMAND_ARGS 而不是静默忽略。 */
 function normalizeWithinLayers(value: FindSemanticTargetOptions['within']): string[] {
   if (value === undefined || value === null) {
@@ -73,15 +71,15 @@ function normalizeWithinLayers(value: FindSemanticTargetOptions['within']): stri
   if (raw.length === 0) {
     return []
   }
-  if (raw.length > MAX_WITHIN_LAYERS) {
+  if (raw.length > FIND_MAX_WITHIN_LAYERS) {
     throw createToolError(
       'INVALID_COMMAND_ARGS',
-      `within accepts at most ${MAX_WITHIN_LAYERS} nested layers`,
+      `within accepts at most ${FIND_MAX_WITHIN_LAYERS} nested layers`,
       {
         details: {
           field: 'within',
           received: raw.length,
-          expected: `1..${MAX_WITHIN_LAYERS}`,
+          expected: `1..${FIND_MAX_WITHIN_LAYERS}`,
         },
       },
     )

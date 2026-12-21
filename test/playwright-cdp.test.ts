@@ -407,3 +407,312 @@ describe('Fetch.requestPaused ownership during run start and active bridge', () 
     }
   })
 })
+
+describe('Playwright CDP debugger domain restoration', () => {
+  test('stop restores Runtime and other baseline domains for the taken-over tab', async () => {
+    const sent: string[] = []
+    const commands: Array<{ tabId: number; method: string; params: unknown }> = []
+    let refreshes = 0
+    const socket = stub<WebSocket>({
+      readyState: WebSocket.OPEN,
+      send(message: string) {
+        sent.push(message)
+      },
+    })
+    const bridge = createPlaywrightCdpBridge({
+      getSocket: () => socket,
+      ensureDebuggerAttached: async () => {},
+      sendDebuggerSessionCommand: async (target, method, params) => {
+        commands.push({ tabId: target.tabId ?? -1, method, params })
+        return {}
+      },
+      refreshInterceptors: async () => {
+        refreshes += 1
+      },
+    })
+
+    await bridge.handleMessage(socket, {
+      type: 'cdp.control',
+      id: 'start',
+      runId: 'run-1',
+      action: 'start',
+      tabId: 7,
+    })
+    expect(bridge.ownsTab(7)).toBe(true)
+    expect(bridge.ownsFetch(7)).toBe(true)
+    commands.length = 0
+
+    await bridge.handleMessage(socket, {
+      type: 'cdp.control',
+      id: 'stop',
+      runId: 'run-1',
+      action: 'stop',
+    })
+    expect(commands).toEqual([
+      { tabId: 7, method: 'Runtime.enable', params: {} },
+      { tabId: 7, method: 'Console.enable', params: {} },
+      { tabId: 7, method: 'Network.enable', params: {} },
+      { tabId: 7, method: 'Page.enable', params: {} },
+    ])
+    expect(commands.some((entry) => entry.method === 'Runtime.enable')).toBe(true)
+    expect(refreshes).toBe(1)
+    expect(bridge.ownsTab(7)).toBe(false)
+    expect(bridge.ownsFetch(7)).toBe(false)
+    expect(responsePayloads(sent).at(-1)).toMatchObject({
+      type: 'cdp.response',
+      id: 'stop',
+      ok: true,
+      result: { stopped: true },
+    })
+  })
+
+  test('start reports the original Fetch.disable error and restores baseline domains after takeover failure', async () => {
+    const sent: string[] = []
+    const calls: Array<{ tabId: number; method: string }> = []
+    let refreshes = 0
+    const fetchError = new Error('Fetch.disable rejected')
+    const socket = stub<WebSocket>({
+      readyState: WebSocket.OPEN,
+      send(message: string) {
+        sent.push(message)
+      },
+    })
+    const bridge = createPlaywrightCdpBridge({
+      getSocket: () => socket,
+      ensureDebuggerAttached: async () => {},
+      sendDebuggerSessionCommand: async (target, method) => {
+        calls.push({ tabId: target.tabId ?? -1, method })
+        if (method === 'Fetch.disable') throw fetchError
+        if (method === 'Console.enable') throw new Error('console recovery rejected')
+        return {}
+      },
+      refreshInterceptors: async () => {
+        refreshes += 1
+      },
+    })
+
+    await bridge.handleMessage(socket, {
+      type: 'cdp.control',
+      id: 'start',
+      runId: 'run-1',
+      action: 'start',
+      tabId: 7,
+    })
+
+    expect(responsePayloads(sent).at(-1)).toMatchObject({
+      type: 'cdp.response',
+      id: 'start',
+      runId: 'run-1',
+      ok: false,
+      error: 'Fetch.disable rejected',
+    })
+    expect(calls.slice(0, 2)).toEqual([
+      { tabId: 7, method: 'Runtime.disable' },
+      { tabId: 7, method: 'Fetch.disable' },
+    ])
+    for (const domain of ['Runtime', 'Console', 'Network', 'Page']) {
+      expect(calls).toContainEqual({ tabId: 7, method: `${domain}.enable` })
+    }
+    expect(calls).toContainEqual({ tabId: 7, method: 'Runtime.enable' })
+    expect(bridge.ownsTab(7)).toBe(false)
+    expect(bridge.ownsFetch(7)).toBe(false)
+    expect(refreshes).toBe(1)
+  })
+
+  test('debugger detach forgets coordinator state without sending restore commands or leaking into later runs', async () => {
+    const sent: string[] = []
+    const calls: Array<{ tabId: number; method: string }> = []
+    let failIdle = false
+    let refreshes = 0
+    const socket = stub<WebSocket>({
+      readyState: WebSocket.OPEN,
+      send(message: string) {
+        sent.push(message)
+      },
+    })
+    const bridge = createPlaywrightCdpBridge({
+      getSocket: () => socket,
+      ensureDebuggerAttached: async () => {},
+      sendDebuggerSessionCommand: async (target, method) => {
+        calls.push({ tabId: target.tabId ?? -1, method })
+        return {}
+      },
+      refreshInterceptors: async () => {
+        refreshes += 1
+      },
+      waitForTabCommandsIdle: async () => {
+        if (failIdle) throw new Error('tab stayed busy')
+      },
+    })
+
+    await bridge.handleMessage(socket, {
+      type: 'cdp.control',
+      id: 'start',
+      runId: 'run-1',
+      action: 'start',
+      tabId: 7,
+    })
+    expect(calls).toEqual([
+      { tabId: 7, method: 'Runtime.disable' },
+      { tabId: 7, method: 'Fetch.disable' },
+    ])
+    calls.length = 0
+
+    bridge.handleDebuggerDetach({ tabId: 7 })
+    // 会话已断：detach 只释放归属并清理 coordinator 记录，不补发任何域恢复命令
+    expect(calls).toEqual([])
+    expect(bridge.ownsTab(7)).toBe(false)
+    expect(bridge.ownsFetch(7)).toBe(false)
+    expect(
+      responsePayloads(sent).some(
+        (payload) => payload.type === 'cdp.event' && payload.method === 'chrome.debugger.onDetach',
+      ),
+    ).toBe(true)
+
+    // 残留的 activeTabs 会让失败 start 的 catch 误向会话发 enable；forget 后不应出现任何 CDP 命令
+    failIdle = true
+    await bridge.handleMessage(socket, {
+      type: 'cdp.control',
+      id: 'start-busy',
+      runId: 'run-2',
+      action: 'start',
+      tabId: 7,
+    })
+    expect(responsePayloads(sent).at(-1)).toMatchObject({
+      id: 'start-busy',
+      ok: false,
+      error: 'tab stayed busy',
+    })
+    expect(calls).toEqual([])
+    expect(refreshes).toBe(1)
+
+    // 后续对同一 tab 的新 run 仍可正常 takeover 与 stop 恢复
+    failIdle = false
+    await bridge.handleMessage(socket, {
+      type: 'cdp.control',
+      id: 'start-ok',
+      runId: 'run-3',
+      action: 'start',
+      tabId: 7,
+    })
+    await bridge.handleMessage(socket, {
+      type: 'cdp.control',
+      id: 'stop-ok',
+      runId: 'run-3',
+      action: 'stop',
+    })
+    expect(calls).toEqual([
+      { tabId: 7, method: 'Runtime.disable' },
+      { tabId: 7, method: 'Fetch.disable' },
+      { tabId: 7, method: 'Runtime.enable' },
+      { tabId: 7, method: 'Console.enable' },
+      { tabId: 7, method: 'Network.enable' },
+      { tabId: 7, method: 'Page.enable' },
+    ])
+    expect(responsePayloads(sent).at(-1)).toMatchObject({
+      id: 'stop-ok',
+      ok: true,
+      result: { stopped: true },
+    })
+  })
+
+  test('tab removal forgets coordinator state without sending restore commands', async () => {
+    const sent: string[] = []
+    const calls: Array<{ tabId: number; method: string }> = []
+    let failIdle = false
+    let refreshes = 0
+    const socket = stub<WebSocket>({
+      readyState: WebSocket.OPEN,
+      send(message: string) {
+        sent.push(message)
+      },
+    })
+    const bridge = createPlaywrightCdpBridge({
+      getSocket: () => socket,
+      ensureDebuggerAttached: async () => {},
+      sendDebuggerSessionCommand: async (target, method) => {
+        calls.push({ tabId: target.tabId ?? -1, method })
+        return {}
+      },
+      refreshInterceptors: async () => {
+        refreshes += 1
+      },
+      waitForTabCommandsIdle: async () => {
+        if (failIdle) throw new Error('tab stayed busy')
+      },
+    })
+
+    await bridge.handleMessage(socket, {
+      type: 'cdp.control',
+      id: 'start',
+      runId: 'run-1',
+      action: 'start',
+      tabId: 7,
+    })
+    calls.length = 0
+
+    bridge.handleTabRemoved(7)
+    expect(calls).toEqual([])
+    expect(bridge.ownsTab(7)).toBe(false)
+    expect(bridge.ownsFetch(7)).toBe(false)
+    expect(
+      responsePayloads(sent).some(
+        (payload) => payload.type === 'cdp.event' && payload.method === 'chrome.tabs.onRemoved',
+      ),
+    ).toBe(true)
+
+    failIdle = true
+    await bridge.handleMessage(socket, {
+      type: 'cdp.control',
+      id: 'start-busy',
+      runId: 'run-2',
+      action: 'start',
+      tabId: 7,
+    })
+    expect(calls).toEqual([])
+    expect(refreshes).toBe(1)
+  })
+
+  test('clear restores taken-over domains asynchronously and drops fetch ownership immediately', async () => {
+    const calls: Array<{ tabId: number; method: string }> = []
+    let refreshes = 0
+    const socket = stub<WebSocket>({
+      readyState: WebSocket.OPEN,
+      send() {},
+    })
+    const bridge = createPlaywrightCdpBridge({
+      getSocket: () => socket,
+      ensureDebuggerAttached: async () => {},
+      sendDebuggerSessionCommand: async (target, method) => {
+        calls.push({ tabId: target.tabId ?? -1, method })
+        return {}
+      },
+      refreshInterceptors: async () => {
+        refreshes += 1
+      },
+    })
+
+    await bridge.handleMessage(socket, {
+      type: 'cdp.control',
+      id: 'start',
+      runId: 'run-1',
+      action: 'start',
+      tabId: 7,
+    })
+    expect(bridge.ownsFetch(7)).toBe(true)
+    calls.length = 0
+
+    bridge.clear()
+    expect(bridge.ownsFetch(7)).toBe(false)
+    expect(bridge.ownsTab(7)).toBe(false)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(calls).toEqual([
+      { tabId: 7, method: 'Runtime.enable' },
+      { tabId: 7, method: 'Console.enable' },
+      { tabId: 7, method: 'Network.enable' },
+      { tabId: 7, method: 'Page.enable' },
+    ])
+    expect(calls).toContainEqual({ tabId: 7, method: 'Runtime.enable' })
+    expect(refreshes).toBe(1)
+  })
+})

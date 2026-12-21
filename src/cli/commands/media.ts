@@ -6,7 +6,7 @@ import {
 import { suggestedDownloadFilename } from '../../core/download-filename.js'
 import { isRecord, type CommandResponse } from '../client.js'
 import { downloadMediaWithHls, type BrowserDownloadResult } from '../hls-download.js'
-import { parseNumberArg } from '../parse.js'
+import { parseNumberArg, parseTimeoutOption, type TimeoutOptionResult } from '../parse.js'
 import {
   DEFAULT_DOWNLOAD_RETRIES,
   DEFAULT_DOWNLOAD_RETRY_DELAY_MS,
@@ -172,7 +172,6 @@ async function handleDownload(rest: string[], context: CommandContext): Promise<
           '--selector',
           '--include-background',
           '--media-epoch',
-          '--timeout-ms',
           '--dedupe-by-content',
         ].includes(value)
       ) {
@@ -222,13 +221,21 @@ async function handleDownload(rest: string[], context: CommandContext): Promise<
         if (value === '--retries') retries = parsed
         else retryDelayMs = parsed
       } else if (value === '--timeout-ms') {
-        const parsed = parseNumberArg(rest[index + 1], 'timeout ms', { min: 1, integer: true })
-        // --media 还会先查询媒体清单，因此必须在任何 requestCommand 之前校验原始输入。
-        if (parsed > MAX_SINGLE_STAGE_TIMEOUT_MS) {
-          throw new Error(getCommandTimeoutLimitMessage())
+        const timeoutOption = parseTimeoutOption(rest, index, {
+          current: timeoutMs,
+          allowAlias: false,
+        })
+        if (timeoutOption.kind === 'duplicate') {
+          throw new Error(`duplicate option: ${timeoutOption.flag}`)
         }
-        timeoutMs = parsed
-        index += 1
+        if (timeoutOption.kind === 'value') {
+          // --media 还会先查询媒体清单，因此必须在任何 requestCommand 之前校验原始输入。
+          if (timeoutOption.timeoutMs > MAX_SINGLE_STAGE_TIMEOUT_MS) {
+            throw new Error(getCommandTimeoutLimitMessage())
+          }
+          timeoutMs = timeoutOption.timeoutMs
+          index = timeoutOption.nextIndex
+        }
       } else if (value === '--dedupe-by-content') {
         dedupeByContent = true
       } else if (value === '--overwrite' || value === '--no-clobber') {
@@ -319,11 +326,21 @@ const handleMedia: CommandHandler = async (rest, context) => {
   let timeoutMs: number | undefined
   for (let index = 0; index < extra.length; index += 1) {
     if (extra[index] === '--timeout-ms') {
-      if (timeoutMs !== undefined) return throwCommandError('duplicate option: --timeout-ms')
+      let timeoutOption: TimeoutOptionResult
       try {
-        timeoutMs = parseNumberArg(extra[++index], 'timeout ms', { min: 1, integer: true })
+        timeoutOption = parseTimeoutOption(extra, index, {
+          current: timeoutMs,
+          allowAlias: false,
+        })
       } catch (error) {
         return throwCommandError(error)
+      }
+      if (timeoutOption.kind === 'duplicate') {
+        return throwCommandError('duplicate option: --timeout-ms')
+      }
+      if (timeoutOption.kind === 'value') {
+        timeoutMs = timeoutOption.timeoutMs
+        index = timeoutOption.nextIndex
       }
       continue
     }

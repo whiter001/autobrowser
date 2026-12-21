@@ -4,7 +4,13 @@ import { MAX_REQUEST_TIMEOUT_MS } from '../../core/command-budget.js'
 import { DROP_MAX_FILE_BYTES, DROP_MAX_TOTAL_BYTES } from '../../core/command-spec.js'
 import { isRecord } from '../client.js'
 import { CLI_ERROR_CODES, CliUsageError } from '../cli-error.js'
-import { parseFindArgs, parseNumberArg, parseOptionalNumberArg } from '../parse.js'
+import {
+  parseFindArgs,
+  parseNumberArg,
+  parseOptionalNumberArg,
+  parseTimeoutOption,
+  type TimeoutOptionResult,
+} from '../parse.js'
 import { getCommandActions } from './actions.js'
 import {
   createSingleArgRequestCommand,
@@ -62,16 +68,12 @@ export function parseClickArgs(rest: string[]): ClickArgs {
       continue
     }
     if (part === TIMEOUT_MS_FLAG) {
-      if (timeoutMs !== undefined) {
-        throw new CliUsageError(`duplicate click option: ${part}`, {
-          details: { path: 'click' },
-        })
-      }
+      let timeoutOption: TimeoutOptionResult
       try {
-        timeoutMs = parseNumberArg(optionParts[index + 1], 'timeout ms', {
-          min: 1,
+        timeoutOption = parseTimeoutOption(optionParts, index, {
+          current: timeoutMs,
+          allowAlias: false,
           max: MAX_REQUEST_TIMEOUT_MS,
-          integer: true,
         })
       } catch (error) {
         // parseNumberArg 抛普通 Error；统一收敛成 CLI_INVALID_ARGUMENT 并带上命令路径
@@ -79,7 +81,15 @@ export function parseClickArgs(rest: string[]): ClickArgs {
           details: { path: 'click' },
         })
       }
-      index += 1
+      if (timeoutOption.kind === 'duplicate') {
+        throw new CliUsageError(`duplicate click option: ${timeoutOption.flag}`, {
+          details: { path: 'click' },
+        })
+      }
+      if (timeoutOption.kind === 'value') {
+        timeoutMs = timeoutOption.timeoutMs
+        index = timeoutOption.nextIndex
+      }
       continue
     }
     if (part.startsWith('--')) {

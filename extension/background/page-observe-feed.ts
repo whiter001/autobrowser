@@ -7,6 +7,15 @@ import { normalizeFeedCount } from './page-observe-helpers.js'
 import { FEED_ITEM_HELPERS_SOURCE, PAGE_CONTEXT_HELPERS_SOURCE } from './page-script-sources.js'
 import { getPageEpoch } from './targeting.js'
 import { createCodedError } from './errors.js'
+import {
+  FEED_DEFAULT_LIMIT,
+  FEED_DEFAULT_MAX_SCROLLS,
+  FEED_DEFAULT_PAUSE_MS,
+  FEED_DEFAULT_STALL_ROUNDS,
+  FEED_MAX_ITEMS,
+  FEED_MAX_SCROLLS,
+  getFeedScrollExecutionMs,
+} from '../../src/core/feed.js'
 import type { FrameSelector, TabInput } from './types.js'
 
 export type { FeedDedupeStrategy } from './feed-item-helpers.js'
@@ -24,9 +33,6 @@ export {
   readFeedItemTimelineContext,
   readFeedItemUrl,
 } from './feed-item-helpers.js'
-
-const FEED_MAX_ITEMS = 200
-const FEED_MAX_SCROLLS = 40
 
 export interface FeedCollectionItem extends Record<string, unknown> {
   index: number
@@ -312,10 +318,13 @@ export function createFeedFeature({
     context?.throwIfCancelled()
     const pageEpoch = getPageEpoch(state, tab.id)
     const selector = String(options.selector || '').trim() || 'article'
-    const limit = Math.min(FEED_MAX_ITEMS, normalizeFeedCount(options.limit, 30))
-    const maxScrolls = Math.min(FEED_MAX_SCROLLS, normalizeFeedCount(options.maxScrolls, 20))
-    const pauseMs = normalizeFeedCount(options.pauseMs, 900)
-    const stallRounds = normalizeFeedCount(options.stallRounds, 3)
+    const limit = Math.min(FEED_MAX_ITEMS, normalizeFeedCount(options.limit, FEED_DEFAULT_LIMIT))
+    const maxScrolls = Math.min(
+      FEED_MAX_SCROLLS,
+      normalizeFeedCount(options.maxScrolls, FEED_DEFAULT_MAX_SCROLLS),
+    )
+    const pauseMs = normalizeFeedCount(options.pauseMs, FEED_DEFAULT_PAUSE_MS)
+    const stallRounds = normalizeFeedCount(options.stallRounds, FEED_DEFAULT_STALL_ROUNDS)
     const dedupe = options.dedupe
     // 先按 host 粗筛候选；真正启用还要看页面 DOM 是否命中适配器特征。
     const adapterCandidates = getFeedAdapterCandidates(tab.url)
@@ -340,7 +349,7 @@ export function createFeedFeature({
           serializedFeedAdapters,
         }),
       // 滚动采集可能远超默认 60s（maxScrolls * pauseMs），显式放宽 evaluate 上限避免被掐断
-      options: { timeoutMs: maxScrolls * pauseMs + 60_000 },
+      options: { timeoutMs: getFeedScrollExecutionMs(maxScrolls, pauseMs) },
     })
     context?.throwIfCancelled()
 

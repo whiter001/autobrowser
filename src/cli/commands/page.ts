@@ -10,6 +10,7 @@ import {
   parseScreenshotArgs,
   parseSearchArgs,
   parseSnapshotArgs,
+  parseTimeoutOption,
   parseWaitArgs,
   isValidWaitUntil,
 } from '../parse.js'
@@ -258,12 +259,13 @@ function extractEvalOptions(rest: string[]): {
     const value = rest[index]!
     // --timeout 是 --timeout-ms 的兼容别名；重复出现（同名或跨名）按用法错误拒绝，
     // 避免脚本里两个超时互相覆盖却静默生效。
-    if (value === '--timeout-ms' || value === '--timeout') {
-      if (timeoutMs !== undefined) {
-        throw new Error('duplicate eval timeout option: --timeout-ms/--timeout')
-      }
-      timeoutMs = parseNumberArg(rest[index + 1], 'timeout ms', { min: 1, integer: true })
-      index += 1
+    const timeoutOption = parseTimeoutOption(rest, index, { current: timeoutMs })
+    if (timeoutOption.kind === 'duplicate') {
+      throw new Error('duplicate eval timeout option: --timeout-ms/--timeout')
+    }
+    if (timeoutOption.kind === 'value') {
+      timeoutMs = timeoutOption.timeoutMs
+      index = timeoutOption.nextIndex
       continue
     }
     if (value === '--max-result-bytes') {
@@ -415,11 +417,13 @@ async function handleRun(rest: string[], context: CommandContext): Promise<numbe
   for (let index = 0; index < rest.length; index += 1) {
     const value = rest[index]!
     // --timeout 是 --timeout-ms 的兼容别名，重复使用同样视为参数冲突
-    if (value === '--timeout-ms' || value === '--timeout') {
-      if (timeoutMs !== undefined) {
-        return throwCommandError('duplicate run timeout option: --timeout-ms/--timeout')
-      }
-      timeoutMs = parseNumberArg(rest[++index], 'timeout ms', { min: 1, integer: true })
+    const timeoutOption = parseTimeoutOption(rest, index, { current: timeoutMs })
+    if (timeoutOption.kind === 'duplicate') {
+      return throwCommandError('duplicate run timeout option: --timeout-ms/--timeout')
+    }
+    if (timeoutOption.kind === 'value') {
+      timeoutMs = timeoutOption.timeoutMs
+      index = timeoutOption.nextIndex
       continue
     }
     if (value.startsWith('--')) return throwCommandError(`unsupported run option: ${value}`)
@@ -721,11 +725,15 @@ const handleReload: CommandHandler = async (rest, context) => {
       index += 1
       continue
     }
-    if (value === '--timeout-ms' || value === '--timeout') {
-      if (args.timeoutMs !== undefined) {
-        return throwCommandError('duplicate reload timeout option: --timeout-ms/--timeout')
-      }
-      args.timeoutMs = parseNumberArg(rest[++index], 'timeout ms', { min: 1, integer: true })
+    const timeoutOption = parseTimeoutOption(rest, index, {
+      current: typeof args.timeoutMs === 'number' ? args.timeoutMs : undefined,
+    })
+    if (timeoutOption.kind === 'duplicate') {
+      return throwCommandError('duplicate reload timeout option: --timeout-ms/--timeout')
+    }
+    if (timeoutOption.kind === 'value') {
+      args.timeoutMs = timeoutOption.timeoutMs
+      index = timeoutOption.nextIndex
       continue
     }
     if (value === '--wait-for') {

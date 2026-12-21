@@ -2,6 +2,12 @@ import { tabsQuery, tabsRemove, windowsCreate } from './chrome.js'
 import { createCodedError, unsupportedCommandError } from './errors.js'
 import { isRecord } from '../../src/core/record.js'
 import { FIND_ACTIONS } from '../../src/core/command-definitions.js'
+import {
+  FEED_DEFAULT_LIMIT,
+  FEED_DEFAULT_MAX_SCROLLS,
+  FEED_DEFAULT_PAUSE_MS,
+  FEED_DEFAULT_STALL_ROUNDS,
+} from '../../src/core/feed.js'
 import { createToolError } from '../../src/core/tool-error.js'
 import { getPageEpoch, rememberTargetTab } from './targeting.js'
 import type { CommandExecutionContext } from './command-queue.js'
@@ -458,11 +464,11 @@ export function createCommandHandlers({
       scope.tabId,
       {
         selector: readOptionalStringArg(args, 'selector')?.trim() || 'article',
-        limit: readNumberArg(args, 'limit', 30),
+        limit: readNumberArg(args, 'limit', FEED_DEFAULT_LIMIT),
         dedupe: readStringArg(args, 'dedupe', 'url') as CollectFeedOptions['dedupe'],
-        maxScrolls: readNumberArg(args, 'maxScrolls', 20),
-        pauseMs: readNumberArg(args, 'pauseMs', 900),
-        stallRounds: readNumberArg(args, 'stallRounds', 3),
+        maxScrolls: readNumberArg(args, 'maxScrolls', FEED_DEFAULT_MAX_SCROLLS),
+        pauseMs: readNumberArg(args, 'pauseMs', FEED_DEFAULT_PAUSE_MS),
+        stallRounds: readNumberArg(args, 'stallRounds', FEED_DEFAULT_STALL_ROUNDS),
       },
       scope.frameSelector,
       context,

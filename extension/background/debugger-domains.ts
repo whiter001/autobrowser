@@ -46,3 +46,53 @@ export async function enableDebuggerDomains(
     },
   )
 }
+
+/**
+ * Playwright CDP 桥接与扩展基线域的协调器。
+ *
+ * 只协调扩展基线域 Runtime/Console/Network/Page 与 takeover 时的让位；
+ * Fetch 开关除 takeover 让位外始终由 refreshInterceptors 独占恢复，避免双头管理 Fetch。
+ */
+export function createPlaywrightDomainCoordinator(
+  send: (tabId: number, method: string) => Promise<unknown>,
+): {
+  takeover(tabId: number): Promise<void>
+  release(tabId: number): Promise<void>
+  /** 底层会话/标签页已消失、无需也不能恢复域时只清理本地接管记录，不向会话发任何 CDP 命令 */
+  forget(tabId: number): void
+} {
+  // 记录已成功完成 takeover 的 tab：只有接管过的 tab 才需要 release 恢复基线域，
+  // 未接管就清理的路径（如 idle wait 失败）不能凭空往会话发 enable。
+  const activeTabs = new Set<number>()
+
+  async function takeover(tabId: number): Promise<void> {
+    try {
+      // 旧功能已提前启用 Runtime；重置订阅让 Playwright enable 时重放主世界上下文。
+      await send(tabId, 'Runtime.disable')
+      // 独占期间旧 route 不再与 Playwright 同时消费 Fetch.requestPaused；stop 时恢复。
+      await send(tabId, 'Fetch.disable')
+      activeTabs.add(tabId)
+    } catch (error) {
+      // 中途失败（如 Runtime.disable 已成功但 Fetch.disable 抛错）：先尽力恢复基线域，
+      // 否则已停用的 Runtime 等域会一直处于 disable 状态；恢复失败不能盖住原始错误。
+      await enableDebuggerDomains(tabId, (method) => send(tabId, method)).catch(() => {})
+      throw error
+    }
+  }
+
+  async function release(tabId: number): Promise<void> {
+    if (!activeTabs.has(tabId)) return
+    try {
+      await enableDebuggerDomains(tabId, (method) => send(tabId, method))
+    } finally {
+      activeTabs.delete(tabId)
+    }
+  }
+
+  function forget(tabId: number): void {
+    // detach 或 tab 移除后调试会话已不可用，只能丢弃本地接管记录，避免残留脏 tabId 影响后续 release
+    activeTabs.delete(tabId)
+  }
+
+  return { takeover, release, forget }
+}

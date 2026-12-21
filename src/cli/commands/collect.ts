@@ -26,6 +26,12 @@ import {
 } from '../../node/quality.js'
 import { isRecord, type CommandResponse } from '../client.js'
 import { FEED_SIGNATURE_HELPER_SOURCE } from '../../core/page-script-sources.generated.js'
+import {
+  FEED_DEFAULT_LIMIT,
+  FEED_DEFAULT_MAX_SCROLLS,
+  FEED_DEFAULT_PAUSE_MS,
+  FEED_DEFAULT_STALL_ROUNDS,
+} from '../../core/feed.js'
 import { helpRequested } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'
 
@@ -439,11 +445,11 @@ async function collectFeedPage(context: CommandContext, session: CollectSession)
   const feed = session.spec.feed || {}
   const result = await request(context, 'feed', {
     selector: feed.selector || 'article',
-    limit: feed.limit ?? 30,
+    limit: feed.limit ?? FEED_DEFAULT_LIMIT,
     dedupe: feed.dedupe || 'url',
-    maxScrolls: feed.maxScrolls ?? 20,
-    pauseMs: feed.pauseMs ?? 900,
-    stallRounds: feed.stallRounds ?? 3,
+    maxScrolls: feed.maxScrolls ?? FEED_DEFAULT_MAX_SCROLLS,
+    pauseMs: feed.pauseMs ?? FEED_DEFAULT_PAUSE_MS,
+    stallRounds: feed.stallRounds ?? FEED_DEFAULT_STALL_ROUNDS,
   })
   const values = Array.isArray(result.items) ? result.items : []
   const pageEpoch = typeof result.pageEpoch === 'number' ? result.pageEpoch : undefined

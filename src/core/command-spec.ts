@@ -1,6 +1,11 @@
 import { parseSearchQueryRegex } from './search.js'
 import { isRecord } from './record.js'
 import { getCommandRequestBudgetMs } from './command-budget.js'
+import {
+  validateBatchConditionShape,
+  validateBatchWhenReferenceOrder,
+  type BatchStepCondition,
+} from './batch.js'
 import { MAX_DOWNLOAD_RETRIES, MAX_DOWNLOAD_RETRY_DELAY_MS } from './file-transfer.js'
 import {
   READ_PAGE_MAX_CHARS_LIMIT,
@@ -16,6 +21,7 @@ import {
   COMMAND_CATALOG,
   CONSOLE_ACTIONS,
   FIND_ACTIONS,
+  FIND_MAX_WITHIN_LAYERS,
   FIND_STRATEGIES,
   getCommandDescriptor,
 } from './command-definitions.js'
@@ -455,9 +461,6 @@ function readStringArrayField(
   return value
 }
 
-/** find 的嵌套容器层数上限；与 CLI/扩展保持一致，避免三处各写一个数字。 */
-const FIND_MAX_WITHIN_LAYERS = 6
-
 /**
  * find 的 within 同时接受单个字符串和字符串数组；统一返回从外到内的层列表。
  * 空数组等同未提供（全文档定位），但空字符串层必须报错而不是静默丢弃。
@@ -614,32 +617,9 @@ function validateEvalArgsField(args: Record<string, unknown>, command: string): 
 }
 
 function validateBatchWhen(value: unknown): void {
-  if (!isRecord(value)) {
-    throw new Error('when must be an object')
-  }
-
-  const stepRef = value.step
-  const isStringRef = typeof stepRef === 'string' && stepRef.trim().length > 0
-  const isIntegerRef = typeof stepRef === 'number' && Number.isInteger(stepRef) && stepRef >= 1
-  if (!isStringRef && !isIntegerRef) {
-    throw new Error('when.step must be a step id string or a positive integer')
-  }
-
-  if (value.path !== undefined && typeof value.path !== 'string') {
-    throw new Error('when.path must be a string')
-  }
-
-  const declared = ['equals', 'truthy', 'exists'].filter((key) => key in value)
-  if (declared.length !== 1) {
-    throw new Error('when must declare exactly one of equals, truthy, or exists')
-  }
-
-  if (value.truthy !== undefined && typeof value.truthy !== 'boolean') {
-    throw new Error('when.truthy must be a boolean')
-  }
-
-  if (value.exists !== undefined && typeof value.exists !== 'boolean') {
-    throw new Error('when.exists must be a boolean')
+  const reason = validateBatchConditionShape(value)
+  if (reason !== null) {
+    throw new Error(reason)
   }
 }
 
@@ -871,25 +851,24 @@ function validateCommandArgsShapeFields(
         }
       })
 
-      steps.forEach((step, index) => {
-        if (!isRecord(step) || !isRecord(step.when)) {
-          return
-        }
-        const ref = step.when.step
-        let referencedIndex: number | null = null
-        if (typeof ref === 'number') {
-          referencedIndex = ref >= 1 && ref <= steps.length ? ref - 1 : null
-        } else if (typeof ref === 'string') {
-          referencedIndex = stepIds.get(ref.trim()) ?? null
-        }
-        if (referencedIndex === null || referencedIndex >= index) {
-          throw createCommandArgsValidationError(
-            command,
-            `step ${index + 1}: when.step must reference an earlier step: ${String(ref)}`,
-            { stepIndex: index + 1, whenStep: ref },
-          )
+      // 与归一化后的 batch 步骤同一口径：id 按 trim 后比较，引用也 trim，再统一检查是否指向更早步骤。
+      const whenSteps = steps.map((step) => {
+        if (!isRecord(step)) return {}
+        const id = typeof step.id === 'string' && step.id.trim() ? step.id.trim() : undefined
+        const when = isRecord(step.when) ? (step.when as unknown as BatchStepCondition) : undefined
+        return {
+          ...(id !== undefined ? { id } : {}),
+          ...(when !== undefined ? { when } : {}),
         }
       })
+      const violated = validateBatchWhenReferenceOrder(whenSteps, { trimStringRef: true })
+      if (violated !== null) {
+        throw createCommandArgsValidationError(
+          command,
+          `step ${violated.index + 1}: when.step must reference an earlier step: ${String(violated.ref)}`,
+          { stepIndex: violated.index + 1, whenStep: violated.ref },
+        )
+      }
 
       readBooleanField(normalizedArgs, 'continueOnError', command)
       readOptionalNonNegativeIntegerField(normalizedArgs, 'retries', command)

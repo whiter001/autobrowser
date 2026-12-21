@@ -12,6 +12,7 @@ import {
 } from '../../node/recipe.js'
 import { writeJsonFile } from '../../node/protocol.js'
 import { stripBom } from '../../core/text.js'
+import { parseTimeoutOption } from '../parse.js'
 import { CliUsageError } from '../cli-error.js'
 import { helpRequested, helpRequestedIn } from './shared.js'
 import { getCommandActions } from './actions.js'
@@ -317,11 +318,18 @@ function parseRunOptions(rest: string[], pathLabel: string): RunOptions {
   for (let index = 0; index < rest.length; index += 1) {
     const value = rest[index]!
     if (value === '--timeout-ms') {
-      if (timeoutMs !== undefined) {
+      const timeoutOption = parseTimeoutOption(rest, index, {
+        current: timeoutMs,
+        allowAlias: false,
+        parseValue: (raw) => parseTimeout(raw, pathLabel),
+      })
+      if (timeoutOption.kind === 'duplicate') {
         throw usageError('duplicate --timeout-ms option', pathLabel)
       }
-      timeoutMs = parseTimeout(rest[index + 1], pathLabel)
-      index += 1
+      if (timeoutOption.kind === 'value') {
+        timeoutMs = timeoutOption.timeoutMs
+        index = timeoutOption.nextIndex
+      }
       continue
     }
     if (value === '--arg') {

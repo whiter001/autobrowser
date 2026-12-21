@@ -1,6 +1,11 @@
 import { parseSearchQueryRegex } from '../core/search.js'
 import { stripBom } from '../core/text.js'
-import { CONSOLE_ACTIONS, FIND_ACTIONS, FIND_STRATEGIES } from '../core/command-definitions.js'
+import {
+  CONSOLE_ACTIONS,
+  FIND_ACTIONS,
+  FIND_MAX_WITHIN_LAYERS,
+  FIND_STRATEGIES,
+} from '../core/command-definitions.js'
 import { optionHintSuffix } from './option-hints.js'
 import type { MockResponseOptions } from '../core/mock-response.js'
 
@@ -159,6 +164,48 @@ export function parseOptionalNumberArg(
   return value === undefined
     ? validateNumberValue(fallback, fallback, label, options)
     : parseNumberArg(value, label, options)
+}
+
+export type TimeoutOptionResult =
+  | { kind: 'none' }
+  | { kind: 'duplicate'; flag: string }
+  | { kind: 'value'; timeoutMs: number; nextIndex: number }
+
+export interface ParseTimeoutOptionConfig {
+  current: number | undefined
+  allowAlias?: boolean
+  max?: number
+  parseValue?: (raw: string | undefined) => number
+}
+
+/**
+ * 解析 --timeout-ms（默认包含兼容别名 --timeout）并返回 none/duplicate/value 判别结果。
+ * 重复与用法错误的包装由调用方决定，值解析失败沿用 parseNumberArg 或自定义 parser 抛出的异常。
+ */
+export function parseTimeoutOption(
+  rest: readonly string[],
+  index: number,
+  config: ParseTimeoutOptionConfig,
+): TimeoutOptionResult {
+  const token = rest[index]
+  if (token !== '--timeout-ms' && token !== '--timeout') {
+    return { kind: 'none' }
+  }
+  if (token === '--timeout' && config.allowAlias === false) {
+    return { kind: 'none' }
+  }
+  if (config.current !== undefined) {
+    return { kind: 'duplicate', flag: token }
+  }
+  const raw = rest[index + 1]
+  const timeoutMs = config.parseValue
+    ? config.parseValue(raw)
+    : parseNumberArg(raw, 'timeout ms', {
+        min: 1,
+        integer: true,
+        ...(config.max !== undefined ? { max: config.max } : {}),
+      })
+  return { kind: 'value', timeoutMs, nextIndex: index + 1 }
 }
 
 function parseJsonValue(value: string): unknown {
@@ -681,6 +728,8 @@ export function parseWaitArgs(rest: string[]): WaitArgs {
   }
 
   const positionals: string[] = []
+  // waitArgs.timeout 自带默认 100000，单独记录显式值才能识别重复的 --timeout-ms/--timeout。
+  let explicitTimeout: number | undefined
   const setType = (type: string): void => {
     if (waitArgs.type && waitArgs.type !== type) {
       throw new Error(`wait modes cannot be combined: ${waitArgs.type} and ${type}`)
@@ -691,10 +740,14 @@ export function parseWaitArgs(rest: string[]): WaitArgs {
   for (let index = 0; index < rest.length; index += 1) {
     const value = rest[index]!
 
-    if (value === '--timeout-ms' || value === '--timeout') {
-      const rawTimeout = rest[index + 1]
-      waitArgs.timeout = parseNumberArg(rawTimeout, 'timeout ms', { min: 1, integer: true })
-      index += 1
+    const timeoutOption = parseTimeoutOption(rest, index, { current: explicitTimeout })
+    if (timeoutOption.kind === 'duplicate') {
+      throw new Error('duplicate wait timeout option: --timeout-ms/--timeout')
+    }
+    if (timeoutOption.kind === 'value') {
+      waitArgs.timeout = timeoutOption.timeoutMs
+      explicitTimeout = timeoutOption.timeoutMs
+      index = timeoutOption.nextIndex
       continue
     }
 
@@ -849,9 +902,6 @@ function isValidFindPosition(value: string): boolean {
   return value === 'first' || value === 'last' || /^nth=[1-9]\d*$/.test(value)
 }
 
-/** within 的嵌套层数上限；与扩展侧 page-observe-find 的 MAX_WITHIN_LAYERS 保持一致。 */
-const MAX_FIND_WITHIN_LAYERS = 6
-
 export function parseFindArgs(rest: string[]): FindArgs {
   const strategy = String(rest[0] || '').trim()
   const queryOrRole = rest[1]
@@ -929,8 +979,8 @@ export function parseFindArgs(rest: string[]): FindArgs {
         throw new Error('--within requires a non-empty container selector or @eN ref')
       }
       const layers = findArgs.within ?? []
-      if (layers.length >= MAX_FIND_WITHIN_LAYERS) {
-        throw new Error(`find --within accepts at most ${MAX_FIND_WITHIN_LAYERS} nested layers`)
+      if (layers.length >= FIND_MAX_WITHIN_LAYERS) {
+        throw new Error(`find --within accepts at most ${FIND_MAX_WITHIN_LAYERS} nested layers`)
       }
       // 重复 --within 按出现顺序从外到内嵌套，与协议层的 within 数组一致
       layers.push(rawWithin.trim())

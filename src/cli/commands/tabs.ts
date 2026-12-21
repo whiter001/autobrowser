@@ -1,6 +1,11 @@
 import { isRecord, shouldOpenInNewTab, type CommandResponse } from '../client.js'
 import { CliUsageError } from '../cli-error.js'
-import { isValidWaitUntil, parseCommandListArgs, parseNumberArg } from '../parse.js'
+import {
+  isValidWaitUntil,
+  parseCommandListArgs,
+  parseNumberArg,
+  parseTimeoutOption,
+} from '../parse.js'
 import { optionHintSuffix } from '../option-hints.js'
 import {
   helpRequested,
@@ -535,12 +540,13 @@ function parseGotoArgs(rest: string[]): GotoArgs {
 
     // --timeout 是 --timeout-ms 的兼容别名；两个名字指向同一设置，
     // 重复出现（同名或跨名）说明调用方参数有冲突，必须报错而不是 last-wins。
-    if (value === '--timeout-ms' || value === '--timeout') {
-      if (parsed.timeoutMs !== undefined) {
-        throw new Error('duplicate goto timeout option: --timeout-ms/--timeout')
-      }
-      parsed.timeoutMs = parseNumberArg(rest[index + 1], 'timeout ms', { min: 1, integer: true })
-      index += 1
+    const timeoutOption = parseTimeoutOption(rest, index, { current: parsed.timeoutMs })
+    if (timeoutOption.kind === 'duplicate') {
+      throw new Error('duplicate goto timeout option: --timeout-ms/--timeout')
+    }
+    if (timeoutOption.kind === 'value') {
+      parsed.timeoutMs = timeoutOption.timeoutMs
+      index = timeoutOption.nextIndex
       continue
     }
 

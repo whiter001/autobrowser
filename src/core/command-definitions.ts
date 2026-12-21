@@ -1549,6 +1549,9 @@ export const FIND_STRATEGIES = [
   'exact-name',
 ] as const
 
+/** find 的 within 嵌套容器层数上限；协议校验、CLI --within 与扩展侧统一引用避免各写一个数字。 */
+export const FIND_MAX_WITHIN_LAYERS = 6
+
 export const CONSOLE_ACTIONS = ['list', 'clear'] as const
 
 const COMMAND_DEFAULT_ACTIONS: Record<string, string> = {

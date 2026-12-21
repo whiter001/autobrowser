@@ -1,22 +1,16 @@
 import {
+  evaluateBatchStepCondition,
   normalizeBatchStep as normalizeSharedBatchStep,
+  validateBatchWhenReferenceOrder,
   type BatchStep as SharedBatchStep,
-  type BatchStepCondition as SharedBatchStepCondition,
 } from '../../src/core/batch.js'
-import { isRecord } from '../../src/core/record.js'
 import { createCodedError, serializeCommandFailure, type SerializedCommandError } from './errors.js'
 import { sleep } from './timers.js'
 import type { CommandExecutionContext } from './command-queue.js'
 import { readBooleanArg, readNumberArg } from './command-router-context.js'
 import type { CommandArgs } from './types.js'
 
-/** batch 步骤的条件：引用前置步骤的结果，再按 path/谓词匹配 */
-type BatchStepCondition = SharedBatchStepCondition
-
-type BatchCommandStep = Omit<SharedBatchStep, 'id' | 'when'> & {
-  id?: string | null
-  when?: BatchStepCondition | null
-}
+type BatchCommandStep = SharedBatchStep
 
 interface BatchCommandStepResult {
   index: number
@@ -204,128 +198,6 @@ export function createBatchCommandHandler(executeCommand: BatchCommandExecutor) 
     }
   }
 
-  function batchValuesEqual(a: unknown, b: unknown): boolean {
-    if (Object.is(a, b)) {
-      return true
-    }
-    if (typeof a !== typeof b) {
-      return false
-    }
-    if (Array.isArray(a) && Array.isArray(b)) {
-      return a.length === b.length && a.every((item, i) => batchValuesEqual(item, b[i]))
-    }
-    if (isRecord(a) && isRecord(b)) {
-      const aKeys = Object.keys(a)
-      const bKeys = Object.keys(b)
-      return (
-        aKeys.length === bKeys.length &&
-        aKeys.every(
-          (key) => Object.prototype.hasOwnProperty.call(b, key) && batchValuesEqual(a[key], b[key]),
-        )
-      )
-    }
-    return false
-  }
-
-  function getBatchStepResultValue(
-    container: unknown,
-    path: string | undefined,
-  ): { exists: boolean; value: unknown } {
-    if (!path) {
-      return { exists: true, value: container }
-    }
-
-    let current: unknown = container
-    for (const part of path.split('.')) {
-      if (current === null || current === undefined) {
-        return { exists: false, value: undefined }
-      }
-      if (Array.isArray(current)) {
-        if (!/^(0|[1-9]\d*)$/.test(part)) {
-          return { exists: false, value: undefined }
-        }
-        const arrayIndex = Number(part)
-        if (arrayIndex >= current.length) {
-          return { exists: false, value: undefined }
-        }
-        current = current[arrayIndex]
-        continue
-      }
-      if (typeof current === 'object') {
-        const record = current as Record<string, unknown>
-        if (!Object.prototype.hasOwnProperty.call(record, part)) {
-          return { exists: false, value: undefined }
-        }
-        current = record[part]
-        continue
-      }
-      return { exists: false, value: undefined }
-    }
-
-    return { exists: true, value: current }
-  }
-
-  function resolveBatchStepIndex(ref: string | number, steps: BatchCommandStep[]): number | null {
-    if (typeof ref === 'number') {
-      return ref >= 1 && ref <= steps.length ? ref - 1 : null
-    }
-    const matchedIndex = steps.findIndex((step) => step.id === ref)
-    return matchedIndex === -1 ? null : matchedIndex
-  }
-
-  /** 求值 when 条件：被引用的前置 step 必须已成功执行且未跳过，再按 path/谓词匹配其结果 */
-  function evaluateBatchStepCondition(
-    condition: BatchStepCondition,
-    steps: BatchCommandStep[],
-    results: BatchCommandStepResult[],
-    currentIndex: number,
-  ): boolean {
-    const referencedIndex = resolveBatchStepIndex(condition.step, steps)
-    if (
-      referencedIndex === null ||
-      referencedIndex >= currentIndex ||
-      referencedIndex >= results.length
-    ) {
-      return false
-    }
-
-    const referencedResult = results[referencedIndex]
-    if (!referencedResult) return false
-    if (referencedResult.skipped || referencedResult.response?.ok !== true) {
-      return false
-    }
-
-    const { exists, value } = getBatchStepResultValue(
-      referencedResult.response.result,
-      condition.path,
-    )
-
-    if (condition.exists !== undefined) {
-      return condition.exists === exists
-    }
-    if (condition.truthy !== undefined) {
-      return condition.truthy ? Boolean(value) : !value
-    }
-    if (condition.equals !== undefined) {
-      return exists && batchValuesEqual(condition.equals, value)
-    }
-    return false
-  }
-
-  function validateBatchWhenReferences(steps: BatchCommandStep[]): void {
-    for (const [index, step] of steps.entries()) {
-      if (!step.when) {
-        continue
-      }
-      const referencedIndex = resolveBatchStepIndex(step.when.step, steps)
-      if (referencedIndex === null || referencedIndex >= index) {
-        throw new Error(
-          `invalid batch step ${index + 1}: when.step must reference an earlier step (got ${JSON.stringify(step.when.step)})`,
-        )
-      }
-    }
-  }
-
   function createSkippedBatchStepResult(
     step: BatchCommandStep,
     index: number,
@@ -339,6 +211,15 @@ export function createBatchCommandHandler(executeCommand: BatchCommandExecutor) 
       ...(step.id ? { id: step.id } : {}),
       skipped: true,
       reason,
+    }
+  }
+
+  function validateBatchWhenReferences(steps: BatchCommandStep[]): void {
+    const violated = validateBatchWhenReferenceOrder(steps)
+    if (violated !== null) {
+      throw new Error(
+        `invalid batch step ${violated.index + 1}: when.step must reference an earlier step (got ${JSON.stringify(violated.ref)})`,
+      )
     }
   }
 

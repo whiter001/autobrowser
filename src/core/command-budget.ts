@@ -5,6 +5,16 @@ import {
   READ_PAGE_EVALUATE_ALLOWANCE_MS,
   READ_PAGE_PROBE_TIMEOUT_MS,
 } from './read-page.js'
+import {
+  FEED_DEFAULT_MAX_SCROLLS,
+  FEED_DEFAULT_PAUSE_MS,
+  FEED_DEFAULT_STALL_ROUNDS,
+  FEED_MAX_SCROLLS,
+  getFeedScrollExecutionMs,
+} from './feed.js'
+
+// feed 的滚动上限与执行余量仍可从 command-budget 取，兼容既有调用方；定义统一在 core/feed。
+export { FEED_EXECUTION_ALLOWANCE_MS, FEED_MAX_SCROLLS } from './feed.js'
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 100_000
 export const MAX_REQUEST_TIMEOUT_MS = 30 * 60_000
@@ -14,14 +24,6 @@ export const MAX_SINGLE_STAGE_TIMEOUT_MS = MAX_REQUEST_TIMEOUT_MS - COMMAND_TRAN
 export const MAX_BATCH_DEPTH = 16
 const MAX_BATCH_NODES = 10_000
 const MAX_BATCH_RETRIES = 1_000
-
-// 与 extension/background/page-observe.ts 的 collectFeed 默认值/上限对齐，
-// 否则 relay 会在扩展仍在滚动采集时提前取消命令。
-const FEED_DEFAULT_MAX_SCROLLS = 20
-export const FEED_MAX_SCROLLS = 40
-const FEED_DEFAULT_PAUSE_MS = 900
-/** 滚动之外的页内解析余量，对齐扩展 withFrameSelectorOptions 的 +60s */
-export const FEED_EXECUTION_ALLOWANCE_MS = 60_000
 
 function invalidBudget(command: string, reason: string): never {
   throw Object.assign(new Error(`invalid command arguments for ${command}: ${reason}`), {
@@ -179,8 +181,8 @@ export function getCommandRequestBudgetMs(
         }
         const maxScrolls = Math.min(FEED_MAX_SCROLLS, count('maxScrolls', FEED_DEFAULT_MAX_SCROLLS))
         const pauseMs = count('pauseMs', FEED_DEFAULT_PAUSE_MS)
-        count('stallRounds', 3)
-        explicit = maxScrolls * pauseMs + FEED_EXECUTION_ALLOWANCE_MS
+        count('stallRounds', FEED_DEFAULT_STALL_ROUNDS)
+        explicit = getFeedScrollExecutionMs(maxScrolls, pauseMs)
         break
       }
     }

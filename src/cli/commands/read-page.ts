@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isRecord } from '../client.js'
+import { parseTimeoutOption } from '../parse.js'
 import { CLI_ERROR_CODES, CliUsageError } from '../cli-error.js'
 import {
   READ_PAGE_MAX_CHARS_LIMIT,
@@ -89,14 +90,22 @@ export function parseReadPageArgs(rest: string[]): ReadPageCliOptions {
       continue
     }
     if (value === '--timeout-ms') {
-      if (options.timeoutMs !== undefined) throw usageError('duplicate --timeout-ms option')
-      options.timeoutMs = parseBoundedInteger(
-        rest[index + 1],
-        'timeout-ms',
-        READ_PAGE_MIN_TIMEOUT_MS,
-        READ_PAGE_MAX_TIMEOUT_MS,
-      )
-      index += 1
+      const timeoutOption = parseTimeoutOption(rest, index, {
+        current: options.timeoutMs,
+        allowAlias: false,
+        parseValue: (raw) =>
+          parseBoundedInteger(
+            raw,
+            'timeout-ms',
+            READ_PAGE_MIN_TIMEOUT_MS,
+            READ_PAGE_MAX_TIMEOUT_MS,
+          ),
+      })
+      if (timeoutOption.kind === 'duplicate') throw usageError('duplicate --timeout-ms option')
+      if (timeoutOption.kind === 'value') {
+        options.timeoutMs = timeoutOption.timeoutMs
+        index = timeoutOption.nextIndex
+      }
       continue
     }
     if (value === '--output') {

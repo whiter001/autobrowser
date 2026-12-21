@@ -6,6 +6,7 @@ import {
   type CDPParams,
   type CDPResult,
 } from '../../src/core/playwright-cdp-types.js'
+import { createPlaywrightDomainCoordinator } from './debugger-domains.js'
 import { isRecord } from '../../src/core/record.js'
 
 interface CdpBridgeMessage {
@@ -29,6 +30,12 @@ interface PlaywrightCdpDependencies {
   refreshInterceptors: (onlyTabId?: number) => Promise<void>
   /** start 前等待该 tab 正在执行的扩展页面命令收尾；等待期间 runs 已登记，新命令由 PAGE_SCRIPT_ACTIVE 拦截 */
   waitForTabCommandsIdle?: (tabId: number, timeoutMs: number) => Promise<void>
+  /** CDP 域协调器；缺省用 sendDebuggerSessionCommand 构造共享实现，便于单测注入替身 */
+  domainCoordinator?: {
+    takeover(tabId: number): Promise<void>
+    release(tabId: number): Promise<void>
+    forget(tabId: number): void
+  }
 }
 
 /** start 等待在途扩展命令收尾的上限，避免不可取消的页面操作把桥接永久卡在 start */
@@ -41,10 +48,16 @@ export function createPlaywrightCdpBridge({
   sendDebuggerSessionCommand,
   refreshInterceptors,
   waitForTabCommandsIdle,
+  domainCoordinator,
 }: PlaywrightCdpDependencies) {
   const runs = new Map<string, number>()
   /** 已完成 start 接管（Fetch.disable 已下发）的 tab；在此之前 Fetch 事件仍归扩展处理，不能交给尚未就绪的 Playwright */
   const fetchOwnedTabs = new Set<number>()
+  const coordinator =
+    domainCoordinator ??
+    createPlaywrightDomainCoordinator((tabId, method) =>
+      sendDebuggerSessionCommand({ tabId }, method, {}),
+    )
 
   function respond(
     socket: WebSocket,
@@ -91,11 +104,8 @@ export function createPlaywrightCdpBridge({
             if (runs.get(runId) !== tabId) {
               throw new Error('Playwright bridge closed while waiting for tab commands to finish')
             }
-            // 旧功能已提前启用 Runtime；重置订阅让 Playwright enable 时重放主世界上下文。
-            await sendDebuggerSessionCommand({ tabId }, 'Runtime.disable', {})
-            // 独占期间旧 route 不再与 Playwright 同时消费 Fetch.requestPaused；stop 时恢复。
-            // Fetch.disable 下发后才接管 Fetch 事件归属：idle wait 期间扩展仍正常处理 paused 请求。
-            await sendDebuggerSessionCommand({ tabId }, 'Fetch.disable', {})
+            // coordinator 先 Runtime.disable（重置订阅让 Playwright 主世界重放）再 Fetch.disable（独占 Fetch 事件归属）
+            await coordinator.takeover(tabId)
             if (runs.get(runId) !== tabId) {
               throw new Error('Playwright bridge closed during CDP domain takeover')
             }
@@ -103,6 +113,8 @@ export function createPlaywrightCdpBridge({
           } catch (error) {
             runs.delete(runId)
             fetchOwnedTabs.delete(tabId)
+            // takeover 成功后 runs 被清时仍需恢复基线域；takeover 内部已恢复且未登记 activeTab 时 release 自动跳过
+            await coordinator.release(tabId).catch(() => {})
             // 若失败发生在 Fetch.disable 之后，尽力把旧 route 的 Fetch 状态恢复回来
             await refreshInterceptors(tabId).catch(() => {})
             throw error
@@ -115,7 +127,23 @@ export function createPlaywrightCdpBridge({
           const removed = runs.delete(runId)
           if (tabId !== undefined) fetchOwnedTabs.delete(tabId)
           // page.route 依赖存活的 Playwright 客户端；只恢复当前 tab，避免打断其它并行 run。
-          if (removed && tabId !== undefined) await refreshInterceptors(tabId)
+          // 基线域恢复与 Fetch 恢复互不依赖：都 settle 后才回执，任一失败都显式回 ok:false。
+          if (removed && tabId !== undefined) {
+            const results = await Promise.allSettled([
+              coordinator.release(tabId),
+              refreshInterceptors(tabId),
+            ])
+            const failures = results.flatMap((result) =>
+              result.status === 'rejected'
+                ? [result.reason instanceof Error ? result.reason.message : String(result.reason)]
+                : [],
+            )
+            if (failures.length > 0) {
+              throw new Error(
+                `failed to restore debugger domains after Playwright stop: ${failures.join('; ')}`,
+              )
+            }
+          }
           respond(socket, message, true, { stopped: removed })
           return true
         }
@@ -191,7 +219,11 @@ export function createPlaywrightCdpBridge({
     }
     // debugger 已断开则桥接不再存活，立即释放独占标记，避免 run 收尾期间挡住页面恢复命令
     for (const runId of endedRunIds) runs.delete(runId)
-    if (source.tabId !== undefined) fetchOwnedTabs.delete(source.tabId)
+    if (source.tabId !== undefined) {
+      fetchOwnedTabs.delete(source.tabId)
+      // 会话已断不能补发 enable 恢复域，只清除 coordinator 的接管记录，避免残留脏 tabId
+      coordinator.forget(source.tabId)
+    }
   }
 
   function handleTabRemoved(tabId: number): void {
@@ -204,6 +236,8 @@ export function createPlaywrightCdpBridge({
     }
     for (const runId of endedRunIds) runs.delete(runId)
     fetchOwnedTabs.delete(tabId)
+    // tab 已关闭无法恢复基线域，只清除 coordinator 的接管记录
+    coordinator.forget(tabId)
   }
 
   /** 命令守卫独占（含 start idle wait 阶段） */
@@ -223,8 +257,15 @@ export function createPlaywrightCdpBridge({
   function clear(): void {
     fetchOwnedTabs.clear()
     if (!runs.size) return
+    // 先记录仍由 bridge 接管的 tab，清空 runs 后异步恢复这些 tab 的基线域与 Fetch，避免残留半接管状态
+    const tabIds = Array.from(new Set(runs.values()))
     runs.clear()
-    void refreshInterceptors().catch(() => {})
+    void (async () => {
+      await Promise.allSettled([
+        ...tabIds.map((tabId) => coordinator.release(tabId)),
+        refreshInterceptors(),
+      ])
+    })().catch(() => {})
   }
 
   return {
