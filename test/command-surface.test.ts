@@ -9,12 +9,34 @@ import { runCli } from './command-line-test-utils.js'
 import { createCommandHandlers } from '../extension/background/command-handlers.js'
 import { COMMAND_CATALOG } from '../src/core/command-catalog.js'
 import { commandAutoSnapshots, commandSkipsTabQueue } from '../src/core/command-definitions.js'
+import {
+  COMMAND_TREE,
+  FIND_MAX_WITHIN_LAYERS,
+  type CommandTreeNode,
+} from '../src/core/commands/schema.js'
+import { CLI_FLAG_SPECS } from '../src/core/commands/flag-specs.js'
+import {
+  CLICK_DEFAULT_TIMEOUT_MS,
+  CLICK_READY_MAX_WAIT_MS,
+  MAX_REQUEST_TIMEOUT_MS,
+} from '../src/core/timeouts.js'
+import {
+  READ_PAGE_MAX_CHARS_LIMIT,
+  READ_PAGE_MAX_SCREENS_LIMIT,
+  READ_PAGE_MAX_TIMEOUT_MS,
+  READ_PAGE_MIN_CHARS,
+  READ_PAGE_MIN_SCREENS,
+  READ_PAGE_MIN_TIMEOUT_MS,
+} from '../src/core/read-page.js'
+import { READ_PAGE_PDF_MAX_BYTES } from '../src/core/pdfjs-assets.js'
+import { RECIPE_MAX_TIMEOUT_MS, RECIPE_MIN_TIMEOUT_MS } from '../src/node/recipe.js'
 import { createMinimalRouter } from './fixtures/minimal-router.js'
 import { stub } from './test-doubles.js'
 import {
   COMMANDS_REFERENCE_PATH,
+  extractCommandListLines,
   extractCommandListPaths,
-  extractCommandListSection,
+  extractDocumentedFlags,
   readWorkspaceFile,
   uniqueSorted,
 } from './command-surface-utils.js'
@@ -34,9 +56,9 @@ const ROUTER_COMMANDS = createCommandHandlers(
 ).commands
 const REGISTRY_KEYS = Object.keys(COMMAND_LOADERS)
 
-const COMMAND_LIST_PATHS = extractCommandListPaths(
-  extractCommandListSection(await readWorkspaceFile(COMMANDS_REFERENCE_PATH)),
-)
+const COMMANDS_REFERENCE = await readWorkspaceFile(COMMANDS_REFERENCE_PATH)
+const COMMAND_LIST_LINES = extractCommandListLines(COMMANDS_REFERENCE)
+const COMMAND_LIST_PATHS = extractCommandListPaths(COMMANDS_REFERENCE)
 
 /**
  * action 表在源码里是 as const 的字面量表，测试只需要「路径 → action 列表」的宽类型，
@@ -70,6 +92,52 @@ function resolvesToHelpNode(path: string): boolean {
     }
   }
   return true
+}
+
+/** 命令路径能否在 schema 的命令结构树里逐级走到（含顶层别名）。 */
+function findSchemaNode(pathParts: readonly string[]): CommandTreeNode | undefined {
+  let children: readonly CommandTreeNode[] = COMMAND_TREE
+  let node: CommandTreeNode | undefined
+  for (const part of pathParts) {
+    node =
+      children.find((child) => child.name === part) ??
+      children.find((child) => child.aliases?.includes(part))
+    if (!node) return undefined
+    children = node.children ?? []
+  }
+  return node
+}
+
+function resolvesToSchemaPath(path: string): boolean {
+  return findSchemaNode(path.split(' ')) !== undefined
+}
+
+function collectFlagTokens(source: string | undefined, target: Set<string>): void {
+  if (!source) return
+  for (const match of source.matchAll(/(?<![\w-])--[a-z][a-z0-9-]*/g)) {
+    target.add(match[0])
+  }
+}
+
+/**
+ * 命令路径可接受的 CLI 选项：全局 flag 来自 CLI_FLAG_SPECS，命令级选项来自帮助树
+ * 的 usage/options（结构与合法命令路径同源，均按 COMMAND_TREE 挂载）。
+ */
+function allowedOptionsForPath(path: string): Set<string> {
+  const flags = new Set(CLI_FLAG_SPECS.map((spec) => spec.name))
+  collectFlagTokens(HELP_ROOT.usage, flags)
+  for (const option of HELP_ROOT.options ?? []) collectFlagTokens(option, flags)
+  let node: HelpNode | undefined = HELP_ROOT
+  for (const part of path.split(' ')) {
+    const next: HelpNode | undefined =
+      (node?.children ?? []).find((child) => child.name === part) ??
+      (node?.children ?? []).find((child) => child.aliases?.includes(part))
+    if (!next) break
+    node = next
+    collectFlagTokens(node.usage, flags)
+    for (const option of node.options ?? []) collectFlagTokens(option, flags)
+  }
+  return flags
 }
 
 /** 帮助树里声明的全部别名 -> 所属节点。 */
@@ -374,22 +442,220 @@ describe('agent command reference list only names real commands', () => {
    * references/commands.md 是 agent 按需读取的命令参考，它的「常用命令」清单比 help 树更容易过期：
    * help 树改了没人会主动同步参考文档，而 agent 读到的是后者。
    *
-   * 单向锁：清单里写到的命令必须真实存在（CLI 能分发、帮助树里有条目）；
+   * 单向锁：清单里写到的命令必须真实存在（CLI 能分发、schema 命令树里有条目、帮助树里有层级）；
    * 但不要求清单覆盖全部命令——它本来就是策展子集，漏写不算漂移，写错才算。
    */
+  const COMMAND_ENTRIES = COMMAND_LIST_LINES.flatMap((line) => line.entries)
+
   test('commands.md 常用命令清单里的每条命令都真实存在', () => {
     // 段落被改名或解析失灵时这里会掉到 0，防止整组断言变成空转。
     expect(COMMAND_LIST_PATHS.length).toBeGreaterThanOrEqual(50)
 
     // 命令必须真的能分发，而不是只在文档里出现过。
-    const unknownCommands = COMMAND_LIST_PATHS.filter(
-      (path) => !REGISTRY_KEYS.includes(path.split(' ')[0]!),
-    )
+    const unknownCommands = COMMAND_ENTRIES.filter(
+      (entry) => !REGISTRY_KEYS.includes(entry.path.split(' ')[0]!),
+    ).map((entry) => `commands.md:${entry.line} 写命令 "${entry.path}"，实现 CLI 注册表里没有它`)
     expect(unknownCommands).toEqual([])
 
-    // 带子命令的条目（tab list、network har start）必须在帮助树里有对应层级。
-    const undocumented = COMMAND_LIST_PATHS.filter((path) => !resolvesToHelpNode(path))
+    // 带子命令的条目（tab list、network har start）必须在 schema 命令树和帮助树里都有对应层级。
+    const outsideSchema = COMMAND_ENTRIES.filter((entry) => !resolvesToSchemaPath(entry.path)).map(
+      (entry) =>
+        `commands.md:${entry.line} 写命令 "${entry.path}"，实现 COMMAND_TREE（commands/schema.ts）里没有这条路径`,
+    )
+    expect(outsideSchema).toEqual([])
+
+    const undocumented = COMMAND_ENTRIES.filter((entry) => !resolvesToHelpNode(entry.path)).map(
+      (entry) =>
+        `commands.md:${entry.line} 写命令 "${entry.path}"，实现帮助树（commands/help-tree.ts）里没有这条路径`,
+    )
     expect(undocumented).toEqual([])
+  })
+
+  test('commands.md 写到的选项都能在对应命令的实现元数据里找到', () => {
+    const failures: string[] = []
+    for (const line of COMMAND_LIST_LINES) {
+      const documentedFlags = extractDocumentedFlags(line.text)
+      const accepted = new Set<string>()
+      for (const entry of line.entries) {
+        for (const flag of allowedOptionsForPath(entry.path)) accepted.add(flag)
+      }
+      for (const flag of documentedFlags) {
+        if (accepted.has(flag)) continue
+        const commands = uniqueSorted(line.entries.map((entry) => entry.path)).join(', ')
+        failures.push(
+          `commands.md:${line.line} 文档写 ${flag}，实现里该行命令（${commands}）均不接受它；` +
+            `实现支持的选项是：${uniqueSorted(accepted).join(', ')}`,
+        )
+      }
+    }
+    expect(failures).toEqual([])
+  })
+
+  /**
+   * 关键默认值与上限直接取自命令规格/超时与范围常量（schema、command-spec 及它们引用的
+   * core 常量），不在测试里再抄第二份期望数字。只校验 commands.md 明确写出的数字。
+   */
+  test('commands.md 写出的关键默认值与取值范围和实现元数据一致', () => {
+    const failures: string[] = []
+    const findLine = COMMAND_LIST_LINES.find((line) =>
+      line.entries.some((entry) => entry.path === 'find' && entry.span.includes('--within')),
+    )
+    const clickLine = COMMAND_LIST_LINES.find((line) =>
+      line.entries.some((entry) => entry.path === 'click' && entry.span.includes('--timeout-ms')),
+    )
+    const readPageLine = COMMAND_LIST_LINES.find((line) =>
+      line.entries.some((entry) => entry.path === 'read_page'),
+    )
+    const recipeLine = COMMAND_LIST_LINES.find((line) =>
+      line.entries.some(
+        (entry) =>
+          (entry.path === 'recipe run' || entry.path === 'recipe verify') &&
+          entry.span.includes('--timeout-ms'),
+      ),
+    )
+
+    function checkNumber(
+      line: { line: number; text: string } | undefined,
+      label: string,
+      pattern: RegExp,
+      actual: number,
+      source: string,
+    ): void {
+      if (!line) {
+        failures.push(`commands.md 缺少 ${label} 的文档行（实现是 ${actual}，来自 ${source}）`)
+        return
+      }
+      const match = line.text.match(pattern)
+      if (!match) {
+        failures.push(
+          `commands.md:${line.line} 没有写出 ${label}（实现是 ${actual}，来自 ${source}）`,
+        )
+        return
+      }
+      if (match[1] !== String(actual)) {
+        failures.push(
+          `commands.md:${line.line} ${label}：文档写 ${match[1]}，实现是 ${actual}（${source}）`,
+        )
+      }
+    }
+
+    function checkRange(
+      line: { line: number; text: string } | undefined,
+      label: string,
+      pattern: RegExp,
+      min: number,
+      max: number,
+      source: string,
+      expectedOccurrences: number,
+    ): void {
+      const matches = line ? [...line.text.matchAll(pattern)] : []
+      if (!line || matches.length < expectedOccurrences) {
+        failures.push(
+          `commands.md:${line ? line.line : '?'} 缺少 ${label} 的 [min..max] 写法（实现是 ${min}..${max}，来自 ${source}）`,
+        )
+        return
+      }
+      for (const match of matches) {
+        if (match[1] !== String(min) || match[2] !== String(max)) {
+          failures.push(
+            `commands.md:${line.line} ${label}：文档写 ${match[1]}..${match[2]}，实现是 ${min}..${max}（${source}）`,
+          )
+        }
+      }
+    }
+
+    checkNumber(
+      findLine,
+      'find --within 最多嵌套层数',
+      /最多\s*(\d+)\s*层/,
+      FIND_MAX_WITHIN_LAYERS,
+      'commands/schema.ts FIND_MAX_WITHIN_LAYERS',
+    )
+    checkNumber(
+      clickLine,
+      'click --timeout-ms 默认预算',
+      /默认\s*(\d+)/,
+      CLICK_DEFAULT_TIMEOUT_MS,
+      'core/timeouts.ts CLICK_DEFAULT_TIMEOUT_MS',
+    )
+    checkNumber(
+      clickLine,
+      'click --timeout-ms 上限',
+      /上限\s*(\d+)/,
+      MAX_REQUEST_TIMEOUT_MS,
+      'core/timeouts.ts MAX_REQUEST_TIMEOUT_MS',
+    )
+    checkNumber(
+      clickLine,
+      'click --verify-delivery ready 等待上限',
+      /它与\s*(\d+)\s*ms/,
+      CLICK_READY_MAX_WAIT_MS,
+      'core/timeouts.ts CLICK_READY_MAX_WAIT_MS',
+    )
+    checkRange(
+      readPageLine,
+      'read_page --max-chars 范围',
+      /--max-chars <(\d+)\.\.(\d+)>/g,
+      READ_PAGE_MIN_CHARS,
+      READ_PAGE_MAX_CHARS_LIMIT,
+      'command-spec/observe.ts → core/read-page.ts',
+      1,
+    )
+    checkRange(
+      readPageLine,
+      'read_page --max-screens 范围',
+      /--max-screens <(\d+)\.\.(\d+)>/g,
+      READ_PAGE_MIN_SCREENS,
+      READ_PAGE_MAX_SCREENS_LIMIT,
+      'command-spec/observe.ts → core/read-page.ts',
+      1,
+    )
+    checkRange(
+      readPageLine,
+      'read_page --timeout-ms 范围',
+      /--timeout-ms <(\d+)\.\.(\d+)>/g,
+      READ_PAGE_MIN_TIMEOUT_MS,
+      READ_PAGE_MAX_TIMEOUT_MS,
+      'command-spec/observe.ts → core/read-page.ts',
+      1,
+    )
+    checkNumber(
+      readPageLine,
+      'read_page PDF 原始字节上限（MiB）',
+      /上限\s*(\d+)MiB/,
+      READ_PAGE_PDF_MAX_BYTES / (1024 * 1024),
+      'core/pdfjs-assets.ts READ_PAGE_PDF_MAX_BYTES',
+    )
+    checkRange(
+      recipeLine,
+      'recipe --timeout-ms 范围',
+      /--timeout-ms <(\d+)\.\.(\d+)>/g,
+      RECIPE_MIN_TIMEOUT_MS,
+      RECIPE_MAX_TIMEOUT_MS,
+      'node/recipe.ts RECIPE_MIN_TIMEOUT_MS / RECIPE_MAX_TIMEOUT_MS',
+      1,
+    )
+
+    expect(failures).toEqual([])
+  })
+
+  test('commands.md 提到有默认 action 的命令组时会记录默认 action', () => {
+    const failures: string[] = []
+    const documented = new Set(COMMAND_LIST_PATHS)
+    for (const [path, spec] of Object.entries(ACTION_TABLE)) {
+      if (!spec.defaultAction) continue
+      if (!COMMAND_LIST_PATHS.some((entry) => entry === path || entry.startsWith(`${path} `))) {
+        continue
+      }
+      const defaultPath = `${path} ${spec.defaultAction}`
+      if (!documented.has(defaultPath)) {
+        failures.push(
+          `commands.md 提到了 ${path} 命令组，但没有写出默认 action "${defaultPath}"` +
+            `（实现 COMMAND_ACTIONS["${path}"].defaultAction = ${spec.defaultAction}）`,
+        )
+      }
+    }
+    expect(failures).toEqual([])
   })
 })
 

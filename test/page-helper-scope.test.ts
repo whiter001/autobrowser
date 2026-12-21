@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import vm from 'node:vm'
 import {
@@ -12,7 +13,11 @@ import { getPageContextHelpersSource } from '../extension/background/page-script
 import * as extensionGenerated from '../extension/background/page-script-sources.generated.js'
 import * as coreGenerated from '../src/core/page-script-sources.generated.js'
 import type { EvaluateInTabContext } from '../extension/background/types.js'
-import { PAGE_SCRIPT_SPECS, type PageScriptSpec } from '../scripts/lib/page-scripts.js'
+import {
+  PAGE_SCRIPT_BUILD_TARGETS,
+  PAGE_SCRIPT_SPECS,
+  type PageScriptSpec,
+} from '../scripts/lib/page-scripts.js'
 import {
   collectHelperAccessorCalls,
   collectHelperInjectionSites,
@@ -144,6 +149,10 @@ describe('页面 helper 注入作用域', () => {
     expect(PAGE_SCRIPT_SPECS.map((spec) => spec.constant).sort()).toEqual(
       [...Object.keys(extensionGenerated), ...Object.keys(coreGenerated)].sort(),
     )
+    expect(PAGE_SCRIPT_BUILD_TARGETS.map((target) => target.file)).toEqual([
+      'extension/background/page-script-sources.generated.ts',
+      'src/core/page-script-sources.generated.ts',
+    ])
     const declaredAccessors = PAGE_SCRIPT_SPECS.flatMap((spec) =>
       spec.accessor ? [spec.accessor] : [],
     ).sort()
@@ -251,5 +260,39 @@ describe('页面 helper 注入作用域', () => {
     expect(failures).toEqual([])
     // 当前仓库 22 处真实注入点必须全部被扫描到，防止目录遍历/正则退化造成空转
     expect(sites.length).toBeGreaterThanOrEqual(22)
+  })
+
+  /**
+   * AGENTS.md 以前手工列举 helper 纯模块，和 PAGE_SCRIPT_SPECS 的入口导入不同步
+   * （已漏掉取消、角色名、等待条件与 core 侧 helper）。现在只允许指向
+   * `scripts/lib/page-scripts.ts` 的 `PAGE_SCRIPT_SPECS`；从入口源码导入派生模块名，
+   * 如果有人把手工清单加回来，这里能逐项指出回流了哪些模块。
+   */
+  async function helperModuleNamesFromSpecs(): Promise<string[]> {
+    const names = new Set<string>()
+    for (const spec of PAGE_SCRIPT_SPECS) {
+      const source = await readFile(path.join(PROJECT_ROOT, spec.entry), 'utf8')
+      for (const match of source.matchAll(
+        /from\s+['"]\.\.\/\.\.\/extension\/background\/([^'"]+)\.js['"]/g,
+      )) {
+        names.add(`${match[1]}.ts`)
+      }
+    }
+    return [...names].sort()
+  }
+
+  test('AGENTS.md 的页面 helper 说明只指向 PAGE_SCRIPT_SPECS，不再手工维护模块清单', async () => {
+    const agents = await readFile(path.join(PROJECT_ROOT, 'AGENTS.md'), 'utf8')
+    const helperLine = agents
+      .split('\n')
+      .find((line) => line.includes('页面注入 helper 由构建期编译'))
+    expect(helperLine).toBeDefined()
+    expect(helperLine).toContain('`scripts/lib/page-scripts.ts`')
+    expect(helperLine).toContain('`PAGE_SCRIPT_SPECS`')
+
+    const helperModules = await helperModuleNamesFromSpecs()
+    expect(helperModules.length).toBeGreaterThanOrEqual(9)
+    const handListed = helperModules.filter((name) => helperLine!.includes(name))
+    expect(handListed).toEqual([])
   })
 })

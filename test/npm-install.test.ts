@@ -17,6 +17,13 @@ import { BAT_SHIM_NAME, CMD_SHIM_NAME } from '../scripts/npm-postinstall.mjs'
 // 默认 bun test 走 bun:test 的 skip 机制，不依赖 npm。
 
 const POSTINSTALL_SOURCE = path.resolve(import.meta.dir, '..', 'scripts', 'npm-postinstall.mjs')
+const LAUNCHER_PLATFORMS_SOURCE = path.resolve(
+  import.meta.dir,
+  '..',
+  'scripts',
+  'lib',
+  'launcher-platforms.json',
+)
 const tempDirs: string[] = []
 
 async function makeTempDir(prefix: string): Promise<string> {
@@ -66,6 +73,8 @@ describe('npm global install', () => {
       const prefix = path.join(workspace, 'prefix')
 
       await cp(POSTINSTALL_SOURCE, path.join(workspace, 'npm-postinstall.mjs'))
+      await mkdir(path.join(workspace, 'lib'), { recursive: true })
+      await cp(LAUNCHER_PLATFORMS_SOURCE, path.join(workspace, 'lib', 'launcher-platforms.json'))
       await writeFile(
         path.join(workspace, 'package.json'),
         `${JSON.stringify(

@@ -20,6 +20,7 @@
     ".agents",
     "scripts/npm-postinstall.mjs",
     "scripts/npm-postinstall.d.mts",
+    "scripts/lib/launcher-platforms.json",
     "README.md"
   ],
   "type": "module",
@@ -52,8 +53,9 @@
     "build": "bun run build:cli && bun scripts/build-chrome.ts && bun run build:launcher",
     "link:bun": "bun scripts/link-bun.ts",
     "postinstall": "node scripts/npm-postinstall.mjs",
-    "prepublishOnly": "bun run build",
+    "prepublishOnly": "bun run verify:release && bun run build",
     "release": "npm publish --registry=https://registry.npmjs.org/ --access=public",
+    "verify:release": "bun scripts/verify-release.ts",
     "prepare": "husky"
   },
   "devDependencies": {

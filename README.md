@@ -2,7 +2,7 @@
 
 面向 AI 的浏览器自动化与页面数据采集 CLI：通过本地 relay 加 Chrome/Edge 扩展驱动真实浏览器，复用登录态，输出 token 友好的 JSON。
 
-完整命令树以 `autobrowser help` 和 [`src/cli/help.ts`](src/cli/help.ts) 为准。
+完整命令树以 `autobrowser help`、[`src/core/commands/help-tree.ts`](src/core/commands/help-tree.ts) 和 [`src/core/commands/schema.ts`](src/core/commands/schema.ts) 为准。
 
 ## 安装（从源码构建，推荐）
 

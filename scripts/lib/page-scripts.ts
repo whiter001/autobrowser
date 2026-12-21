@@ -370,3 +370,17 @@ export async function buildCorePageScriptsSource(
   const sections = await compileWrappedSections(rootDir, CORE_WRAPPED_SCRIPTS)
   return renderGeneratedSource(sections)
 }
+
+export interface PageScriptBuildTarget {
+  file: string
+  buildSource: (rootDir: string) => Promise<string>
+}
+
+/**
+ * 生成目标清单：生成脚本与发布前校验共用这一份，避免目标文件名与对应 builder
+ * 在多个脚本里各写一遍后漂移（写错文件名会静默生成/校验错位置）。
+ */
+export const PAGE_SCRIPT_BUILD_TARGETS: readonly PageScriptBuildTarget[] = [
+  { file: PAGE_SCRIPT_SOURCES_FILE, buildSource: buildPageScriptsSource },
+  { file: CORE_PAGE_SCRIPT_SOURCES_FILE, buildSource: buildCorePageScriptsSource },
+]

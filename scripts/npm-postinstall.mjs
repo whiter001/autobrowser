@@ -2,8 +2,15 @@
 // Go 仅是发布构建的备选实现；缺少预编译产物等情况回退到旧 Windows 修正。
 // 使用纯 Node，不要求 npm 安装期间已经有 Bun。
 import { chmod, copyFile, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+
+// 与 scripts/lib/launcher-platforms.ts / 两个构建脚本共用同一份 JSON：本文件在 npm 安装期
+// 由纯 Node 运行，不能直接 import TS，所以通过相对 URL 读 JSON，避免平台/文件名映射再抄一份。
+const LAUNCHER_TARGETS = JSON.parse(
+  readFileSync(new URL('./lib/launcher-platforms.json', import.meta.url), 'utf8'),
+).targets
 
 /**
  * npm 生成的 .cmd 里指向本包可执行文件的路径片段，用来确认这个 shim 确实属于本包。
@@ -133,9 +140,10 @@ export async function fixWindowsCmdShim({
 }
 
 export function launcherFileName(platform, arch) {
-  const goos = { win32: 'windows', darwin: 'darwin', linux: 'linux' }[platform]
-  if (!goos || !['x64', 'arm64'].includes(arch)) return null
-  return `autobrowser-${goos}-${arch}${platform === 'win32' ? '.exe' : ''}`
+  const target = LAUNCHER_TARGETS.find(
+    (entry) => entry.platform === platform && entry.arch === arch,
+  )
+  return target ? target.file : null
 }
 
 export async function installNativeLauncher({

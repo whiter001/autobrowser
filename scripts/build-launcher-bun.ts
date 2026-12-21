@@ -5,6 +5,12 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { launcherLdflags } from './build-launcher-go'
 import { assertBunSupportsAot } from './lib/bun-version'
+import {
+  bunTargetForLauncher,
+  findLauncherTarget,
+  LAUNCHER_NODE_ARCHS,
+  LAUNCHER_TARGETS,
+} from './lib/launcher-platforms'
 
 const execFileAsync = promisify(execFile)
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -28,26 +34,18 @@ export function bunLauncherTargets(
   if (flags.some((arg) => arg !== '--current')) {
     throw new Error('Usage: bun run build:launcher [-- --current]')
   }
-  const platforms: Record<string, string> = { darwin: 'darwin', linux: 'linux', win32: 'windows' }
-  if (!['x64', 'arm64'].includes(arch)) {
+  if (!(LAUNCHER_NODE_ARCHS as readonly string[]).includes(arch)) {
     throw new Error(`Unsupported launcher platform: ${platform}/${arch}`)
   }
-  const names = flags.includes('--current')
-    ? [[platforms[platform], arch]]
-    : [
-        ['darwin', 'arm64'],
-        ['darwin', 'x64'],
-        ['linux', 'x64'],
-        ['linux', 'arm64'],
-        ['windows', 'x64'],
-        ['windows', 'arm64'],
-      ]
-  return names.map(([os, architecture]) => {
-    if (!os || !architecture) throw new Error(`Unsupported launcher platform: ${platform}/${arch}`)
-    return {
-      target: `bun-${os}-${architecture}`,
-      name: `autobrowser-${os}-${architecture}${os === 'windows' ? '.exe' : ''}`,
-    }
+  const selected = flags.includes('--current')
+    ? [findLauncherTarget(platform, arch)]
+    : LAUNCHER_TARGETS
+  if (selected.some((target) => target === undefined)) {
+    throw new Error(`Unsupported launcher platform: ${platform}/${arch}`)
+  }
+  return selected.map((target) => {
+    const launcher = target!
+    return { target: bunTargetForLauncher(launcher), name: launcher.file }
   })
 }
 

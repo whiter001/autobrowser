@@ -1,0 +1,46 @@
+{
+  "targets": [
+    {
+      "platform": "darwin",
+      "arch": "arm64",
+      "os": "darwin",
+      "goarch": "arm64",
+      "file": "autobrowser-darwin-arm64"
+    },
+    {
+      "platform": "darwin",
+      "arch": "x64",
+      "os": "darwin",
+      "goarch": "amd64",
+      "file": "autobrowser-darwin-x64"
+    },
+    {
+      "platform": "linux",
+      "arch": "x64",
+      "os": "linux",
+      "goarch": "amd64",
+      "file": "autobrowser-linux-x64"
+    },
+    {
+      "platform": "linux",
+      "arch": "arm64",
+      "os": "linux",
+      "goarch": "arm64",
+      "file": "autobrowser-linux-arm64"
+    },
+    {
+      "platform": "win32",
+      "arch": "x64",
+      "os": "windows",
+      "goarch": "amd64",
+      "file": "autobrowser-windows-x64.exe"
+    },
+    {
+      "platform": "win32",
+      "arch": "arm64",
+      "os": "windows",
+      "goarch": "arm64",
+      "file": "autobrowser-windows-arm64.exe"
+    }
+  ]
+}
