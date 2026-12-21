@@ -1,6 +1,7 @@
 import { createToolError } from '../../src/core/tool-error.js'
 import { PAGE_EVALUATE_DEFAULT_TIMEOUT_MS } from '../../src/core/timeouts.js'
 import { createCodedError } from './errors.js'
+import { abortAware } from './page-input-navigation-helpers.js'
 import type {
   ErrorWithCode,
   EvaluateInTabContextOptions,
@@ -146,6 +147,9 @@ export function createPageEvaluation({
       )
       // CDP 的 timeout 无法中断 awaitPromise 的挂起等待；看门狗到点后立即以
       // EVALUATION_TIMEOUT 返回，避免 relay 先报 COMMAND_TIMEOUT。
+      // 这里的 timeoutMs 是域内求值预算（默认 60s 或用户 --timeout-ms），不是命令级 deadline：
+      // 命令级 deadline 由队列的唯一计时器负责 abort commandContext.signal，下面通过 abortAware
+      // 立即以同一原因（COMMAND_DEADLINE_EXCEEDED / COMMAND_CANCELLED）返回，不被本看门狗替代。
       // 终止 JS 只对显式 eval 开启（terminateOnTimeout）：terminateExecution 是 tab 级
       // 全局终止，内部探测外层可能已经放弃等待，默认补发会误伤同 tab 后来开始的求值。
       // terminateExecution 不 await：它自身卡住也不能延迟错误回执；失败只吞掉。
@@ -163,7 +167,7 @@ export function createPageEvaluation({
         )
       })
       try {
-        return await Promise.race([evaluation, watchdog])
+        return await abortAware(Promise.race([evaluation, watchdog]), commandContext)
       } finally {
         settled = true
         if (timer) clearTimeout(timer)

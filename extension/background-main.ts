@@ -256,7 +256,7 @@ const connection = createConnectionRuntime({
   playwrightCdp,
   listTabs,
   handleCommand: commandRouter.handleCommand,
-  cancelCommand: commandRouter.cancelCommandAfterReady,
+  cancelCommand: (id, reason) => commandRouter.cancelCommandAfterReady(id, reason),
   sendDebuggerCommand,
   storageLocalGet,
   storageLocalSet,

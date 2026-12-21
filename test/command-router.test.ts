@@ -2526,9 +2526,14 @@ describe('batch cancellation lifecycle', () => {
           args: { action: 'reset', queueKey: 'default' },
         })
       }
-      if (mode === 'deadline') await Bun.sleep(60)
-      release()
-      expect(await outcome).toMatchObject({ code: 'COMMAND_CANCELLED' })
+      if (mode === 'deadline') {
+        // 等 deadline 真正结算后再释放卡住的 snapshot，避免高并发下定时器晚于固定 sleep
+        expect(await outcome).toMatchObject({ code: 'COMMAND_DEADLINE_EXCEEDED', retryable: false })
+        release()
+      } else {
+        release()
+        expect(await outcome).toMatchObject({ code: 'COMMAND_CANCELLED' })
+      }
       await Bun.sleep(10)
       expect(calls).toBe(1)
       expect(navigateCalls).toHaveLength(0)
@@ -4156,5 +4161,206 @@ describe('command router batch queue keys', () => {
     // 内层 click 自身带 tabId 时仍按该 tab 归组
     expect(keyOf('batch-nested-explicit')).toBe('tab:5')
     expect(clickCalls.find((call) => call.selector === '#m')?.tabId).toBe(5)
+  })
+})
+
+describe('command deadline authority contract', () => {
+  async function listCommandHistory(
+    router: ReturnType<typeof createMinimalRouter>['router'],
+  ): Promise<Array<Record<string, unknown>>> {
+    const result = (await router.handleCommand({
+      command: 'command',
+      args: { action: 'list' },
+    })) as { commands: Array<Record<string, unknown>> }
+    return result.commands
+  }
+
+  test('running command settles at the relay deadline as failed with no zombie and no duplicate terminal', async () => {
+    let releaseSnapshot!: () => void
+    const snapshotGate = new Promise<void>((resolve) => {
+      releaseSnapshot = resolve
+    })
+    let started!: () => void
+    const entered = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    const deadlineAt = new Date(Date.now() + 25).toISOString()
+    const { router } = createMinimalRouter({
+      snapshotTab: async () => {
+        started()
+        await snapshotGate
+        return { late: true }
+      },
+    })
+
+    const outcome = router
+      .handleCommand({
+        command: 'snapshot',
+        id: 'deadline-router',
+        deadlineAt,
+        args: { tabId: 1 },
+      })
+      .catch((error: unknown) => error)
+    await entered
+    const error = await outcome
+    expect(error).toMatchObject({
+      code: 'COMMAND_DEADLINE_EXCEEDED',
+      retryable: false,
+      details: {
+        commandId: 'deadline-router',
+        command: 'snapshot',
+        deadlineAt,
+        deadlineSource: 'relay',
+      },
+    })
+    expect(router.cancelCommand('deadline-router')).toBe(false)
+
+    const history = await listCommandHistory(router)
+    expect(history).toContainEqual(
+      expect.objectContaining({
+        id: 'deadline-router',
+        state: 'failed',
+        errorCode: 'COMMAND_DEADLINE_EXCEEDED',
+        deadlineAt,
+        deadlineSource: 'relay',
+      }),
+    )
+    expect(history.some((entry) => entry.state === 'running')).toBe(false)
+
+    const report = (await router.handleCommand({
+      command: 'diagnose',
+      args: { commandId: 'deadline-router' },
+    })) as { command: Record<string, unknown> }
+    expect(report.command).toMatchObject({
+      id: 'deadline-router',
+      state: 'failed',
+      errorCode: 'COMMAND_DEADLINE_EXCEEDED',
+      deadlineAt,
+      deadlineSource: 'relay',
+    })
+
+    // 迟到结果不能改写已结算的终态
+    releaseSnapshot()
+    await Bun.sleep(0)
+    const afterLate = await listCommandHistory(router)
+    expect(afterLate.filter((entry) => entry.id === 'deadline-router')).toEqual([
+      expect.objectContaining({ state: 'failed', errorCode: 'COMMAND_DEADLINE_EXCEEDED' }),
+    ])
+  })
+
+  test('relay timeout cancel reason settles the queue item with the deadline error', async () => {
+    let releaseSnapshot!: () => void
+    const snapshotGate = new Promise<void>((resolve) => {
+      releaseSnapshot = resolve
+    })
+    let started!: () => void
+    const entered = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    const { router } = createMinimalRouter({
+      snapshotTab: async () => {
+        started()
+        await snapshotGate
+        return { late: true }
+      },
+    })
+    const outcome = router
+      .handleCommand({
+        command: 'snapshot',
+        id: 'relay-timeout-cancel',
+        deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+        args: { tabId: 1 },
+      })
+      .catch((error: unknown) => error)
+    await entered
+    await expect(
+      router.cancelCommandAfterReady('relay-timeout-cancel', 'relay timeout'),
+    ).resolves.toBe(true)
+    expect(await outcome).toMatchObject({
+      code: 'COMMAND_DEADLINE_EXCEEDED',
+      retryable: false,
+      details: { commandId: 'relay-timeout-cancel', deadlineSource: 'relay' },
+    })
+    await expect(
+      router.cancelCommandAfterReady('relay-timeout-cancel', 'relay timeout'),
+    ).resolves.toBe(false)
+    const history = await listCommandHistory(router)
+    expect(history).toContainEqual(
+      expect.objectContaining({
+        id: 'relay-timeout-cancel',
+        state: 'failed',
+        errorCode: 'COMMAND_DEADLINE_EXCEEDED',
+      }),
+    )
+    releaseSnapshot()
+    await Bun.sleep(0)
+  })
+
+  test('extension consumes the relay deadlineAt instead of recomputing from args', async () => {
+    let releaseEval!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseEval = resolve
+    })
+    const { router } = createMinimalRouter({
+      evaluateScript: async () => {
+        await gate
+        return 'late'
+      },
+    })
+    // 参数 timeoutMs=150s 若被扩展重算会得到 ~155s 预算；relay 只给了 25ms，必须以 relay 为准。
+    const deadlineAt = new Date(Date.now() + 25).toISOString()
+    const error = await router
+      .handleCommand({
+        command: 'eval',
+        id: 'relay-deadline-wins',
+        deadlineAt,
+        args: { tabId: 1, script: '1', timeoutMs: 150_000 },
+      })
+      .catch((caught: unknown) => caught)
+    expect(error).toMatchObject({
+      code: 'COMMAND_DEADLINE_EXCEEDED',
+      retryable: false,
+      details: { commandId: 'relay-deadline-wins', deadlineAt, deadlineSource: 'relay' },
+    })
+    const history = await listCommandHistory(router)
+    expect(history).toContainEqual(
+      expect.objectContaining({
+        id: 'relay-deadline-wins',
+        state: 'failed',
+        deadlineAt,
+        deadlineSource: 'relay',
+      }),
+    )
+    releaseEval()
+    await Bun.sleep(0)
+  })
+
+  test('missing deadlineAt falls back to the local default and records the source for diagnosis', async () => {
+    const { router } = createMinimalRouter()
+    await router.handleCommand({ command: 'snapshot', id: 'local-fallback', args: { tabId: 1 } })
+    const history = await listCommandHistory(router)
+    const entry = history.find((candidate) => candidate.id === 'local-fallback')
+    expect(entry).toMatchObject({ state: 'completed', deadlineSource: 'local-fallback' })
+    const deadlineMs = Date.parse(String(entry?.deadlineAt))
+    const enqueuedMs = Date.parse(String(entry?.enqueuedAt))
+    // 本地回落使用 core/timeouts 的默认请求预算（100s），不再是按参数重算的预算
+    expect(Math.abs(deadlineMs - enqueuedMs - 100_000)).toBeLessThan(1_000)
+
+    const relayDeadlineAt = new Date(Date.now() + 10_000).toISOString()
+    await router.handleCommand({
+      command: 'snapshot',
+      id: 'relay-source',
+      deadlineAt: relayDeadlineAt,
+      args: { tabId: 1 },
+    })
+    const afterRelay = await listCommandHistory(router)
+    expect(afterRelay).toContainEqual(
+      expect.objectContaining({
+        id: 'relay-source',
+        state: 'completed',
+        deadlineAt: relayDeadlineAt,
+        deadlineSource: 'relay',
+      }),
+    )
   })
 })

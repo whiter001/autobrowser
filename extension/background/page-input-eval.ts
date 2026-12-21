@@ -1,4 +1,5 @@
 import { withFrameSelectorOptions } from './targeting.js'
+import type { CommandExecutionContext } from './command-queue.js'
 import type { ErrorWithCode, FrameSelector, TabInput } from './types.js'
 import type { PageInputContext } from './page-input-context.js'
 import {
@@ -53,6 +54,7 @@ export function createEvalCommands(pageContext: PageInputContext) {
     tabId: TabInput,
     script: string,
     frameSelector: FrameSelector,
+    context?: CommandExecutionContext,
   ): Promise<boolean> {
     const { tab, executionContextId } = await getFrameExecutionContext(tabId, frameSelector)
     const result = await sendDebuggerCommand<{ exceptionDetails?: unknown }>(
@@ -65,6 +67,7 @@ export function createEvalCommands(pageContext: PageInputContext) {
         // 注意 compileScript 的上下文参数名是 executionContextId，与 Runtime.evaluate 的 contextId 不同
         ...(executionContextId ? { executionContextId } : {}),
       },
+      context,
     )
     return !result.exceptionDetails
   }
@@ -77,6 +80,7 @@ export function createEvalCommands(pageContext: PageInputContext) {
     elementSelector?: string,
     maxResultBytes?: number,
     evalOptions?: EvaluateScriptOptions,
+    context?: CommandExecutionContext,
   ) {
     // 错误页本身有可执行文档，但脚本只会读到 chromewebdata 的空内容，把导航失败
     // 伪装成页面真的没数据；先拒绝并提示重新导航。tabs.url 在失败页可能仍是旧地址，
@@ -91,6 +95,9 @@ export function createEvalCommands(pageContext: PageInputContext) {
       // 用户显式 eval 的脚本就是本次命令的目标：超时后允许终止 tab 级 JS，
       // 避免脚本在后台继续点击/写入。内部探测一律不传，默认不终止。
       terminateOnTimeout: true,
+      // 把命令级取消/abort 传给页面求值：默认 deadline 到期由队列统一 abort，
+      // 求值据此立即返回同一错误码，而不是靠各命令自己的计时器抢跑。
+      ...(context ? { commandContext: context } : {}),
       ...(typeof timeoutMs === 'number' ? { timeoutMs } : {}),
     })
     const argsLiteral = serializeEvalArgs(evalOptions?.args)
@@ -146,10 +153,12 @@ return eval(${JSON.stringify(effectiveScript)}) })()`,
     } catch (error) {
       // 错误页守卫在求值用户脚本前返回；即使脚本带顶层 await/return，也不能进入后续求值路径
       if ((error as ErrorWithCode).code === 'NAVIGATION_FAILED') throw error
+      // 命令级取消/deadline 已生效时不再探测编译结果，避免取消后还发额外 CDP
+      context?.throwIfCancelled()
       // 编译检查失败时按"已执行过"处理，宁可不重试也不能重放副作用
       let compiled = true
       try {
-        compiled = await compilesAsClassicScript(tabId, effectiveScript, frameSelector)
+        compiled = await compilesAsClassicScript(tabId, effectiveScript, frameSelector, context)
       } catch {
         compiled = true
       }
@@ -170,6 +179,8 @@ return eval(${JSON.stringify(effectiveScript)}) })()`,
       )
       return finish(value)
     } catch (error) {
+      // 取消/deadline 后不再换求值路径重放脚本
+      context?.throwIfCancelled()
       // 编译期失败没有运行期调用栈；有栈说明脚本已经开始执行，不能再换路径重放。
       // 缺字段时按有栈处理，宁可不重试。
       if ((error as ErrorWithCode).hasRuntimeStack !== false) throw error

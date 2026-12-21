@@ -27,9 +27,11 @@ import {
 } from '../core/timeouts.js'
 import {
   getExtensionDeadlineOffsetMs,
+  resolveCommandDeadlineAtMs,
   resolveCommandExecutionPlan,
   type CommandExecutionPlan,
 } from '../core/command-budget.js'
+import { COMMAND_DEADLINE_EXCEEDED, createCommandDeadlineError } from '../core/command-deadline.js'
 import { ResponseAssembler, ResponseTransferError } from '../core/response-transfer.js'
 import type { ResponseUploadProgress } from './response-upload.js'
 import type { FileUploadProgress } from './file-upload.js'
@@ -568,7 +570,10 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
     command: string
     args: Record<string, unknown>
     requestedAt: string
+    /** relay 权威的绝对截止时间（ISO 字符串，从 epoch ms 换算） */
     deadlineAt: string
+    /** 标记 deadline 由 relay 计算下发，扩展只消费不重算 */
+    deadlineSource: 'relay'
   }
 
   /** download 的落盘路径由 relay 自己解析并保存，扩展只能看到命令参数，不能改写路径 */
@@ -600,46 +605,65 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
     const socket = await connection.waitForConnection(connectionTimeoutMs)
 
     const id = createId('cmd')
-    // 下载在扩展内部提前到达预算，优先返回阶段/字节数诊断；无响应时 relay 仍按原预算兜底。
-    const extensionBudgetMs =
+    // relay 是 deadline 的唯一权威：resolveCommandExecutionPlan 给出预算，这里统一换算成
+    // 绝对截止时间（epoch ms）并随命令消息下发；download 仍提前 deadlineOffsetMs 给阶段诊断。
+    // 重试/恢复路径的 budgetMs 覆盖同样经由同一计划与换算，不在别处另算一份 deadline。
+    const effectivePlan: CommandExecutionPlan =
       options.budgetMs === undefined
-        ? budgetMs - plan.deadlineOffsetMs
-        : budgetMs - getExtensionDeadlineOffsetMs(command, budgetMs)
-    const deadlineAt = new Date(Date.now() + extensionBudgetMs).toISOString()
+        ? plan
+        : {
+            ...plan,
+            budgetMs: options.budgetMs,
+            deadlineOffsetMs: getExtensionDeadlineOffsetMs(command, options.budgetMs),
+          }
+    const startedAtMs = Date.now()
+    const deadlineAtMs = resolveCommandDeadlineAtMs(effectivePlan, startedAtMs)
+    const deadlineAt = new Date(deadlineAtMs).toISOString()
     const payload: CommandPayload = {
       type: 'command',
       id,
       command,
       args,
-      requestedAt: new Date().toISOString(),
+      requestedAt: new Date(startedAtMs).toISOString(),
       deadlineAt,
+      deadlineSource: 'relay',
     }
+    // relay 自己的兜底计时器与下发 deadline 同源（命令总预算，而不是扩展侧的 offset 提前量）
+    const relayDeadlineAtMs = startedAtMs + budgetMs
 
     const result = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        releasePendingRequest(id)
-        try {
-          socket.send(JSON.stringify({ type: 'cancel', id, reason: 'relay timeout' }))
-        } catch {
-          // socket 断开时 detachExtension 会负责清理 pending；取消消息属于尽力而为。
-        }
-        const timeoutError = new Error(
-          `command timed out after ${budgetMs}ms: ${command}. ` +
-            'The relay cancelled the queued command; a running browser operation may still be finishing.',
-        ) as ErrorWithCode
-        timeoutError.code = 'COMMAND_TIMEOUT'
-        // 超时同样给出 diagnose 指针：命令可能还在跑，先查现场再决定要不要重来。
-        timeoutError.details = withDiagnosePointer(
-          { commandId: id, command, deadlineAt },
-          {
+      const timer = setTimeout(
+        () => {
+          releasePendingRequest(id)
+          try {
+            socket.send(JSON.stringify({ type: 'cancel', id, reason: 'relay timeout' }))
+          } catch {
+            // socket 断开时 detachExtension 会负责清理 pending；取消消息属于尽力而为。
+          }
+          const timeoutError = createCommandDeadlineError({
             commandId: id,
-            code: 'COMMAND_TIMEOUT',
             command,
-          },
-        )
-        timeoutError.suggestedAction = describeTimeoutAction(command, args, id)
-        reject(timeoutError)
-      }, budgetMs)
+            deadlineAt,
+            deadlineSource: 'relay',
+            phase: 'relay',
+            message:
+              `command timed out after ${budgetMs}ms: ${command}. ` +
+              'The relay cancelled the queued command; a running browser operation may still be finishing.',
+          })
+          // 超时同样给出 diagnose 指针：命令可能还在跑，先查现场再决定要不要重来。
+          timeoutError.details = withDiagnosePointer(
+            { commandId: id, command, deadlineAt, deadlineSource: 'relay' },
+            {
+              commandId: id,
+              code: COMMAND_DEADLINE_EXCEEDED,
+              command,
+            },
+          )
+          timeoutError.suggestedAction = describeTimeoutAction(command, args, id)
+          reject(timeoutError)
+        },
+        Math.max(0, relayDeadlineAtMs - Date.now()),
+      )
 
       pendingRequests.set(id, {
         resolve,

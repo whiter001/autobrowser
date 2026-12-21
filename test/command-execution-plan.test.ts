@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   getCommandRequestBudgetMs,
   getExtensionDeadlineOffsetMs,
+  resolveCommandDeadlineAtMs,
   resolveCommandExecutionPlan,
 } from '../src/core/command-budget.js'
 import { validateCommandArgs } from '../src/core/command-spec.js'
@@ -287,6 +288,23 @@ describe('command execution plan', () => {
     expect(getCommandRequestBudgetMs('snapshot', {}, 25)).toBe(25)
     expect(getCommandRequestBudgetMs('media', { waitFor: 'article' })).toBe(205_000)
     expect(getCommandRequestBudgetMs('wait', { timeout: 200_000 })).toBe(205_000)
+  })
+
+  test('绝对 deadline 由计划换算（epoch ms），download 提前 offset 且与预算同源', () => {
+    const startedAtMs = Date.parse('2026-01-01T00:00:00.000Z')
+    expect(
+      resolveCommandDeadlineAtMs(resolveCommandExecutionPlan('snapshot', {}), startedAtMs),
+    ).toBe(startedAtMs + 100_000)
+    expect(
+      resolveCommandDeadlineAtMs(
+        resolveCommandExecutionPlan('eval', { script: '1', timeoutMs: 150_000 }),
+        startedAtMs,
+      ),
+    ).toBe(startedAtMs + 155_000)
+    // download 扩展侧 deadline 提前 1s，但 relay 预算仍是 100s
+    expect(
+      resolveCommandDeadlineAtMs(resolveCommandExecutionPlan('download', {}), startedAtMs),
+    ).toBe(startedAtMs + 99_000)
   })
 
   test('validateCommandArgs 返回计划，并可在传入 plan 时跳过重复预算解析', () => {

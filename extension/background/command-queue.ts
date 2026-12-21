@@ -1,3 +1,7 @@
+import {
+  createCommandDeadlineError,
+  type CommandDeadlineSource,
+} from '../../src/core/command-deadline.js'
 import { createCancellationError, createOperationContext } from './operation-context.js'
 import type { CommandExecutionContext, OperationContext } from './operation-types.js'
 
@@ -40,6 +44,8 @@ interface CommandQueueEntry {
   enqueuedAt: string
   startedAt: string | null
   deadlineAt: string | null
+  /** deadline 来源：relay 下发或本地默认兜底；便于观测何时走了回落路径 */
+  deadlineSource?: CommandDeadlineSource
   finishedAt: string | null
   error: string | null
   /** 失败错误码；命令队列本身只记消息，失败历史会带上原始错误码 */
@@ -87,6 +93,7 @@ export interface CommandQueue {
     options?: {
       id?: string
       deadlineAt?: string | null
+      deadlineSource?: CommandDeadlineSource
       command?: string
       workspace?: string | null
       requestedAt?: string | null
@@ -96,6 +103,11 @@ export interface CommandQueue {
     },
   ) => Promise<TResult>
   cancel: (id: string) => boolean
+  /**
+   * relay 因命令级 deadline 到期而取消（cancel 消息 reason='relay timeout'）时使用：
+   * 与 deadline 计时器到期走同一条 settle 路径，以 COMMAND_DEADLINE_EXCEEDED 结束队列项。
+   */
+  expireDeadline: (id: string) => boolean
   reset: (key: string) => number
   list: () => CommandQueueEntry[]
   /** 记录没有进入 FIFO 的失败（入队前失败、控制面 skipQueue 失败） */
@@ -358,6 +370,7 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
     state: CommandQueueEntry['state'],
     error: string | null = null,
     result?: unknown,
+    errorCode?: string,
   ): void {
     const entry: CommandQueueEntry = {
       id: item.id,
@@ -370,8 +383,10 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
       enqueuedAt: item.enqueuedAt,
       startedAt: item.startedAt,
       deadlineAt: item.deadlineAt,
+      ...(item.deadlineSource !== undefined ? { deadlineSource: item.deadlineSource } : {}),
       finishedAt: new Date().toISOString(),
       error,
+      ...(errorCode !== undefined ? { errorCode } : {}),
       ...(state === 'completed_late' && result !== undefined ? { result } : {}),
     }
     const existing = history.findIndex((candidate) => candidate.id === item.id)
@@ -392,6 +407,41 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
     item.reject(createCancellationError(item.id, reason))
   }
 
+  /**
+   * 命令级 deadline 到期的唯一结算路径（运行中、排队中与操作上下文都走这里）。
+   *
+   * 到期的命令结果未知：必须从 running/queued 转入 failed 终态并回传错误（reject 队列
+   * Promise，由连接层回给 relay），不能留下永远 running 的僵尸项；retryable=false
+   * 由统一错误工厂保证，避免调用方自动重放副作用命令。item.settled 守卫确保同一
+   * commandId 只会结算一次，迟到结果不再改写终态。
+   */
+  function settleDeadlineExceeded(item: QueueItem, error: Error & { code?: string }): void {
+    if (item.settled) return
+    item.settled = true
+    cleanupParentSignal(item.id)
+    item.state = 'failed'
+    item.operation?.cancelWithError(error)
+    item.operation?.dispose()
+    itemsById.delete(item.id)
+    const queue = queues.get(item.key)
+    const index = queue?.indexOf(item) ?? -1
+    if (index >= 0) queue?.splice(index, 1)
+    if (!queue?.length) queues.delete(item.key)
+    recordHistory(item, 'failed', error.message, undefined, error.code)
+    item.reject(error)
+    if (queue?.length) pump(item.key)
+  }
+
+  function deadlineErrorFor(item: QueueItem, phase: 'running' | 'before-execution') {
+    return createCommandDeadlineError({
+      commandId: item.id,
+      ...(item.command !== undefined ? { command: item.command } : {}),
+      deadlineAt: item.deadlineAt,
+      deadlineSource: item.deadlineSource ?? 'relay',
+      phase,
+    })
+  }
+
   function pump(key: string): void {
     const queue = queues.get(key)
     if (!queue?.length || queue[0]?.state === 'running') return
@@ -400,15 +450,19 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
     if (!item) return
     const deadlineMs = item.deadlineAt ? Date.parse(item.deadlineAt) : Number.NaN
     if (Number.isFinite(deadlineMs) && Date.now() >= deadlineMs) {
-      queue.shift()
-      settleCancelled(item, 'deadline elapsed before execution')
-      if (!queue.length) queues.delete(key)
-      else pump(key)
+      // 排队中就已经到期的命令同样以命令级 deadline 错误结束，不留下排队僵尸项
+      settleDeadlineExceeded(item, deadlineErrorFor(item, 'before-execution'))
       return
     }
     item.state = 'running'
     item.startedAt = new Date().toISOString()
-    const operation = createOperationContext(item.id, item.deadlineAt)
+    const operation = createOperationContext(item.id, item.deadlineAt, {
+      deadlineSource: item.deadlineSource ?? 'relay',
+      // deadline 到期时由队列统一结算：abort signal 与终态/reject 走同一条路径
+      onDeadline: () => {
+        settleDeadlineExceeded(item, deadlineErrorFor(item, 'running'))
+      },
+    })
     item.operation = operation
     const context: OperationContext = operation.context
     // 同步异常也必须走队列清理路径；取消后即使底层任务迟到，后续步骤也能读到同一状态。
@@ -459,6 +513,7 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
     requestOptions: {
       id?: string
       deadlineAt?: string | null
+      deadlineSource?: CommandDeadlineSource
       command?: string
       workspace?: string | null
       requestedAt?: string | null
@@ -483,6 +538,9 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
           enqueuedAt: new Date().toISOString(),
           startedAt: null,
           deadlineAt: requestOptions.deadlineAt || null,
+          ...(requestOptions.deadlineSource !== undefined
+            ? { deadlineSource: requestOptions.deadlineSource }
+            : {}),
           finishedAt: null,
           error: null,
           task,
@@ -541,6 +599,14 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
     return cancelWithReason(id, 'caller deadline elapsed')
   }
 
+  function expireDeadline(id: string): boolean {
+    const item = itemsById.get(id)
+    if (!item) return false
+    const phase = item.state === 'running' ? 'running' : 'before-execution'
+    settleDeadlineExceeded(item, deadlineErrorFor(item, phase))
+    return true
+  }
+
   function reset(key: string): number {
     const queue = queues.get(key) || []
     queues.delete(key)
@@ -570,6 +636,7 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
   return {
     enqueue,
     cancel,
+    expireDeadline,
     reset,
     list,
     recordFailure,

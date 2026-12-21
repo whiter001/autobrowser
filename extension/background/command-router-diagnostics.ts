@@ -297,6 +297,7 @@ export function createDiagnosticsCommandHandler({
         enqueuedAt: optionalText(entry.enqueuedAt, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
         startedAt: optionalText(entry.startedAt, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
         deadlineAt: optionalText(entry.deadlineAt, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+        deadlineSource: optionalText(entry.deadlineSource, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
         finishedAt: optionalText(entry.finishedAt, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
         error: optionalText(entry.error, DIAGNOSE_MAX_TEXT_LENGTH),
         resultEvicted: entry.resultEvicted === true,

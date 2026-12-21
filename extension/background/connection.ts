@@ -33,7 +33,7 @@ interface ConnectionRuntimeDependencies {
   playwrightCdp?: ReturnType<typeof createPlaywrightCdpBridge>
   listTabs: () => Promise<TabSummary[]>
   handleCommand: (message: CommandMessage) => Promise<unknown>
-  cancelCommand?: (id: string) => boolean | Promise<boolean>
+  cancelCommand?: (id: string, reason?: string) => boolean | Promise<boolean>
   sendDebuggerCommand: SendDebuggerCommand
   storageLocalGet: <T extends Record<string, unknown> = Record<string, unknown>>(
     keys: string | string[] | null,
@@ -299,7 +299,10 @@ export function createConnectionRuntime({
           if (transfer) transfer.cancelled = true
           responseSender.cancel(message.id)
           try {
-            await cancelCommand(message.id)
+            await cancelCommand(
+              message.id,
+              typeof message.reason === 'string' ? message.reason : undefined,
+            )
           } catch (error) {
             console.warn('failed to cancel command', message.id, error)
           }

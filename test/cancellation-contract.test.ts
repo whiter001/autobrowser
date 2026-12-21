@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setSystemTime, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -6,6 +6,7 @@ import {
   createCommandQueue,
   type CommandExecutionContext,
 } from '../extension/background/command-queue.js'
+import { serializeCommandError } from '../extension/background/errors.js'
 import { createOperationContext } from '../extension/background/operation-context.js'
 import { createRuntime } from '../src/node/runtime.js'
 import { stub } from './test-doubles.js'
@@ -49,10 +50,6 @@ async function waitFor(check: () => boolean): Promise<void> {
 }
 
 describe('queue cancellation and deadline contract', () => {
-  afterEach(() => {
-    setSystemTime()
-  })
-
   test('cancels a queued command before it executes and leaves the running head intact', async () => {
     const queue = createCommandQueue()
     const headGate = createDeferred()
@@ -149,49 +146,115 @@ describe('queue cancellation and deadline contract', () => {
     )
   })
 
-  test('a queued command exactly at its deadline is cancelled before execution', async () => {
-    const fixed = Date.parse('2026-01-01T00:00:00.000Z')
-    setSystemTime(new Date(fixed))
+  test('a queued command exactly at its deadline fails with the deadline error before execution', async () => {
     const queue = createCommandQueue()
     let ran = false
+    const deadlineAt = new Date(Date.now()).toISOString()
 
     const pending = queue.enqueue(
       'tab:1',
       async () => {
         ran = true
       },
-      { id: 'at-deadline', deadlineAt: new Date(fixed).toISOString() },
+      { id: 'at-deadline', deadlineAt, deadlineSource: 'relay' },
     )
 
     await expect(pending).rejects.toMatchObject({
-      code: 'COMMAND_CANCELLED',
-      message: 'command at-deadline cancelled: deadline elapsed before execution',
+      code: 'COMMAND_DEADLINE_EXCEEDED',
+      retryable: false,
+      details: {
+        commandId: 'at-deadline',
+        deadlineAt,
+        deadlineSource: 'relay',
+      },
     })
     expect(ran).toBe(false)
     expect(queue.list()).toContainEqual(
       expect.objectContaining({
         id: 'at-deadline',
-        state: 'cancelled',
-        error: 'deadline elapsed before execution',
+        state: 'failed',
+        errorCode: 'COMMAND_DEADLINE_EXCEEDED',
       }),
     )
   })
 
-  test('operation context deadline at exact boundary aborts only the signal', async () => {
-    const fixed = Date.parse('2026-01-01T00:00:00.000Z')
-    setSystemTime(new Date(fixed))
-    const operation = createOperationContext('boundary', new Date(fixed).toISOString())
+  test('deadline boundary: 1ms before the deadline still starts, then settles as failed', async () => {
+    let started = false
+    let queue = createCommandQueue()
+    let taskGate = createDeferred()
+    let deadlineAt = ''
+    let outcome: Promise<unknown> = Promise.resolve()
+    // 1ms 边界恰好跨毫秒刻度时会被判为到期（合法的边界竞争）；重试到落在一个刻度内，
+    // 不依赖全局 fake 时间，避免污染并发测试文件。
+    for (let attempt = 0; attempt < 50 && !started; attempt += 1) {
+      queue = createCommandQueue()
+      taskGate = createDeferred()
+      deadlineAt = new Date(Date.now() + 1).toISOString()
+      const pending = queue.enqueue(
+        'tab:1',
+        async () => {
+          started = true
+          await taskGate.promise
+          return 'late'
+        },
+        {
+          id: 'one-ms-before',
+          deadlineAt,
+        },
+      )
+      outcome = pending.catch((error: unknown) => error)
+      if (!started) {
+        taskGate.resolve()
+        await outcome
+      }
+    }
+    // 差 1ms：还没到期，允许开始执行；随后计时器到点按同一 deadline 结算。
+    expect(started).toBe(true)
+    expect(queue.list()).toContainEqual(
+      expect.objectContaining({ id: 'one-ms-before', state: 'running' }),
+    )
+    expect(await outcome).toMatchObject({
+      code: 'COMMAND_DEADLINE_EXCEEDED',
+      retryable: false,
+      details: { commandId: 'one-ms-before', deadlineAt, deadlineSource: 'relay' },
+    })
+    expect(queue.list()).toContainEqual(
+      expect.objectContaining({
+        id: 'one-ms-before',
+        state: 'failed',
+        errorCode: 'COMMAND_DEADLINE_EXCEEDED',
+      }),
+    )
+    taskGate.resolve()
+    await Bun.sleep(0)
+  })
+
+  test('operation context deadline aborts the signal with the deadline error', async () => {
+    const deadlineAt = new Date(Date.now() + 20).toISOString()
+    const operation = createOperationContext('boundary', deadlineAt)
     expect(operation.context.cancelled).toBe(false)
 
-    await Bun.sleep(5)
+    await Bun.sleep(30)
     expect(operation.context.cancelled).toBe(true)
-    expect(() => operation.context.throwIfCancelled()).toThrow(
-      'command boundary cancelled: deadline elapsed',
-    )
+    let caught: unknown
+    try {
+      operation.context.throwIfCancelled()
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toMatchObject({
+      code: 'COMMAND_DEADLINE_EXCEEDED',
+      retryable: false,
+      details: {
+        commandId: 'boundary',
+        deadlineAt,
+        deadlineSource: 'relay',
+      },
+    })
     operation.dispose()
   })
 
-  test('running deadline aborts the signal without settling the queue item', async () => {
+  test('running deadline settles the queue item as failed, aborts the signal and leaves no zombie', async () => {
     const queue = createCommandQueue()
     const taskGate = createDeferred()
     let context!: CommandExecutionContext
@@ -207,28 +270,238 @@ describe('queue cancellation and deadline contract', () => {
       {
         id: 'deadline-running',
         deadlineAt: new Date(Date.now() + 20).toISOString(),
+        deadlineSource: 'relay',
       },
     )
+    const outcome = pending.catch((error: unknown) => error)
     await waitFor(() => context !== undefined)
-    await Bun.sleep(40)
+    // 下一个同键命令排队：deadline 结算后必须释放 FIFO，不能卡在僵尸项后面。
+    const next = queue.enqueue('tab:1', async () => 'next', { id: 'after-deadline' })
+
+    expect(await outcome).toMatchObject({
+      code: 'COMMAND_DEADLINE_EXCEEDED',
+      retryable: false,
+      details: {
+        commandId: 'deadline-running',
+        deadlineAt: expect.any(String),
+        deadlineSource: 'relay',
+      },
+    })
     expect(context.cancelled).toBe(true)
-    expect(() => context.throwIfCancelled()).toThrow('deadline elapsed')
-    // 现状差异：deadline 只 abort context.signal，队列项仍保持 running，等任务自己返回。
+    expect(context.signal.aborted).toBe(true)
+    expect(() => context.throwIfCancelled()).toThrow(/exceeded its command deadline/)
+    expect(await next).toBe('next')
+    // 运行项转入 failed 终态，队列里没有 running 僵尸项
+    expect(queue.list()).not.toContainEqual(expect.objectContaining({ state: 'running' }))
     expect(queue.list()).toContainEqual(
-      expect.objectContaining({ id: 'deadline-running', state: 'running' }),
+      expect.objectContaining({
+        id: 'deadline-running',
+        state: 'failed',
+        errorCode: 'COMMAND_DEADLINE_EXCEEDED',
+        deadlineSource: 'relay',
+      }),
     )
     expect(finished).toBe(false)
 
+    // 迟到结果不再改写终态（同一 commandId 只能有一个终态）
     taskGate.resolve()
-    await expect(pending).resolves.toBe('late')
     await Bun.sleep(0)
-    // 任务未检查取消就返回：记为 completed，而不是 cancelled/failed。
-    expect(queue.list()).toContainEqual(
-      expect.objectContaining({ id: 'deadline-running', state: 'completed' }),
-    )
+    expect(queue.list().filter((entry) => entry.id === 'deadline-running')).toEqual([
+      expect.objectContaining({
+        id: 'deadline-running',
+        state: 'failed',
+        errorCode: 'COMMAND_DEADLINE_EXCEEDED',
+      }),
+    ])
+    expect(queue.cancel('deadline-running')).toBe(false)
   })
 
-  test('a queued command behind a blocker is not cancelled until the blocker finishes', async () => {
+  test('deadline expiry settles exactly once: late failure cannot produce a second terminal state', async () => {
+    const queue = createCommandQueue()
+    let rejectTask!: (error: Error) => void
+    const pending = queue.enqueue(
+      'tab:1',
+      () =>
+        new Promise<string>((_resolve, reject) => {
+          rejectTask = reject
+        }),
+      {
+        id: 'single-terminal',
+        command: 'eval',
+        deadlineAt: new Date(Date.now() + 15).toISOString(),
+      },
+    )
+    const outcome = pending.catch((error: unknown) => error)
+    expect(await outcome).toMatchObject({ code: 'COMMAND_DEADLINE_EXCEEDED', retryable: false })
+    const afterDeadline = queue.list()
+    expect(afterDeadline).toEqual([
+      expect.objectContaining({
+        id: 'single-terminal',
+        command: 'eval',
+        state: 'failed',
+        errorCode: 'COMMAND_DEADLINE_EXCEEDED',
+      }),
+    ])
+    rejectTask(new Error('late failure'))
+    await Bun.sleep(0)
+    expect(queue.list()).toEqual(afterDeadline)
+    expect(queue.cancel('single-terminal')).toBe(false)
+  })
+
+  test('command deadline error has a stable shape and is never auto-replayable', async () => {
+    const queue = createCommandQueue()
+    const deadlineAt = new Date(Date.now() + 10).toISOString()
+    const pending = queue.enqueue('tab:1', () => new Promise(() => {}), {
+      id: 'shape',
+      deadlineAt,
+      deadlineSource: 'local-fallback',
+    })
+    const error = await pending.catch((caught: unknown) => caught)
+    expect(error).toMatchObject({
+      code: 'COMMAND_DEADLINE_EXCEEDED',
+      message: expect.stringContaining('shape'),
+      retryable: false,
+      details: {
+        commandId: 'shape',
+        deadlineAt,
+        deadlineSource: 'local-fallback',
+      },
+    })
+    expect(serializeCommandError(error)).toMatchObject({
+      code: 'COMMAND_DEADLINE_EXCEEDED',
+      retryable: false,
+      details: {
+        commandId: 'shape',
+        deadlineAt,
+        deadlineSource: 'local-fallback',
+      },
+    })
+  })
+
+  test('relay timeout cancel settles through the same deadline path as the local timer', async () => {
+    const queue = createCommandQueue()
+    const taskGate = createDeferred()
+    let context!: CommandExecutionContext
+    const pending = queue.enqueue(
+      'tab:1',
+      async (taskContext) => {
+        context = taskContext
+        await taskGate.promise
+        return 'late'
+      },
+      {
+        id: 'relay-timeout-cancel',
+        command: 'eval',
+        deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+        deadlineSource: 'relay',
+      },
+    )
+    const outcome = pending.catch((error: unknown) => error)
+    await waitFor(() => context !== undefined)
+    expect(queue.expireDeadline('relay-timeout-cancel')).toBe(true)
+    expect(await outcome).toMatchObject({
+      code: 'COMMAND_DEADLINE_EXCEEDED',
+      retryable: false,
+      details: { commandId: 'relay-timeout-cancel', deadlineSource: 'relay' },
+    })
+    expect(context.cancelled).toBe(true)
+    // 同一条结算路径：不会重复结算，迟到结果不改写终态
+    expect(queue.expireDeadline('relay-timeout-cancel')).toBe(false)
+    taskGate.resolve()
+    await Bun.sleep(0)
+    expect(queue.list().filter((entry) => entry.id === 'relay-timeout-cancel')).toEqual([
+      expect.objectContaining({
+        id: 'relay-timeout-cancel',
+        command: 'eval',
+        state: 'failed',
+        errorCode: 'COMMAND_DEADLINE_EXCEEDED',
+        deadlineSource: 'relay',
+      }),
+    ])
+  })
+
+  test('parent cancel/deadline cascades to unexecuted child steps through parentSignal', async () => {
+    for (const mode of ['cancel', 'deadline'] as const) {
+      const queue = createCommandQueue()
+      const blockerGate = createDeferred()
+      const blocker = queue.enqueue('tab:1', () => blockerGate.promise, {
+        id: `blocker-${mode}`,
+      })
+      let childRan = false
+      let laterStepRan = false
+      let childOutcome: Promise<unknown> | undefined
+      const parent = queue.enqueue(
+        'batch',
+        async (parentContext) => {
+          const child = queue.enqueue(
+            'tab:1',
+            async () => {
+              childRan = true
+              return 'child'
+            },
+            {
+              id: `child-${mode}`,
+              parentSignal: parentContext.signal,
+              deadlineAt: parentContext.deadlineAt,
+              ...(parentContext.deadlineSource !== undefined
+                ? { deadlineSource: parentContext.deadlineSource }
+                : {}),
+            },
+          )
+          childOutcome = child.catch((error: unknown) => error)
+          await child
+          parentContext.throwIfCancelled()
+          laterStepRan = true
+          return 'parent'
+        },
+        {
+          id: `parent-${mode}`,
+          ...(mode === 'deadline'
+            ? {
+                deadlineAt: new Date(Date.now() + 25).toISOString(),
+                deadlineSource: 'relay' as const,
+              }
+            : {}),
+        },
+      )
+      const parentOutcome = parent.catch((error: unknown) => error)
+      await waitFor(() =>
+        queue.list().some((entry) => entry.id === `child-${mode}` && entry.state === 'queued'),
+      )
+      if (mode === 'cancel') expect(queue.cancel(`parent-${mode}`)).toBe(true)
+      expect(await parentOutcome).toMatchObject(
+        mode === 'deadline'
+          ? { code: 'COMMAND_DEADLINE_EXCEEDED', retryable: false }
+          : { code: 'COMMAND_CANCELLED' },
+      )
+      expect(childOutcome).toBeDefined()
+      expect(await childOutcome).toMatchObject({ code: 'COMMAND_CANCELLED' })
+      expect(childRan).toBe(false)
+      expect(laterStepRan).toBe(false)
+      // 父与子都不留 running/queued 僵尸项（同一 tab 上的 blocker 仍在运行属正常排队）
+      expect(
+        queue
+          .list()
+          .some(
+            (entry) =>
+              (entry.id === `parent-${mode}` || entry.id === `child-${mode}`) &&
+              (entry.state === 'running' || entry.state === 'queued'),
+          ),
+      ).toBe(false)
+      expect(queue.list()).toContainEqual(
+        expect.objectContaining({
+          id: `child-${mode}`,
+          state: 'cancelled',
+          error: 'parent command cancelled while queued',
+        }),
+      )
+      blockerGate.resolve()
+      await blocker
+      await Bun.sleep(0)
+    }
+  })
+
+  test('a queued command behind a blocker settles with the deadline error once it reaches the head', async () => {
     const queue = createCommandQueue()
     const blockerGate = createDeferred()
     const blocker = queue.enqueue('tab:1', () => blockerGate.promise, { id: 'blocker' })
@@ -246,7 +519,8 @@ describe('queue cancellation and deadline contract', () => {
     const outcome = expired.catch((error: unknown) => error)
     await Bun.sleep(40)
 
-    // 现状差异：队尾项的 deadline 要等它排到队首时才检查，过期期间仍显示 queued。
+    // 排队项要等排到队首才检查 deadline；过期期间仍显示 queued（队列不推进），
+    // 到达队首时以统一 deadline 错误结算，而不是域取消。
     expect(queue.list()).toContainEqual(
       expect.objectContaining({ id: 'expired-queued', state: 'queued' }),
     )
@@ -254,10 +528,18 @@ describe('queue cancellation and deadline contract', () => {
     blockerGate.resolve()
     await blocker
     expect(await outcome).toMatchObject({
-      code: 'COMMAND_CANCELLED',
-      message: 'command expired-queued cancelled: deadline elapsed before execution',
+      code: 'COMMAND_DEADLINE_EXCEEDED',
+      retryable: false,
+      details: { commandId: 'expired-queued', deadlineSource: 'relay' },
     })
     expect(ran).toBe(false)
+    expect(queue.list()).toContainEqual(
+      expect.objectContaining({
+        id: 'expired-queued',
+        state: 'failed',
+        errorCode: 'COMMAND_DEADLINE_EXCEEDED',
+      }),
+    )
   })
 })
 
@@ -332,6 +614,42 @@ describe('relay connection disconnect and reconnect recovery contract', () => {
         await rm(dir, { recursive: true, force: true })
       }),
     )
+  })
+
+  test('relay deadline timeout reports the stable non-retryable error and sends one cancel', async () => {
+    const runtime = await createTestRuntime(40)
+    const sent: Array<Record<string, unknown>> = []
+    const socket = stub<Bun.ServerWebSocket<{}>>({
+      readyState: WebSocket.OPEN,
+      send(payload: string) {
+        sent.push(JSON.parse(payload) as Record<string, unknown>)
+        return 1
+      },
+    })
+    runtime.attachExtension(socket)
+
+    const error = await runtime
+      .dispatchCommand('click', { selector: '#submit' })
+      .catch((caught: unknown) => caught)
+    expect(error).toMatchObject({
+      code: 'COMMAND_DEADLINE_EXCEEDED',
+      retryable: false,
+      details: {
+        commandId: expect.any(String),
+        command: 'click',
+        deadlineAt: expect.any(String),
+        deadlineSource: 'relay',
+      },
+    })
+    const command = sent.find((message) => message.type === 'command')
+    expect(command).toMatchObject({
+      command: 'click',
+      deadlineSource: 'relay',
+      deadlineAt: expect.any(String),
+    })
+    expect(sent.filter((message) => message.type === 'cancel')).toEqual([
+      { type: 'cancel', id: command?.id, reason: 'relay timeout' },
+    ])
   })
 
   test('connection disconnect rejects an in-flight command as unknown without replay', async () => {

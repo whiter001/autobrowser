@@ -111,7 +111,7 @@ describe('command queue', () => {
     )
   })
 
-  test('shares live cancellation and deadline state with running tasks', async () => {
+  test('deadline settles a running task to failed and aborts its context', async () => {
     const queue = createCommandQueue()
     let context!: Parameters<Parameters<typeof queue.enqueue>[1]>[0]
     const pending = queue.enqueue(
@@ -120,20 +120,36 @@ describe('command queue', () => {
         context = value
         await new Promise(() => {})
       },
-      { id: 'context', deadlineAt: new Date(Date.now() + 20).toISOString() },
+      {
+        id: 'context',
+        deadlineAt: new Date(Date.now() + 20).toISOString(),
+        deadlineSource: 'relay',
+      },
     )
     expect(context.cancelled).toBe(false)
     let aborts = 0
     context.signal.addEventListener('abort', () => {
       aborts += 1
     })
-    await flush(30)
+    // 等 deadline 真正结算（高并发下定时器可能晚于固定 sleep）
+    await expect(pending).rejects.toMatchObject({
+      code: 'COMMAND_DEADLINE_EXCEEDED',
+      retryable: false,
+      details: { deadlineSource: 'relay' },
+    })
     expect(context.cancelled).toBe(true)
     expect(context.signal.aborted).toBe(true)
     expect(aborts).toBe(1)
-    expect(() => context.throwIfCancelled()).toThrow('deadline elapsed')
-    expect(queue.reset('tab:1')).toBe(1)
-    await expect(pending).rejects.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    expect(() => context.throwIfCancelled()).toThrow(/exceeded its command deadline/)
+    // deadline 已把运行项结算为终态并移出队列，不会留下永远 running 的僵尸项
+    expect(queue.reset('tab:1')).toBe(0)
+    expect(queue.list()).toEqual([
+      expect.objectContaining({
+        id: 'context',
+        state: 'failed',
+        errorCode: 'COMMAND_DEADLINE_EXCEEDED',
+      }),
+    ])
     expect(context.cancelled).toBe(true)
   })
 
@@ -148,7 +164,11 @@ describe('command queue', () => {
         },
         { id: 'expired', deadlineAt: new Date(Date.now() - 1).toISOString() },
       ),
-    ).rejects.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    ).rejects.toMatchObject({
+      code: 'COMMAND_DEADLINE_EXCEEDED',
+      retryable: false,
+      details: { deadlineAt: expect.any(String), deadlineSource: 'relay' },
+    })
     expect(ran).toBe(false)
   })
 

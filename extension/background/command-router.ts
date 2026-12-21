@@ -32,11 +32,8 @@ import {
   readTabInputArg,
   type CommandRunScope,
 } from './command-router-context.js'
-import {
-  MAX_BATCH_DEPTH,
-  MAX_BATCH_NODES,
-  type CommandExecutionPlan,
-} from '../../src/core/command-budget.js'
+import { MAX_BATCH_DEPTH, MAX_BATCH_NODES } from '../../src/core/command-budget.js'
+import type { CommandDeadlineSource } from '../../src/core/command-deadline.js'
 import { DEFAULT_REQUEST_TIMEOUT_MS } from '../../src/core/timeouts.js'
 import { validateCommandArgs } from '../../src/core/command-spec/index.js'
 import {
@@ -283,6 +280,32 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
   function resolveCommandQueueKey(tabTarget: TabInput): string {
     const tabId = resolveEffectiveTargetTabId(tabTarget)
     return typeof tabId === 'number' ? `tab:${tabId}` : 'default'
+  }
+
+  /**
+   * 解析本命令的 deadline 与来源。
+   *
+   * relay 下发的 deadlineAt 是唯一权威：扩展不得按参数重算预算。只有消息没带时才沿用
+   * 父命令 context 的 deadline（batch/子步骤共享同一命令级 deadline），再缺才回落到
+   * 本地默认值并标记 local-fallback，供诊断观测何时走了回落路径。
+   */
+  function resolveCommandDeadline(
+    request: { deadlineAt?: string } | undefined,
+    context: CommandExecutionContext | undefined,
+  ): { deadlineAt: string; deadlineSource: CommandDeadlineSource } {
+    const requestDeadlineAt = typeof request?.deadlineAt === 'string' ? request.deadlineAt : null
+    if (requestDeadlineAt) return { deadlineAt: requestDeadlineAt, deadlineSource: 'relay' }
+    const inheritedDeadlineAt = context?.deadlineAt ?? null
+    if (inheritedDeadlineAt) {
+      return {
+        deadlineAt: inheritedDeadlineAt,
+        deadlineSource: context?.deadlineSource ?? 'relay',
+      }
+    }
+    return {
+      deadlineAt: new Date(Date.now() + DEFAULT_REQUEST_TIMEOUT_MS).toISOString(),
+      deadlineSource: 'local-fallback',
+    }
   }
 
   /**
@@ -618,6 +641,8 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     let context = options.context
     const { request } = options
     context?.throwIfCancelled()
+    // deadline 只在入口解析一次，队列/子步骤/操作上下文全部消费同一个值
+    const deadline = resolveCommandDeadline(request, context)
     const workspace = readStringArg(args, 'workspace').trim() || null
     const autoAttachDisabled = args.autoAttach === false
     args = applyBatchStepOverrides(command, args, workspace, autoAttachDisabled)
@@ -645,7 +670,6 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
       command === 'network' && action === 'har' && ['stop', 'status', 'recover'].includes(subaction)
     let pinnedTabId: number | null = null
     let batchQueueKey: string | null = null
-    let commandPlan: CommandExecutionPlan | undefined
     let autoAttachedTabId: number | null = null
     let tabId: TabInput = explicitTabTarget
     let queryTargetTabId: number | null = legacyQueryTargetTabId
@@ -716,8 +740,8 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     try {
       // args 已经过 applyBatchStepOverrides；提前算出 batch 队列 key，入队前失败也能记到正确 key
       if (command === 'batch') batchQueueKey = resolveBatchQueueKey(args, explicitTabTarget)
-      // 扩展侧只保留防御性参数/上限校验；预算复用校验返回的计划，入队兜底不再重新遍历参数。
-      commandPlan = validateCommandArgs(command, args)
+      // 扩展侧只保留防御性参数/上限校验；deadline 不在这里按参数重算（relay 是唯一权威）
+      validateCommandArgs(command, args)
 
       if (workspace) {
         // global / target / 排除 action（如 window new）均由 CommandDescriptor 统一派生
@@ -895,7 +919,8 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
           scope: effectiveScope,
           executionFrame,
           context,
-          request,
+          // download 等处理器消费的是本命令已解析的权威 deadline（含本地兜底标记来源）
+          request: { ...request, deadlineAt: deadline.deadlineAt },
         })
         if (workspace && command === 'close' && args.all === true && isRecord(result)) {
           if (Array.isArray(result.tabIds)) {
@@ -939,11 +964,9 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
               // 只记录命令名和所属 workspace，命令参数可能含 URL/脚本/selector，不能进入历史
               command,
               workspace,
-              deadlineAt:
-                request?.deadlineAt ??
-                new Date(
-                  Date.now() + (commandPlan?.budgetMs ?? DEFAULT_REQUEST_TIMEOUT_MS),
-                ).toISOString(),
+              // relay 下发的 deadlineAt 优先（source='relay'）；缺省时用入口解析的父子继承或本地默认
+              deadlineAt: deadline.deadlineAt,
+              deadlineSource: deadline.deadlineSource,
             },
           )
         : await runWithMeta()
@@ -996,9 +1019,12 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
   /**
    * 取消可能早于队列恢复完成到达：storage 存在时本会话新入队项会等 restoration 完成才落进 itemsById，
    * 提前 cancel 会漏掉这些已调用 enqueue 但尚未落位的项；先等 ready 再取消（重启前的历史记录不会重新执行）。
+   * relay 因命令级 deadline 到期发来的 cancel（reason='relay timeout'）与本地 deadline 计时器
+   * 走同一条 settle 路径，返回稳定的 COMMAND_DEADLINE_EXCEEDED 终态。
    */
-  async function cancelCommandAfterReady(id: string): Promise<boolean> {
+  async function cancelCommandAfterReady(id: string, reason?: string): Promise<boolean> {
     await commandQueue.ready()
+    if (reason === 'relay timeout') return commandQueue.expireDeadline(id)
     return commandQueue.cancel(id)
   }
 

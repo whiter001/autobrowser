@@ -174,7 +174,14 @@ export async function waitForPageCondition<TResult>({
   definition,
 }: WaitForPageConditionOptions): Promise<TResult> {
   context?.throwIfCancelled()
-  const deadlineAt = Date.now() + timeout
+  const domainDeadlineAt = Date.now() + timeout
+  const commandDeadlineMs = context?.deadlineAt ? Date.parse(context.deadlineAt) : Number.NaN
+  // 命令级 deadline 由队列统一计时并 abort context（唯一负责方）：这里只消费它，
+  // 域内等待预算不越过命令 deadline；到点时等队列 abort 的原因（COMMAND_DEADLINE_EXCEEDED），
+  // 不自行抢先抛域错误 WAIT_NOT_CONFIRMED，保证命令级超时只有一个稳定错误码。
+  const deadlineBoundByCommand =
+    Number.isFinite(commandDeadlineMs) && commandDeadlineMs <= domainDeadlineAt
+  const deadlineAt = deadlineBoundByCommand ? commandDeadlineMs : domainDeadlineAt
   const timeoutController = new AbortController()
   const cancellationContext: CommandExecutionContext = {
     get cancelled() {
@@ -192,14 +199,34 @@ export async function waitForPageCondition<TResult>({
   }
   context?.signal.addEventListener('abort', forwardAbort, { once: true })
   if (context?.signal.aborted) forwardAbort()
+  // 域超时定时器只是兜底（正常路径下命令 deadline 到达时 context 先 abort）；
+  // 命令 deadline 更早时给同样宽限，确保不会抢在队列 abort 之前返回域错误。
   const timeoutTimer = setTimeout(
     () => {
       if (!timeoutController.signal.aborted) {
         timeoutController.abort(createWaitTimeoutError(timeout, timeoutMessage))
       }
     },
-    Math.max(0, timeout + WAIT_DEADLINE_GRACE_MS),
+    Math.max(0, deadlineAt - Date.now() + WAIT_DEADLINE_GRACE_MS),
   )
+  /** 到达 deadline：命令级 deadline 先等队列 abort，否则才落回域超时错误。 */
+  const deadlineError = async (): Promise<never> => {
+    if (deadlineBoundByCommand) {
+      if (!cancellationContext.cancelled) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, WAIT_DEADLINE_GRACE_MS)
+          const onAbort = () => {
+            clearTimeout(timer)
+            resolve()
+          }
+          cancellationContext.signal.addEventListener('abort', onAbort, { once: true })
+          if (cancellationContext.signal.aborted) onAbort()
+        })
+      }
+      cancellationContext.throwIfCancelled()
+    }
+    throw createWaitTimeoutError(timeout, timeoutMessage)
+  }
   let attempts = 0
   let conditionState: PageConditionState | undefined
   let shortPolling = false
@@ -211,7 +238,7 @@ export async function waitForPageCondition<TResult>({
       cancellationContext.throwIfCancelled()
       const remainingMs = Math.max(0, deadlineAt - Date.now())
       if (attempts > 0 && remainingMs <= 0 && !finalShortCheck) {
-        throw createWaitTimeoutError(timeout, timeoutMessage)
+        return await deadlineError()
       }
       attempts += 1
       try {
@@ -234,13 +261,13 @@ export async function waitForPageCondition<TResult>({
           if (outcome?.hidden === false) {
             shortPolling = false
             if (finalShortCheck || Date.now() >= deadlineAt) {
-              throw createWaitTimeoutError(timeout, timeoutMessage)
+              return await deadlineError()
             }
             finalShortCheck = false
             continue
           }
           if (finalShortCheck || Date.now() >= deadlineAt) {
-            throw createWaitTimeoutError(timeout, timeoutMessage)
+            return await deadlineError()
           }
           const delayRemainingMs = Math.max(0, deadlineAt - Date.now())
           finalShortCheck = delayRemainingMs <= WAIT_FALLBACK_MS
@@ -272,7 +299,7 @@ export async function waitForPageCondition<TResult>({
           finalShortCheck = false
           continue
         }
-        throw createWaitTimeoutError(timeout, timeoutMessage)
+        return await deadlineError()
       } catch (error) {
         context?.throwIfCancelled()
         if ((error as { code?: unknown })?.code === 'WAIT_NOT_CONFIRMED') throw error
@@ -281,7 +308,7 @@ export async function waitForPageCondition<TResult>({
         shortPolling = false
         finalShortCheck = false
         const retryRemainingMs = deadlineAt - Date.now()
-        if (retryRemainingMs <= 0) throw createWaitTimeoutError(timeout, timeoutMessage)
+        if (retryRemainingMs <= 0) return await deadlineError()
         // 等执行上下文重建，但不开启新预算，也不把旧文档结果当成成功。
         await waitForDelay(Math.min(25, retryRemainingMs), sleep, cancellationContext)
       }

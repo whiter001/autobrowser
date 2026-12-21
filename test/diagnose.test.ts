@@ -288,11 +288,12 @@ describe('relay 在失败详情里给出 diagnose 指针', () => {
       .dispatchCommand('goto', { url: 'https://example.com' })
       .catch((caught) => caught)) as { code?: string; details?: Record<string, unknown> }
 
-    expect(error.code).toBe('COMMAND_TIMEOUT')
+    expect(error.code).toBe('COMMAND_DEADLINE_EXCEEDED')
     expect(error.details).toMatchObject({
       commandId: expect.any(String),
       command: 'goto',
       deadlineAt: expect.any(String),
+      deadlineSource: 'relay',
       diagnoseCommand: expect.stringContaining('autobrowser diagnose '),
       cause: 'unknown',
     })

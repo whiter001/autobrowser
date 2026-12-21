@@ -163,6 +163,11 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     action:
       "Run 'command list' to see what is still queued; the cancelled command may have partially run.",
   },
+  COMMAND_DEADLINE_EXCEEDED: {
+    retryable: false,
+    action:
+      "The command reached its deadline while its result was still unknown. Run 'command status <id>', 'command list' and 'diagnose <id>' first, then inspect the page before deciding whether to continue; never replay side-effecting commands automatically.",
+  },
   COMMAND_EXECUTION_UNKNOWN: {
     retryable: false,
     action:
@@ -414,3 +419,11 @@ export function describeErrorCode(code: string | null | undefined): ErrorAction 
   }
   return ERROR_ACTIONS[code] || GENERIC_ACTION
 }
+
+/**
+ * 命令级 deadline 超时的稳定错误码（relay 与扩展共用）。
+ *
+ * 超时意味着命令可能已经发出、结果未知：按仓库约定绝不自动重放，
+ * 因此必须保持 retryable=false，只提供"先核对现场"的下一步动作。
+ */
+export const COMMAND_DEADLINE_EXCEEDED = 'COMMAND_DEADLINE_EXCEEDED'

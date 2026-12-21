@@ -37,6 +37,9 @@ describe('error action table', () => {
 
   test('marks genuinely retryable failures so callers do not treat them as fatal', () => {
     expect(describeErrorCode('COMMAND_TIMEOUT')?.retryable).toBe(true)
+    // 命令级 deadline 超时结果未知，绝不能自动重放
+    expect(describeErrorCode('COMMAND_DEADLINE_EXCEEDED')?.retryable).toBe(false)
+    expect(describeErrorCode('COMMAND_DEADLINE_EXCEEDED')?.action).toContain('command status')
     expect(describeErrorCode('EXTENSION_DISCONNECTED')?.retryable).toBe(true)
     expect(describeErrorCode('DEBUGGER_DOMAIN_INIT_FAILED')?.retryable).toBe(true)
     expect(describeErrorCode('INIT_SCRIPT_REPLAY_FAILED')?.retryable).toBe(true)

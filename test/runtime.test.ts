@@ -133,7 +133,7 @@ describe('runtime snapshot', () => {
         expect(outcome).toMatchObject({
           code:
             exit === 'timeout'
-              ? 'COMMAND_TIMEOUT'
+              ? 'COMMAND_DEADLINE_EXCEEDED'
               : exit === 'malformed'
                 ? 'RESPONSE_TRANSFER_ERROR'
                 : 'COMMAND_EXECUTION_UNKNOWN',
@@ -956,12 +956,15 @@ describe('runtime snapshot', () => {
     await expect(
       runtime.dispatchCommand('network', { action: 'har', subaction: 'stop' }),
     ).rejects.toMatchObject({
-      code: 'COMMAND_TIMEOUT',
+      code: 'COMMAND_DEADLINE_EXCEEDED',
+      retryable: false,
+      details: { deadlineSource: 'relay', deadlineAt: expect.any(String) },
       suggestedAction: expect.stringContaining('network har recover'),
     })
     // 导航超时最常见的其实是"已经刷新了但没回执"，不能提示无条件重发
     await expect(runtime.dispatchCommand('reload', {})).rejects.toMatchObject({
-      code: 'COMMAND_TIMEOUT',
+      code: 'COMMAND_DEADLINE_EXCEEDED',
+      retryable: false,
       suggestedAction: expect.stringContaining('may have navigated'),
     })
 
@@ -969,11 +972,14 @@ describe('runtime snapshot', () => {
       .dispatchCommand('eval', { script: '1 + 1' })
       .catch((error) => error)) as {
       suggestedAction: string
-      details: { commandId: string }
+      code: string
+      retryable: boolean
+      details: { commandId: string; deadlineSource: string }
     }
     expect(evalError).toMatchObject({
-      code: 'COMMAND_TIMEOUT',
-      details: { commandId: expect.any(String) },
+      code: 'COMMAND_DEADLINE_EXCEEDED',
+      retryable: false,
+      details: { commandId: expect.any(String), deadlineSource: 'relay' },
     })
     expect(evalError.suggestedAction).toContain(`command status ${evalError.details.commandId}`)
   })

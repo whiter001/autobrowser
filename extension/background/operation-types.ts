@@ -3,10 +3,14 @@
  *
  * 独立为叶子模块，避免 types.ts 反向依赖 command-queue.ts / debugger-command.ts。
  */
+import type { CommandDeadlineSource } from '../../src/core/command-deadline.js'
+
 export interface OperationContext {
   readonly cancelled: boolean
   readonly signal: AbortSignal
   readonly deadlineAt: string | null
+  /** deadline 来源：relay 下发或本地默认兜底；供诊断与子步骤继承 */
+  readonly deadlineSource?: CommandDeadlineSource | undefined
   throwIfCancelled: () => void
 }
 

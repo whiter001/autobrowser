@@ -401,7 +401,7 @@ export function createCommandHandlers({
     }
   })
 
-  register(['eval'], async ({ scope }) => {
+  register(['eval'], async ({ scope, context }) => {
     const { args, tabId, frameSelector } = scope
     const evalArgs = readObjectArg(args, 'args')
     const offset = readOptionalNumberArg(args, 'offset')
@@ -419,6 +419,7 @@ export function createCommandHandlers({
         ...(offset !== undefined ? { offset } : {}),
         ...(limit !== undefined ? { limit } : {}),
       },
+      context,
     )
   })
   register(['locator'], async ({ scope }) => {

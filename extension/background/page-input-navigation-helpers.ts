@@ -1,4 +1,5 @@
 import type { CommandExecutionContext } from './command-queue.js'
+import { COMMAND_DEADLINE_EXCEEDED } from '../../src/core/command-deadline.js'
 import {
   NAVIGATION_DEFAULT_TIMEOUT_MS,
   NAVIGATION_DISPATCH_TIMEOUT_MS,
@@ -40,7 +41,13 @@ export function remainingNavigationBudgetMs(context?: CommandExecutionContext): 
 export function isRelayDeadlineStop(error: unknown, context?: CommandExecutionContext): boolean {
   if (!context?.deadlineAt) return false
   const code = (error as { code?: unknown } | null)?.code
-  if (code !== 'COMMAND_CANCELLED' && code !== 'CDP_DEADLINE_EXCEEDED') return false
+  // 命令级 deadline 超时统一为 COMMAND_DEADLINE_EXCEEDED；旧路径仍可能以取消/硬截止表现。
+  if (
+    code !== 'COMMAND_CANCELLED' &&
+    code !== 'CDP_DEADLINE_EXCEEDED' &&
+    code !== COMMAND_DEADLINE_EXCEEDED
+  )
+    return false
   return remainingNavigationBudgetMs(context) <= NAVIGATION_RESPONSE_RESERVE_MS
 }
 

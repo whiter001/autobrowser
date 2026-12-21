@@ -282,6 +282,20 @@ export function resolveCommandExecutionPlan(
   }
 }
 
+/**
+ * 把执行计划换算成 relay 权威的绝对截止时间（epoch ms）。
+ *
+ * relay 是命令级 deadline 的唯一负责方：它用 resolveCommandExecutionPlan 算出预算，
+ * 再用这里得到绝对截止时间随命令消息下发给扩展；扩展只消费收到的 deadlineAt，
+ * 不再按参数重算预算（只有完全缺失时才回落到本地默认值并标记来源）。
+ */
+export function resolveCommandDeadlineAtMs(
+  plan: CommandExecutionPlan,
+  startedAtMs: number = Date.now(),
+): number {
+  return startedAtMs + plan.budgetMs - plan.deadlineOffsetMs
+}
+
 /** 兼容既有调用方的预算查询入口；实现统一委托给 resolveCommandExecutionPlan。 */
 export function getCommandRequestBudgetMs(
   command: string,
