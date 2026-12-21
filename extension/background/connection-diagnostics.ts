@@ -1,8 +1,5 @@
-import {
-  CONNECTION_DIAGNOSTICS_STORAGE_KEY,
-  type ConnectionStatus,
-  type DiagnosticsState,
-} from '../shared.js'
+import type { ConnectionStatus, DiagnosticsState } from '../shared.js'
+import { PERSISTENCE_KEYS, getPersistenceTracker } from './state-persistence.js'
 import type { ExtensionState } from './types.js'
 
 export interface ConnectionDiagnosticsDependencies {
@@ -20,9 +17,13 @@ export function createConnectionDiagnostics({
   storageLocalSet,
   clearHeartbeatTimers,
 }: ConnectionDiagnosticsDependencies) {
+  const persistenceTracker = getPersistenceTracker(state)
+  // 键名来自持久化协议清单；shared.ts 导出的常量是同一份值的别名
+  const storageKey = PERSISTENCE_KEYS.connectionDiagnostics.key
+
   function persistDiagnostics(): void {
     void storageLocalSet({
-      [CONNECTION_DIAGNOSTICS_STORAGE_KEY]: {
+      [storageKey]: {
         status: state.connection.status,
         connectionError: state.connection.error,
         lastSocketClose: state.connection.lastSocketClose,
@@ -30,11 +31,19 @@ export function createConnectionDiagnostics({
         lastHeartbeatAt: state.connection.lastHeartbeatAt,
         lastHeartbeatSentAt: state.connection.lastHeartbeatSentAt,
         keepalive: state.connection.keepalive,
+        connectionId: state.connection.connectionId,
         updatedAt: new Date().toISOString(),
       } satisfies DiagnosticsState,
-    }).catch((error: Error) => {
-      console.error('failed to persist plugin diagnostics', error)
-    })
+    }).then(
+      () => {
+        persistenceTracker.recordWriteSuccess(storageKey)
+      },
+      (error: unknown) => {
+        // 诊断写入失败不阻塞连接主流程，但要进入共享错误记录供 diagnose / command list 读取
+        persistenceTracker.recordWriteFailure(storageKey, error)
+        console.error('failed to persist plugin diagnostics', error)
+      },
+    )
   }
 
   function setConnectionError(message: string, code?: string): void {

@@ -38,7 +38,7 @@ import { createSessionDomain } from './background/session.js'
 import { createTracingDomain } from './background/tracing.js'
 import { createVideoDomain } from './background/video.js'
 import { createWebMcpDomain } from './background/webmcp.js'
-import { createExtensionState } from './background/state.js'
+import { createExtensionState, resetDiscardedRuntimeState } from './background/state.js'
 import { createTabSessionRegistry } from './background/tab-session.js'
 import {
   assertFreshElementRef,
@@ -54,6 +54,9 @@ import { pickFallbackTab } from '../src/core/tab-selection.js'
 
 const DEFAULT_SERVER_PORT = DEFAULT_RELAY_PORT
 const state = createExtensionState(DEFAULT_SERVER_PORT)
+// 每次后台上下文新建（含 SW 被回收后重启）都显式清空可丢弃的运行期缓冲，
+// 避免未来复用 state 或误接持久化时留下半恢复状态；诊断会标注这些状态因重启丢失。
+resetDiscardedRuntimeState(state)
 const tabSessions = createTabSessionRegistry({
   state,
   attach: debuggerAttach,

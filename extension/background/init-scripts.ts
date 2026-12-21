@@ -1,4 +1,5 @@
 import { createCodedError } from './errors.js'
+import { PERSISTENCE_KEYS, getPersistenceTracker } from './state-persistence.js'
 import type { ExtensionState, InitScriptRecord } from './types.js'
 
 type SendDebuggerCommand = <TResult = unknown>(
@@ -25,8 +26,9 @@ interface InitScriptDomainDependencies {
 /** list/add 返回值里的源码预览：压平空白并截断，避免把整段脚本塞进每个响应 */
 const SOURCE_PREVIEW_MAX_LENGTH = 120
 
-export const INIT_SCRIPTS_STORAGE_KEY = 'autobrowser.initScripts'
-const STORAGE_VERSION = 1
+// 键名与版本从持久化协议清单读取
+export const INIT_SCRIPTS_STORAGE_KEY = PERSISTENCE_KEYS.initScripts.key
+const STORAGE_VERSION = PERSISTENCE_KEYS.initScripts.version
 
 interface PersistedInitScript {
   id: string
@@ -118,6 +120,7 @@ export function createInitScriptDomain({
   sendRawDebuggerCommand,
   storage,
 }: InitScriptDomainDependencies) {
+  const persistenceTracker = getPersistenceTracker(state)
   let hydratePromise: Promise<void> | null = null
 
   /**
@@ -146,8 +149,10 @@ export function createInitScriptDomain({
             ...(typeof script.targetTabId === 'number' ? { targetTabId: script.targetTabId } : {}),
           })
         }
+        persistenceTracker.recordRestoreSuccess(INIT_SCRIPTS_STORAGE_KEY)
       } catch (error) {
-        // 还原失败不该让命令直接失败：最坏退化成本次会话不记得旧脚本
+        // 还原失败不该让命令直接失败：最坏退化成本次会话不记得旧脚本，但失败必须进入共享诊断
+        persistenceTracker.recordRestoreFailure(INIT_SCRIPTS_STORAGE_KEY, error)
         console.warn('failed to restore init scripts from storage', error)
       }
     })()
@@ -168,8 +173,10 @@ export function createInitScriptDomain({
     }))
     try {
       await storage.set({ [INIT_SCRIPTS_STORAGE_KEY]: { version: STORAGE_VERSION, scripts } })
+      persistenceTracker.recordWriteSuccess(INIT_SCRIPTS_STORAGE_KEY)
     } catch (error) {
-      // 持久化失败时本次注册仍然有效，只是跨重启/重载不再恢复
+      // 持久化失败时本次注册仍然有效，只是跨重启/重载不再恢复；失败必须进入共享诊断
+      persistenceTracker.recordWriteFailure(INIT_SCRIPTS_STORAGE_KEY, error)
       console.warn('failed to persist init scripts to storage', error)
     }
   }

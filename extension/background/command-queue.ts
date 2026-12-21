@@ -4,6 +4,12 @@ import {
 } from '../../src/core/command-deadline.js'
 import { createCancellationError, createOperationContext } from './operation-context.js'
 import type { CommandExecutionContext, OperationContext } from './operation-types.js'
+import {
+  PERSISTENCE_KEYS,
+  createPersistenceTracker,
+  type PersistenceDiagnosticsSnapshot,
+  type PersistenceTracker,
+} from './state-persistence.js'
 
 export type { CommandExecutionContext } from './operation-types.js'
 
@@ -54,6 +60,8 @@ interface CommandQueueEntry {
   result?: unknown
   /** 迟到结果因超出保留上限被裁掉；条目本身仍可查询 */
   resultEvicted?: boolean
+  /** 收到该命令时的连接关联 id；旧记录或直连测试可能缺失 */
+  connectionId?: string
 }
 
 /**
@@ -71,6 +79,8 @@ interface CommandFailureRecord {
   receivedAt?: string
   error: string | null
   errorCode?: string | null
+  /** 收到该命令时的连接关联 id */
+  connectionId?: string | null
 }
 
 interface CommandQueueDiagnostics {
@@ -80,10 +90,13 @@ interface CommandQueueDiagnostics {
   restoredCount: number
   /** 累计被上限淘汰的条目数，包含恢复时裁剪的部分 */
   evictedCount: number
+  /** 所有持久化点共用的最后一次写失败（与共享记录对齐） */
   lastPersistError: string | null
   lastPersistedAt: string | null
   /** 本次启动读取历史失败时的错误信息；非空说明历史为空可能源于恢复失败，而不是没有历史 */
   lastRestoreError: string | null
+  /** 共享持久化诊断快照（追加字段）：所有持久化点的错误码/消息/时间与启动标识 */
+  persistence: PersistenceDiagnosticsSnapshot
 }
 
 export interface CommandQueue {
@@ -100,6 +113,8 @@ export interface CommandQueue {
       receivedAt?: string | null
       /** 父命令被取消时联动取消本排队/运行项（batch 子步骤传播取消） */
       parentSignal?: AbortSignal | undefined
+      /** 收到命令时的连接关联 id */
+      connectionId?: string | null
     },
   ) => Promise<TResult>
   cancel: (id: string) => boolean
@@ -127,6 +142,8 @@ export interface CommandQueueStorage {
 interface CommandQueueOptions {
   storage?: CommandQueueStorage | undefined
   storageKey?: string
+  /** 共享持久化错误记录器；缺省时用队列私有记录器（单测/无 state 场景） */
+  persistence?: PersistenceTracker | undefined
 }
 
 interface PersistedCommandHistory {
@@ -166,14 +183,15 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
   /** 未进入 FIFO 的失败：与命令历史分开保存，不覆盖原时间线 */
   const failures: CommandQueueEntry[] = []
   const evictedIds: string[] = []
-  const storageKey = options.storageKey || 'autobrowser.command-history.v1'
+  // 键名从持久化协议清单读取，不再在队列里硬编码
+  const storageKey = options.storageKey || PERSISTENCE_KEYS.commandHistory.key
+  const persistence = options.persistence ?? createPersistenceTracker()
   const storage = options.storage
   let dirty = false
   let writing = false
   let kickScheduled = false
   let restoredCount = 0
   let evictedCount = 0
-  let lastPersistError: string | null = null
   let lastPersistedAt: string | null = null
   let lastRestoreError: string | null = null
 
@@ -202,14 +220,17 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
   }
 
   function diagnostics(): CommandQueueDiagnostics {
+    const snapshot = persistence.snapshot()
     return {
       historyLimit: HISTORY_LIMIT,
       lateResultLimit: LATE_RESULT_LIMIT,
       restoredCount,
       evictedCount,
-      lastPersistError,
+      // 与共享记录对齐：任何持久化点的最后一次写失败都在 command list 可见
+      lastPersistError: snapshot.lastPersistError,
       lastPersistedAt,
       lastRestoreError,
+      persistence: snapshot,
     }
   }
 
@@ -235,6 +256,7 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
       finishedAt: now,
       error: failure.error ?? null,
       ...(failure.errorCode !== undefined ? { errorCode: failure.errorCode } : {}),
+      ...(failure.connectionId ? { connectionId: failure.connectionId } : {}),
     }
 
     const existing = failures.findIndex((candidate) => candidate.id === entry.id)
@@ -288,11 +310,11 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
         }
         try {
           await storage.set({ [storageKey]: snapshot })
-          lastPersistError = null
+          persistence.recordWriteSuccess(storageKey)
           lastPersistedAt = new Date().toISOString()
         } catch (error) {
-          // 存储失败只进入诊断，已完成的命令和后续命令都不能因此失败
-          lastPersistError = error instanceof Error ? error.message : String(error)
+          // 存储失败只进入共享诊断，已完成的命令和后续命令都不能因此失败
+          persistence.recordWriteFailure(storageKey, error)
         }
       }
     } finally {
@@ -310,6 +332,7 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
         .then(async () => await storage.get([storageKey]))
         .then((stored) => {
           lastRestoreError = null
+          persistence.recordRestoreSuccess(storageKey)
           const value = stored[storageKey] as PersistedCommandHistory | undefined
           if (!Array.isArray(value?.commands)) return
           if (Array.isArray(value.evictedIds)) {
@@ -362,6 +385,7 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
         // 恢复失败只进诊断，不能让整个队列不可用：后续 enqueue 仍要能执行
         .catch((error: unknown) => {
           lastRestoreError = error instanceof Error ? error.message : String(error)
+          persistence.recordRestoreFailure(storageKey, error)
         })
     : Promise.resolve()
 
@@ -387,6 +411,7 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
       finishedAt: new Date().toISOString(),
       error,
       ...(errorCode !== undefined ? { errorCode } : {}),
+      ...(item.connectionId ? { connectionId: item.connectionId } : {}),
       ...(state === 'completed_late' && result !== undefined ? { result } : {}),
     }
     const existing = history.findIndex((candidate) => candidate.id === item.id)
@@ -519,6 +544,7 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
       requestedAt?: string | null
       receivedAt?: string | null
       parentSignal?: AbortSignal | undefined
+      connectionId?: string | null
     } = {},
   ): Promise<TResult> {
     const id = requestOptions.id || crypto.randomUUID()
@@ -543,6 +569,7 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
             : {}),
           finishedAt: null,
           error: null,
+          ...(requestOptions.connectionId ? { connectionId: requestOptions.connectionId } : {}),
           task,
           resolve,
           reject,

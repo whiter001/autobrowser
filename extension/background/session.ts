@@ -3,6 +3,7 @@ import { DIALOG_HANDLE_TIMEOUT_MS } from '../../src/core/timeouts.js'
 import { toTextValue } from '../../src/core/text.js'
 import { withFrameSelectorOptions } from './targeting.js'
 import { createCodedError } from './errors.js'
+import { PERSISTENCE_KEYS, getPersistenceTracker } from './state-persistence.js'
 import type {
   EmulationOverrides,
   EvaluateInTabContext,
@@ -16,7 +17,8 @@ import type {
   TabInput,
 } from './types.js'
 
-const SAVED_STATES_STORAGE_KEY = 'autobrowserSavedStates'
+// 键名从持久化协议清单读取
+const SAVED_STATES_STORAGE_KEY = PERSISTENCE_KEYS.savedStates.key
 // 模态框打开时禁止重发 Page.enable（Chromium 可能不回执，卡满默认 60s）：Page 域在 attach 时已启用。
 // handleJavaScriptDialog 走 10s 短超时，且失败绝不能触发 recoverDebugger detach 会话，否则弹窗没关还会把调试器弄掉。
 
@@ -91,10 +93,19 @@ export function createSessionDomain({
   storageLocalGet,
   storageLocalSet,
 }: SessionDomainDependencies) {
+  const persistenceTracker = getPersistenceTracker(state)
+
   async function getSavedStates(): Promise<SavedStatesMap> {
-    const result = await storageLocalGet(SAVED_STATES_STORAGE_KEY)
-    const savedStates = result?.[SAVED_STATES_STORAGE_KEY]
-    return savedStates && typeof savedStates === 'object' ? (savedStates as SavedStatesMap) : {}
+    try {
+      const result = await storageLocalGet(SAVED_STATES_STORAGE_KEY)
+      persistenceTracker.recordRestoreSuccess(SAVED_STATES_STORAGE_KEY)
+      const savedStates = result?.[SAVED_STATES_STORAGE_KEY]
+      return savedStates && typeof savedStates === 'object' ? (savedStates as SavedStatesMap) : {}
+    } catch (error) {
+      // 保留现有抛错语义（命令失败），但失败必须进入共享诊断
+      persistenceTracker.recordRestoreFailure(SAVED_STATES_STORAGE_KEY, error)
+      throw error
+    }
   }
 
   async function readAllLocalStorage(tabId: TabInput, frameSelector?: FrameSelector) {
@@ -617,12 +628,18 @@ export function createSessionDomain({
       storage,
     }
     const savedStates = await getSavedStates()
-    await storageLocalSet({
-      [SAVED_STATES_STORAGE_KEY]: {
-        ...savedStates,
-        [name]: savedState,
-      },
-    })
+    try {
+      await storageLocalSet({
+        [SAVED_STATES_STORAGE_KEY]: {
+          ...savedStates,
+          [name]: savedState,
+        },
+      })
+      persistenceTracker.recordWriteSuccess(SAVED_STATES_STORAGE_KEY)
+    } catch (error) {
+      persistenceTracker.recordWriteFailure(SAVED_STATES_STORAGE_KEY, error)
+      throw error
+    }
 
     return {
       ...savedState,

@@ -1,6 +1,9 @@
-export const STORAGE_KEY = 'autobrowserToken'
-export const RELAY_PORT_STORAGE_KEY = 'autobrowserRelayPort'
-export const CONNECTION_DIAGNOSTICS_STORAGE_KEY = 'autobrowserConnectionDiagnostics'
+import { PERSISTENCE_KEYS } from './background/state-persistence.js'
+
+// 键名统一从持久化协议清单读取（单一真源），对外仍以原有常量名导出，保持所有依赖方不变。
+export const STORAGE_KEY = PERSISTENCE_KEYS.token.key
+export const RELAY_PORT_STORAGE_KEY = PERSISTENCE_KEYS.relayPort.key
+export const CONNECTION_DIAGNOSTICS_STORAGE_KEY = PERSISTENCE_KEYS.connectionDiagnostics.key
 export const DEFAULT_RELAY_PORT = 57978
 export const DEFAULT_IPC_PORT = 57979
 
@@ -41,6 +44,8 @@ export interface DiagnosticsState {
   lastHeartbeatSentAt: string | null
   /** keepalive alarm 统计；旧版本扩展不写该字段 */
   keepalive?: { alarmFires: number; lastAlarmAt: string | null }
+  /** 写入这份诊断时的 WebSocket 连接关联 id；旧版本扩展不写该字段 */
+  connectionId?: string | null
   updatedAt: string
 }
 

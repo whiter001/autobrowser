@@ -1,5 +1,6 @@
 import { createCommandQueue, type CommandQueueStorage } from '../command-queue.js'
 import type { CommandExecutionContext } from '../command-queue.js'
+import { getPersistenceTracker } from '../state-persistence.js'
 import { createBatchCommandHandler } from '../command-batch.js'
 import { createDiagnosticsCommandHandler } from '../command-router-diagnostics.js'
 import { createCommandHandlers } from '../command-handlers.js'
@@ -70,7 +71,13 @@ interface CommandRouterDependencies extends CommandDomainDependencies {
 
 interface CommandExecutionOptions {
   skipQueue?: boolean
-  request?: { id?: string; deadlineAt?: string; requestedAt?: string; receivedAt?: string }
+  request?: {
+    id?: string
+    deadlineAt?: string
+    requestedAt?: string
+    receivedAt?: string
+    connectionId?: string | null
+  }
   context?: CommandExecutionContext
   /** 内部步骤避让外层 batch 已持有的队列槽，避免同键重新入队自死锁 */
   avoidQueueKey?: string
@@ -106,7 +113,11 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     commandQueueStorage,
     sendDebuggerCommand,
   } = dependencies
-  const commandQueue = createCommandQueue({ storage: commandQueueStorage })
+  // 命令队列与工作区等持久化点共用 state 上的同一份错误记录器
+  const commandQueue = createCommandQueue({
+    storage: commandQueueStorage,
+    persistence: getPersistenceTracker(state),
+  })
   const isPageScriptActive = dependencies.isPageScriptActive ?? (() => false)
   const pageCommandTracker = createPageCommandTracker()
   const commandGuards = createCommandGuards({
@@ -453,11 +464,16 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     // receivedAt 在这里生成：它与 requestedAt/deadlineAt/enqueuedAt/startedAt 一起
     // 把 relay→扩展接收→入队→执行→完成拆成可分别度量的区段。
     const requestedAt = typeof message.requestedAt === 'string' ? message.requestedAt : undefined
+    const connectionId =
+      typeof message.connectionId === 'string' && message.connectionId
+        ? message.connectionId
+        : undefined
     return await executeCommand(String(message.command || ''), message.args || {}, {
       request: {
         ...(typeof message.id === 'string' ? { id: message.id } : {}),
         ...(typeof message.deadlineAt === 'string' ? { deadlineAt: message.deadlineAt } : {}),
         ...(requestedAt ? { requestedAt } : {}),
+        ...(connectionId ? { connectionId } : {}),
         receivedAt: new Date().toISOString(),
       },
     })

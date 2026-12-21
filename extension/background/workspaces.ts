@@ -12,6 +12,7 @@ import {
 import { createToolError } from '../../src/core/tool-error.js'
 import { storageLocalGet, storageLocalSet, tabsCreate, tabsQuery, tabsRemove } from './chrome.js'
 import { isDeadlineExceeded, withHardDeadline } from './operation-context.js'
+import { PERSISTENCE_KEYS, getPersistenceTracker } from './state-persistence.js'
 import { resolveTabInput } from './targeting.js'
 import {
   createChromeWorkspaceGroupApi,
@@ -21,7 +22,8 @@ import {
 } from './workspace-groups.js'
 import type { CommandArgs, ExtensionState, GetTargetTab, TabInput, TabSummary } from './types.js'
 
-const WORKSPACE_STORAGE_KEY = 'autobrowser.workspaces.v1'
+// 键名与版本从持久化协议清单读取
+const WORKSPACE_STORAGE_KEY = PERSISTENCE_KEYS.workspaces.key
 
 /** 自动认领只需要 id/active/url；chrome.tabs.Tab 与 TabSummary 都满足 */
 interface AutoAttachTab {
@@ -109,6 +111,7 @@ export function createWorkspaceManager({
   backgroundTaskTimeoutMs = 2000,
 }: WorkspaceManagerDependencies) {
   state.workspaces ??= createWorkspaceState()
+  const persistenceTracker = getPersistenceTracker(state)
   let loadPromise: Promise<void> | null = null
   /** 自动认领只标记一次：由 command-router 在首次 resolve 后消费 */
   const autoAttachments = new Set<string>()
@@ -168,8 +171,10 @@ export function createWorkspaceManager({
       try {
         await storageSet({ [WORKSPACE_STORAGE_KEY]: serialize() })
         lastPersistError = null
+        persistenceTracker.recordWriteSuccess(WORKSPACE_STORAGE_KEY)
       } catch (cause) {
         lastPersistError = cause instanceof Error ? cause.message : String(cause)
+        persistenceTracker.recordWriteFailure(WORKSPACE_STORAGE_KEY, cause)
       }
     })
     persistChain = write
@@ -232,8 +237,10 @@ export function createWorkspaceManager({
         }
         loaded = true
         lastRestoreError = null
+        persistenceTracker.recordRestoreSuccess(WORKSPACE_STORAGE_KEY)
       })().catch((cause: unknown) => {
         lastRestoreError = cause instanceof Error ? cause.message : String(cause)
+        persistenceTracker.recordRestoreFailure(WORKSPACE_STORAGE_KEY, cause)
         throw workspaceError(
           'WORKSPACE_STORAGE_UNAVAILABLE',
           `failed to load workspace state from storage.local: ${lastRestoreError}`,

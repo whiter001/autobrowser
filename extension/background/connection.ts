@@ -16,6 +16,7 @@ import { createDebuggerEventBridge, type NetworkDomain } from './connection-debu
 import { createConnectionDiagnostics } from './connection-diagnostics.js'
 import { createConnectionHeartbeat } from './connection-heartbeat.js'
 import { createConnectionChromeListeners } from './connection-listeners.js'
+import { getPersistenceTracker } from './state-persistence.js'
 
 interface ConnectionRuntimeDependencies {
   state: ExtensionState
@@ -70,6 +71,7 @@ export function createConnectionRuntime({
 }: ConnectionRuntimeDependencies) {
   const RECONNECT_BASE_DELAY_MS = 1_000
   const RECONNECT_MAX_EXPONENT = 6
+  const persistenceTracker = getPersistenceTracker(state)
 
   const debuggerEvents = createDebuggerEventBridge({
     state,
@@ -122,19 +124,37 @@ export function createConnectionRuntime({
   }
 
   async function getToken(): Promise<string> {
-    const result = await storageLocalGet(STORAGE_KEY)
-    return toTextValue(result?.[STORAGE_KEY] || '')
+    try {
+      const result = await storageLocalGet(STORAGE_KEY)
+      persistenceTracker.recordRestoreSuccess(STORAGE_KEY)
+      return toTextValue(result?.[STORAGE_KEY] || '')
+    } catch (error) {
+      persistenceTracker.recordRestoreFailure(STORAGE_KEY, error)
+      throw error
+    }
   }
 
   async function getRelayPort(): Promise<number> {
-    const result = await storageLocalGet(RELAY_PORT_STORAGE_KEY)
-    return normalizeRelayPort(result?.[RELAY_PORT_STORAGE_KEY])
+    try {
+      const result = await storageLocalGet(RELAY_PORT_STORAGE_KEY)
+      persistenceTracker.recordRestoreSuccess(RELAY_PORT_STORAGE_KEY)
+      return normalizeRelayPort(result?.[RELAY_PORT_STORAGE_KEY])
+    } catch (error) {
+      persistenceTracker.recordRestoreFailure(RELAY_PORT_STORAGE_KEY, error)
+      throw error
+    }
   }
 
   async function saveToken(token: string): Promise<void> {
-    await storageLocalSet({
-      [STORAGE_KEY]: token.trim(),
-    })
+    try {
+      await storageLocalSet({
+        [STORAGE_KEY]: token.trim(),
+      })
+      persistenceTracker.recordWriteSuccess(STORAGE_KEY)
+    } catch (error) {
+      persistenceTracker.recordWriteFailure(STORAGE_KEY, error)
+      throw error
+    }
     state.connection.token = token.trim()
     requestReconnect()
   }
@@ -168,6 +188,8 @@ export function createConnectionRuntime({
     }
 
     state.connection.connecting = true
+    // 每次连接尝试分配新的关联 id：命令历史与诊断快照都带上它，diagnose 才能把两者关联到同一次连接
+    state.connection.connectionId = `conn_${crypto.randomUUID()}`
     setConnectionStatus('connecting')
 
     try {
@@ -316,7 +338,11 @@ export function createConnectionRuntime({
         const transfer = { cancelled: false }
         activeCommands.set(message.id, transfer)
         try {
-          const result = await handleCommand(message)
+          // connectionId 只在扩展内部附加，不改变 relay↔扩展的 wire 协议字段
+          const commandMessage = state.connection.connectionId
+            ? { ...message, connectionId: state.connection.connectionId }
+            : message
+          const result = await handleCommand(commandMessage)
           if (transfer.cancelled) return
           await responseSender.send(
             { type: 'response', id: message.id, ok: true, result },

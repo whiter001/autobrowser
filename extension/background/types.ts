@@ -1,4 +1,5 @@
 import type { CommandExecutionContext, DebuggerCommandCallOptions } from './operation-types.js'
+import type { PersistenceTracker } from './state-persistence.js'
 import type { WorkspaceState } from '../../src/core/workspaces.js'
 import type {
   CommandErrorInfo,
@@ -171,6 +172,8 @@ interface ConnectionState {
   lastHeartbeatSentAt: string | null
   /** keepalive alarm 的运行统计：用于确认 worker 被回收后仍能自行唤醒重连 */
   keepalive: { alarmFires: number; lastAlarmAt: string | null }
+  /** 当前（或最近一次）WebSocket 连接的关联 id；用于把命令历史与诊断缓冲关联起来 */
+  connectionId: string | null
   /** relay 是否支持文件直传通道（hello capabilities.fileUpload） */
   fileUploadSupported: boolean
 }
@@ -285,6 +288,8 @@ export interface ExtensionState {
   network: NetworkState
   initScripts: InitScriptRecord[]
   workspaces: WorkspaceState
+  /** 所有持久化点共用的错误记录与启动标识；测试手工构造局部 state 时可缺省 */
+  persistence?: PersistenceTracker | undefined
 }
 
 export type TabInput = number | string | null | undefined
@@ -361,6 +366,8 @@ export interface CommandMessage {
   id?: unknown
   type?: string
   deadlineAt?: string
+  /** 扩展内部附加的关联 id（来自 connection runtime，不是 wire 协议字段） */
+  connectionId?: string | null
 }
 
 export interface TabSummary {

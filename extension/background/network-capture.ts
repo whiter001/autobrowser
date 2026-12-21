@@ -3,6 +3,7 @@ import { utf8ByteLength } from '../../src/core/text.js'
 import { DEFAULT_HAR_MAX_BODY_BYTES, DEFAULT_HAR_MAX_REQUESTS } from '../../src/core/har.js'
 import type { HarCapture } from './network-capture-types.js'
 import { summarizeStoredBody } from './network-body.js'
+import { PERSISTENCE_KEYS, getPersistenceTracker } from './state-persistence.js'
 
 export { DEFAULT_HAR_MAX_BODY_BYTES, DEFAULT_HAR_MAX_REQUESTS } from '../../src/core/har.js'
 export type { HarCapture } from './network-capture-types.js'
@@ -11,7 +12,8 @@ export type { HarCapture } from './network-capture-types.js'
 export const HAR_CHECKPOINT_MAX_BYTES = 4 * 1024 * 1024
 /** 恢复副本里单条 postData/responseBody 的上限；正常导出的 body 仍按 capture 的 maxBodyBytes 保存。 */
 export const HAR_CHECKPOINT_MAX_BODY_BYTES = 16 * 1024
-const HAR_CHECKPOINT_STORAGE_KEY = 'autobrowser.harCheckpoint'
+// 键名从持久化协议清单读取
+const HAR_CHECKPOINT_STORAGE_KEY = PERSISTENCE_KEYS.harCheckpoint.key
 
 /**
  * checkpoint 相对完整 capture 的裁剪说明。恢复副本本来就不是完整数据，
@@ -210,6 +212,7 @@ export function createHarCaptureController({
   storageLocalSet: (items: Record<string, unknown>) => Promise<void>
 }): HarCaptureController {
   let checkpointTimer: ReturnType<typeof setTimeout> | null = null
+  const persistenceTracker = getPersistenceTracker(state)
   let capture: HarCapture | null = state.network.harRecording ? createCapture(null) : null
   // Legacy recording state has no original ID; its synthetic internal identity is not public.
   const unidentifiedCapture = capture
@@ -322,9 +325,11 @@ export function createHarCaptureController({
     try {
       const result = await write
       lastCheckpointError = null
+      persistenceTracker.recordWriteSuccess(HAR_CHECKPOINT_STORAGE_KEY)
       return result
     } catch (error) {
       lastCheckpointError = error instanceof Error ? error.message : String(error)
+      persistenceTracker.recordWriteFailure(HAR_CHECKPOINT_STORAGE_KEY, error)
       throw error
     }
   }
@@ -338,11 +343,18 @@ export function createHarCaptureController({
   }
 
   async function readHarCheckpoint(): Promise<Record<string, unknown> | null> {
-    const result = await storageLocalGet(HAR_CHECKPOINT_STORAGE_KEY)
-    const checkpoint = result?.[HAR_CHECKPOINT_STORAGE_KEY]
-    return checkpoint && typeof checkpoint === 'object'
-      ? (checkpoint as Record<string, unknown>)
-      : null
+    try {
+      const result = await storageLocalGet(HAR_CHECKPOINT_STORAGE_KEY)
+      persistenceTracker.recordRestoreSuccess(HAR_CHECKPOINT_STORAGE_KEY)
+      const checkpoint = result?.[HAR_CHECKPOINT_STORAGE_KEY]
+      return checkpoint && typeof checkpoint === 'object'
+        ? (checkpoint as Record<string, unknown>)
+        : null
+    } catch (error) {
+      // 读取失败保留原有抛错行为（status/recover 需要知道拿不到 checkpoint），同时进入共享诊断
+      persistenceTracker.recordRestoreFailure(HAR_CHECKPOINT_STORAGE_KEY, error)
+      throw error
+    }
   }
 
   function getLastCheckpointError(): string | null {

@@ -21,6 +21,7 @@ import {
   truncateDiagnoseText,
 } from '../../src/core/diagnose.js'
 import { utf8ByteLength } from '../../src/core/text.js'
+import { getPersistenceTracker, type PersistenceDiagnosticsSnapshot } from './state-persistence.js'
 import type { CommandQueue } from './command-queue.js'
 import type {
   ConsoleMessageRecord,
@@ -117,6 +118,14 @@ interface DiagnoseReportShape {
   }
   current: Record<string, unknown>
   truncated: Record<string, boolean>
+  /** 统一关联信息：把命令历史、连接与后台启动关联起来（追加字段） */
+  correlation: {
+    bootId: string | null
+    connectionId: string | null
+    currentConnectionId: string | null
+  }
+  /** 所有持久化点共用的持久化诊断快照（追加字段） */
+  persistence: PersistenceDiagnosticsSnapshot
 }
 
 function parseTimestamp(value: string | null | undefined): number | null {
@@ -285,6 +294,7 @@ export function createDiagnosticsCommandHandler({
       url: sanitizeDiagnoseUrl(request.url, DIAGNOSE_MAX_URL_LENGTH),
     }))
 
+    const persistence = getPersistenceTracker(state).snapshot()
     const report = {
       command: {
         id: optionalText(entry.id, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
@@ -301,6 +311,8 @@ export function createDiagnosticsCommandHandler({
         finishedAt: optionalText(entry.finishedAt, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
         error: optionalText(entry.error, DIAGNOSE_MAX_TEXT_LENGTH),
         resultEvicted: entry.resultEvicted === true,
+        // 连接关联 id（追加字段）：与下面的 correlation 一起把命令历史关联到当次连接与诊断缓冲
+        connectionId: optionalText(entry.connectionId, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
       },
       atFailure: {
         // 过滤用的时间窗（含前后容差）；current.observedAt 是另一个时间点，两者不可混用。
@@ -331,6 +343,18 @@ export function createDiagnosticsCommandHandler({
           ) > pageErrors.length,
         networkErrors: failedRequests.length > networkErrors.length,
       },
+      // 统一关联：命令来自哪次连接（connectionId）、当前是否仍是同一次连接（currentConnectionId）、
+      // 以及本次后台上下文标识（bootId）。atFailure 的缓冲仍按命令时间窗过滤，两者结合即可关联现场。
+      correlation: {
+        bootId: optionalText(persistence.bootId, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+        connectionId: optionalText(entry.connectionId, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+        currentConnectionId: optionalText(
+          state.connection?.connectionId ?? null,
+          DIAGNOSE_MAX_SHORT_TEXT_LENGTH,
+        ),
+      },
+      // 所有持久化点共用的最后失败（错误码/消息/时间）与因 SW 重启丢弃的运行期状态
+      persistence,
     }
 
     return boundDiagnoseReport(report)

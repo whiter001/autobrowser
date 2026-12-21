@@ -46,7 +46,9 @@ export interface CommandFailureRecordInput {
   commandQueue: CommandQueue
   command: string
   workspace: string | null
-  request: { id?: string; requestedAt?: string; receivedAt?: string } | undefined
+  request:
+    | { id?: string; requestedAt?: string; receivedAt?: string; connectionId?: string | null }
+    | undefined
   error: unknown
   key: string
 }
@@ -73,6 +75,7 @@ export function recordCommandFailure(input: CommandFailureRecordInput): void {
     workspace,
     ...(request?.requestedAt ? { requestedAt: request.requestedAt } : {}),
     ...(request?.receivedAt ? { receivedAt: request.receivedAt } : {}),
+    ...(request?.connectionId ? { connectionId: request.connectionId } : {}),
     error: typeof failure?.message === 'string' ? failure.message : String(error),
     errorCode: typeof failure?.code === 'string' ? failure.code : null,
   })
