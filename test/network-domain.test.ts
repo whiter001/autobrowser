@@ -1794,6 +1794,107 @@ describe('network route tab scoping and interception failure rollback', () => {
     })
     expect(network.listRoutes().routes).toHaveLength(1)
   })
+
+  test('unrouteRequest with an explicit closed tabId removes its routes without consulting getTargetTab', async () => {
+    const state = createExtensionState(57978)
+    state.targeting.attachedTabs.add(100)
+    const closedTabs = new Set<number>()
+    let getTargetCalls = 0
+    const cdpCalls: Array<{ tabId: number; method: string }> = []
+    const send = async <TResult = unknown>(tabId: number, method: string): Promise<TResult> => {
+      cdpCalls.push({ tabId, method })
+      return {} as TResult
+    }
+    const network = createNetworkDomain({
+      state,
+      getTargetTab: async (input) => {
+        getTargetCalls += 1
+        const tabId = typeof input === 'number' ? input : Number(input)
+        if (closedTabs.has(tabId)) throw new Error(`tab not found: ${String(input)}`)
+        return stubTab(tabId)
+      },
+      sendRawDebuggerCommand: send,
+      sendDebuggerCommand: send,
+    })
+
+    await network.routeRequest(99, '/api/user', { abort: true })
+    await network.routeRequest(100, '/api/user', { abort: true })
+    await network.routeRequest(99, '/api/other', { abort: true })
+    await network.routeRequest(100, '/api/other', { abort: true })
+    state.network.routes.push({ id: 'global-other', pattern: '/api/global', abort: true })
+
+    // tab 99 已关闭：getTargetTab(99) 会报错，但显式数字 tabId 仍应能定向清掉它残留的路由
+    closedTabs.add(99)
+    getTargetCalls = 0
+    const callsBeforeUnroute = cdpCalls.length
+
+    await network.unrouteRequest(99, '/api/user')
+
+    expect(getTargetCalls).toBe(0)
+    const remaining = network.listRoutes().routes as Array<{
+      id: string
+      tabId?: number
+      pattern: string
+    }>
+    expect(remaining.map((route) => `${String(route.tabId)}:${route.pattern}`).sort()).toEqual(
+      ['100:/api/other', '100:/api/user', '99:/api/other', 'undefined:/api/global'].sort(),
+    )
+    expect(remaining.some((route) => route.id === 'global-other')).toBe(true)
+    expect(cdpCalls.slice(callsBeforeUnroute).some((call) => call.tabId === 99)).toBe(false)
+  })
+
+  test('unrouteRequest without an explicit tab target resolves the default target and never clears routes when it fails', async () => {
+    const state = createExtensionState(57978)
+    let getTargetCalls = 0
+    let sendCalls = 0
+    const network = createNetworkDomain({
+      state,
+      getTargetTab: async () => {
+        getTargetCalls += 1
+        throw new Error('no default target tab')
+      },
+      sendRawDebuggerCommand: async <TResult = unknown>() => {
+        sendCalls += 1
+        return {} as TResult
+      },
+      sendDebuggerCommand: async <TResult = unknown>() => {
+        sendCalls += 1
+        return {} as TResult
+      },
+    })
+    state.network.routes.push(
+      { id: 'tab1-route', tabId: 1, pattern: '/api/user', abort: true },
+      { id: 'tab2-route', tabId: 2, pattern: '/api/user', abort: true },
+    )
+
+    for (const input of [null, undefined, ''] as const) {
+      await expect(network.unrouteRequest(input, '/api/user')).rejects.toThrow(
+        'no default target tab',
+      )
+      expect(state.network.routes.map((route) => route.id)).toEqual(['tab1-route', 'tab2-route'])
+    }
+    expect(getTargetCalls).toBe(3)
+    expect(sendCalls).toBe(0)
+  })
+
+  test('removeRoutesForTab synchronously drops only the closed tab routes and is idempotent', async () => {
+    const { network, cdpCalls } = createScopedRouteHarness()
+    await network.routeRequest(99, '/api/closed-a', { abort: true })
+    await network.routeRequest(100, '/api/keep', { abort: true })
+    await network.routeRequest(99, '/api/closed-b', { abort: true })
+
+    const callsBeforeRemove = cdpCalls.length
+    network.removeRoutesForTab(99)
+    // 纯内存清理：不向已关闭 tab 或其它 tab 补发 Fetch.* 命令
+    expect(cdpCalls.length).toBe(callsBeforeRemove)
+    const remaining = network.listRoutes().routes as Array<{ tabId?: number; pattern: string }>
+    expect(remaining.map((route) => `${String(route.tabId)}:${route.pattern}`)).toEqual([
+      '100:/api/keep',
+    ])
+
+    network.removeRoutesForTab(99)
+    expect(network.listRoutes().routes.map((route) => route.tabId)).toEqual([100])
+  })
 })
 
 describe('network route isolation from Playwright Fetch domain and rollback races', () => {

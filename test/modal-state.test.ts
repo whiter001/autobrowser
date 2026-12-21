@@ -3,6 +3,10 @@ import { createConnectionRuntime } from '../extension/background/connection.js'
 import { createSessionDomain } from '../extension/background/session.js'
 import { createExtensionState } from '../extension/background/state.js'
 import { invalidatePageRefs } from '../extension/background/targeting.js'
+import type {
+  CommandExecutionContext,
+  DebuggerCommandCallOptions,
+} from '../extension/background/operation-types.js'
 import type { DialogState, ExtensionState, TabWithId } from '../extension/background/types.js'
 import { stub, stubStorageLocalGet } from './test-doubles.js'
 
@@ -87,6 +91,9 @@ function createSessionHarness(options: SessionHarnessOptions = {}) {
     tabId: number
     method: string
     params?: Record<string, unknown> | undefined
+    context?: CommandExecutionContext | undefined
+    timeoutOverrideMs?: number | undefined
+    callOptions?: DebuggerCommandCallOptions | undefined
   }> = []
   const state = stub<ExtensionState>({
     targeting: stub<ExtensionState['targeting']>({
@@ -115,8 +122,11 @@ function createSessionHarness(options: SessionHarnessOptions = {}) {
       tabId: number,
       method: string,
       params?: Record<string, unknown>,
+      context?: CommandExecutionContext,
+      timeoutOverrideMs?: number,
+      callOptions?: DebuggerCommandCallOptions,
     ): Promise<TResult> => {
-      debuggerCalls.push({ tabId, method, params })
+      debuggerCalls.push({ tabId, method, params, context, timeoutOverrideMs, callOptions })
       if (method === 'Page.handleJavaScriptDialog' && options.handleDialogError) {
         throw options.handleDialogError
       }
@@ -200,6 +210,43 @@ describe('session handleDialog', () => {
     expect(result).toEqual({ handled: false, reason: 'no dialog opened' })
     expect(state.session.dialogs.size).toBe(1)
     expect(state.session.lastDialog).toBeNull()
+  })
+
+  test('never sends Page.enable and uses a short non-recovering timeout for Page.handleJavaScriptDialog', async () => {
+    const { session, state, debuggerCalls } = createSessionHarness({
+      dialog: sampleDialog(),
+    })
+
+    const result = (await session.handleDialog(7, true)) as {
+      handled: boolean
+      accepted: boolean
+    }
+
+    expect(result).toEqual({ handled: true, accepted: true })
+    // 模态框下重复 Page.enable 可能拿不到 CDP 回执，全流程只应发 handleJavaScriptDialog
+    expect(debuggerCalls.some((call) => call.method === 'Page.enable')).toBe(false)
+    expect(debuggerCalls).toHaveLength(1)
+    const handleCall = debuggerCalls.find((call) => call.method === 'Page.handleJavaScriptDialog')
+    expect(handleCall?.tabId).toBe(7)
+    expect(handleCall?.context).toBeUndefined()
+    expect(handleCall?.timeoutOverrideMs).toBe(10_000)
+    expect(handleCall?.callOptions).toEqual({ recoverOnDeadline: false })
+    expect(state.session.dialogs.size).toBe(0)
+  })
+
+  test('rethrows ordinary handle errors without clearing the open dialog map', async () => {
+    const { session, state, debuggerCalls } = createSessionHarness({
+      dialog: sampleDialog(),
+      handleDialogError: new Error('CDP command failed'),
+    })
+
+    await expect(session.handleDialog(7, false)).rejects.toThrow('CDP command failed')
+    expect(state.session.dialogs.size).toBe(1)
+    expect(state.session.lastDialog).toBeNull()
+    expect(debuggerCalls.some((call) => call.method === 'Page.enable')).toBe(false)
+    const handleCall = debuggerCalls.find((call) => call.method === 'Page.handleJavaScriptDialog')
+    expect(handleCall?.timeoutOverrideMs).toBe(10_000)
+    expect(handleCall?.callOptions).toEqual({ recoverOnDeadline: false })
   })
 })
 

@@ -20,6 +20,7 @@ import { storageLocalGetOrEmpty, storageLocalSetIfAvailable } from './chrome.js'
 import { createCodedError } from './errors.js'
 import { createNetworkInterceptionController } from './network-interception.js'
 import { createHarLifecycleController } from './network-har-lifecycle.js'
+import { resolveTabInput } from './targeting.js'
 
 interface NetworkDomainDependencies {
   state: ExtensionState
@@ -152,8 +153,11 @@ export function createNetworkDomain({
   }
 
   async function unrouteRequest(tabId: TabInput, url: string): Promise<{ routes: NetworkRoute[] }> {
-    // 与 routeRequest 一致：tabId 为空时也先解析当前默认目标；解析不出目标则报错，绝不退化成清空全部 tab 的路由
-    const resolvedTabId = (await getTargetTab(tabId)).id
+    // 与 routeRequest 一致：tabId 为空时也先解析当前默认目标；解析不出目标则报错，绝不退化成清空全部 tab 的路由。
+    // resolveTabInput 不查 tab 是否存活：显式给出数字 tabId / tN 句柄时即使 tab 已关闭也能定向清理其残留路由；
+    // 解析不出显式目标（空值/非法句柄）才回退 getTargetTab 走默认目标或抛 STALE_TAB_HANDLE。
+    const inputResolved = resolveTabInput(state, tabId)
+    const resolvedTabId = inputResolved ?? (await getTargetTab(tabId)).id
     // 只移除作用于本 tab 的路由（含兼容全局路由），不能连带删掉其它 tab/workspace 同名规则
     const inScope = (route: NetworkRoute): boolean =>
       route.tabId === undefined || route.tabId === resolvedTabId
@@ -184,6 +188,14 @@ export function createNetworkDomain({
     return {
       routes: state.network.routes,
     }
+  }
+
+  /**
+   * 供 tabs.onRemoved 同步清理已关闭 tab 的路由：仅做纯内存删除，不发 Fetch.* 也不触发
+   * refreshInterceptors，其它 tab 的路由与拦截状态不受影响，避免死路由残留在 route list。
+   */
+  function removeRoutesForTab(tabId: number): void {
+    state.network.routes = state.network.routes.filter((route) => route.tabId !== tabId)
   }
 
   function listRequests(filters: Record<string, unknown> = {}): Record<string, unknown> {
@@ -226,6 +238,7 @@ export function createNetworkDomain({
     handleEvent: interception.handleEvent,
     routeRequest,
     unrouteRequest,
+    removeRoutesForTab,
     listRoutes,
     listRequests,
     getRequestDetail,

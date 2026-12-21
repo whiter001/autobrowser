@@ -1906,26 +1906,70 @@ suite('live browser smoke test', () => {
     }
   }, 60_000)
 
-  test('find write ambiguity has no side effects, while exact and explicit position act', async () => {
+  test('find write prefers unique exact match and rejects real ambiguity without side effects', async () => {
     await loadSmokePage()
     try {
-      await checkedCommand('eval', {
-        script: `document.body.innerHTML = '<button id="save" onclick="this.dataset.clicks = String(Number(this.dataset.clicks || 0) + 1)">Save</button><button id="copy" onclick="this.dataset.clicks = String(Number(this.dataset.clicks || 0) + 1)">Save copy</button>'; true`,
-      })
+      const clickHandler = 'this.dataset.clicks = String(Number(this.dataset.clicks || 0) + 1)'
+      const setButtons = async (buttons: Array<[string, string]>) => {
+        const html = buttons
+          .map(([id, label]) => `<button id="${id}" onclick="${clickHandler}">${label}</button>`)
+          .join('')
+        await checkedCommand('eval', {
+          script: `document.body.innerHTML = ${JSON.stringify(html)}; true`,
+        })
+      }
       const target = { strategy: 'role', role: 'button', name: 'Save' }
       const readClicks = () =>
-        checkedCommand('eval', {
+        checkedCommand<number[]>('eval', {
           script:
             'Array.from(document.querySelectorAll("button"), node => Number(node.dataset.clicks || 0))',
         })
-      expect((await checkedCommand<{ match: { name: string } }>('find', target)).match.name).toBe(
-        'Save',
-      )
-      const ambiguous = await command('find', { ...target, action: 'click' })
-      expect(ambiguous.ok).toBe(false)
-      expect(ambiguous.error?.code).toBe('AMBIGUOUS_TARGET')
-      expect(ambiguous.error?.suggestedAction).toContain('--exact')
+
+      // 1. 唯一精确匹配：模糊查询命中 Save 与 Save copy 时，click 收窄到唯一的精确匹配 Save
+      await setButtons([
+        ['save', 'Save'],
+        ['copy', 'Save copy'],
+      ])
+      const located = await checkedCommand<{ match: { name: string } }>('find', target)
+      expect(located.match.name).toBe('Save')
+      const narrowed = await checkedCommand<{ match: { name: string } }>('find', {
+        ...target,
+        action: 'click',
+      })
+      expect(narrowed.match.name).toBe('Save')
+      expect(await readClicks()).toEqual([1, 0])
+
+      // 2. 多个精确同名候选仍算歧义：普通与 --exact 的 click 都必须拒绝且零副作用
+      await setButtons([
+        ['save-a', 'Save'],
+        ['save-b', 'Save'],
+      ])
+      const duplicateExact = await command('find', { ...target, action: 'click' })
+      expect(duplicateExact.ok).toBe(false)
+      expect(duplicateExact.error?.code).toBe('AMBIGUOUS_TARGET')
+      expect(duplicateExact.error?.suggestedAction).toContain('--exact')
       expect(await readClicks()).toEqual([0, 0])
+      const duplicateExactFlag = await command('find', { ...target, action: 'click', exact: true })
+      expect(duplicateExactFlag.ok).toBe(false)
+      expect(duplicateExactFlag.error?.code).toBe('AMBIGUOUS_TARGET')
+      expect(await readClicks()).toEqual([0, 0])
+
+      // 3. 没有精确匹配、只有多个包含候选时同样拒绝写入且零副作用
+      await setButtons([
+        ['save-one', 'Save one'],
+        ['save-two', 'Save two'],
+      ])
+      const noExact = await command('find', { ...target, action: 'click' })
+      expect(noExact.ok).toBe(false)
+      expect(noExact.error?.code).toBe('AMBIGUOUS_TARGET')
+      expect(noExact.error?.suggestedAction).toContain('--exact')
+      expect(await readClicks()).toEqual([0, 0])
+
+      // 4. --exact 与显式 position 仍可操作：前者只点精确匹配，后者按 DOM 顺序选 last
+      await setButtons([
+        ['save', 'Save'],
+        ['copy', 'Save copy'],
+      ])
       await checkedCommand('find', { ...target, action: 'click', exact: true })
       expect(await readClicks()).toEqual([1, 0])
       await checkedCommand('find', { ...target, action: 'click', position: 'last' })

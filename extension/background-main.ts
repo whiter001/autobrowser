@@ -260,7 +260,11 @@ const connection = createConnectionRuntime({
   sendDebuggerCommand,
   storageLocalGet,
   storageLocalSet,
-  clearTabRuntimeState: tabSessions.dispose,
+  // network 已在同模块上方定义；闭包只在 tabs.onRemoved 触发时执行，关 tab 时同步清掉它的路由残留
+  clearTabRuntimeState: (tabId: number) => {
+    network.removeRoutesForTab(tabId)
+    tabSessions.dispose(tabId)
+  },
   detachDebugger: tabSessions.detachDebugger,
   handleDebuggerDetach: tabSessions.handleDetach,
   handlePageNavigation: tabSessions.invalidatePage,
