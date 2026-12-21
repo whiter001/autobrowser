@@ -5,6 +5,7 @@
   "description": "Lets the local autobrowser CLI drive this browser.",
   "permissions": [
     "tabs",
+    "activeTab",
     "tabGroups",
     "debugger",
     "management",

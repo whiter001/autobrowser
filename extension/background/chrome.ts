@@ -57,6 +57,26 @@ export function storageLocalSet(items: Record<string, unknown>): Promise<void> {
 }
 
 /**
+ * chrome.storage.session.get 的 Promise 封装：会话级、不落盘的扩展状态（例如用户调用记录）。
+ */
+export function storageSessionGet<T extends Record<string, unknown> = Record<string, unknown>>(
+  key: string,
+): Promise<T> {
+  return runChromeCallback((callback) => {
+    chrome.storage.session.get(key, (items) => callback(items as T))
+  })
+}
+
+/**
+ * chrome.storage.session.set 的 Promise 封装。
+ */
+export function storageSessionSet(items: Record<string, unknown>): Promise<void> {
+  return runChromeVoidCallback((callback) => {
+    chrome.storage.session.set(items, callback)
+  })
+}
+
+/**
  * 无 chrome 环境（如 Node 单测）时安全降级为空结果；其余走 Promise 版 storage API。
  */
 export async function storageLocalGetOrEmpty(key: string): Promise<Record<string, unknown>> {

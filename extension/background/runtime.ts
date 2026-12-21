@@ -6,6 +6,8 @@ import {
   debuggerSendCommand,
   storageLocalGet,
   storageLocalSet,
+  storageSessionGet,
+  storageSessionSet,
   tabsCreate,
   tabsGet,
   tabsQuery,
@@ -13,6 +15,11 @@ import {
   tabsRemove,
   tabsUpdate,
 } from './chrome.js'
+import {
+  ACTION_INVOCATION_STORAGE_KEY,
+  createActionInvocationStore,
+  registerActionInvocationListener,
+} from './action-invocation.js'
 import { createManagedTabFactory } from './managed-tab.js'
 import { createCommandRouter } from './command-router.js'
 import { createConnectionRuntime } from './connection.js'
@@ -75,6 +82,18 @@ import { pickFallbackTab } from '../../src/core/tab-selection.js'
  * 一律通过访问器延迟解析，不在构造阶段调用，避免隐式初始化顺序依赖。
  */
 export function createBackgroundRuntime({ state }: { state: ExtensionState }) {
+  // 「用户在哪个标签页点击过扩展图标」的会话级记录（chrome.storage.session，不落盘）：
+  // 注册 action.onClicked 时写入，video status 与 VIDEO_TAB_NOT_INVOKED 诊断时读取。
+  const actionInvocation = createActionInvocationStore({
+    get: async () =>
+      (await storageSessionGet<Record<string, unknown>>(ACTION_INVOCATION_STORAGE_KEY))[
+        ACTION_INVOCATION_STORAGE_KEY
+      ],
+    set: async (record) => {
+      await storageSessionSet({ [ACTION_INVOCATION_STORAGE_KEY]: record })
+    },
+  })
+
   async function loadTargetTab(tabId: TabInput): Promise<TabWithId | null> {
     const resolvedTabId = resolveTabInput(state, tabId)
 
@@ -319,8 +338,27 @@ export function createBackgroundRuntime({ state }: { state: ExtensionState }) {
         }
       },
       browser: {
+        // tabCapture 的 activeTab 前置条件实测（Chrome for Testing 153，独立探针扩展）：
+        //   目标 tab 已获 activeTab 授予、但当前不是活动标签页时：
+        //     { consumerTabId }              → ERR（not invoked）
+        //     { targetTabId, consumerTabId } → OK
+        //     { targetTabId }                → OK
+        //   host_permissions（含 http://*/* + https://*/*）不能替代 activeTab 授予，
+        //   三种参数形态在未获授予时一律报 not invoked。
+        //
+        // 这里只传 targetTabId（「采集哪个 tab」），不传 consumerTabId：取流的真正使用方是
+        // offscreen 文档（MediaRecorder 在那边跑），不是某个标签页的渲染进程；consumerTabId
+        // 单独使用在目标 tab 非活动时直接报 not invoked，即使与 targetTabId 一起传，也会把流
+        // 限制在目标 tab 的渲染进程内，offscreen 里 getUserMedia 报 "Error starting tab capture"
+        // （CfT 153 实测；回归锁见 test/background-runtime.test.ts 对 options 的断言）。
+        // 不要改用「免手势」的替代：chrome.tabs.captureVisibleTab 要求字面量 <all_urls>
+        // （http://*/* 不满足）且只截窗口可见区域，对后台 tab 无意义；chrome.debugger +
+        // Page.startScreencast 能录但只能录活动标签页（实测活动页 4s 39 帧、后台页 4s 1 帧）
+        // 且无音频，是降级替代而非等价替代。
         getMediaStreamId: async (tabId) =>
-          await chrome.tabCapture.getMediaStreamId({ consumerTabId: tabId }),
+          await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }),
+        // 只读诊断线索：用来给出「最近一次在哪个标签页调用过扩展」，不参与授权判定。
+        readActionInvocation: async () => await actionInvocation.read(),
         ensureOffscreen: async () => {
           if (await chrome.offscreen.hasDocument()) return
           await chrome.offscreen.createDocument({
@@ -517,6 +555,11 @@ export function createBackgroundRuntime({ state }: { state: ExtensionState }) {
     connectionRuntime.registerChromeListeners()
     downloads().registerChromeListeners()
     connectionRuntime.initialize()
+
+    // 用户点击工具栏图标时只做两件事的扩展侧：记录本次调用发生在哪个标签页（写入
+    // storage.session）；activeTab 授予由 Chromium 在真实用户调用时自行完成。处理器不
+    // 开始/停止录制，不产生任何录制副作用（见 action-invocation.ts）。
+    registerActionInvocationListener(chrome.action.onClicked, actionInvocation)
 
     // 新标签记录：target=_blank / window.open 打开的标签会带上 openerTabId，
     // 点击后据此判断"这次点击是不是开了新标签"。记录是有界的，不会无限增长。

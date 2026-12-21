@@ -226,6 +226,9 @@ describe('video offscreen lifecycle and handshake', () => {
         maxDurationMs: 600_000,
         chapterCount: 0,
         showActions: false,
+        // 只读诊断字段：该测试替身没注入调用记录，按无记录返回 null。
+        invokedTabId: null,
+        invokedAt: null,
       })
       const diagnostics = domain.diagnostics()
       expect(diagnostics.lastRecoveryAt).toBeString()

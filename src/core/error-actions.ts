@@ -371,6 +371,19 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     retryable: false,
     action: "Run 'tab attach <tN>' from the current workspace before operating this tab.",
   },
+  /**
+   * Chromium 只在扩展被真实用户调用过的标签页上允许 tabCapture（activeTab 前置条件）。
+   * 单独一个错误码而不是透传 Chromium 原文：用户要做的动作只有一个（在目标标签页点一次
+   * 扩展图标），agent 需要稳定码来识别这种失败并给出该动作，而不是把
+   * "Extension has not been invoked for the current page..." 原样抛给用户。
+   * 该错误在录制开始前抛出（getMediaStreamId 阶段，还没有建立录制会话或开始采集），
+   * 重试只需要用户先点图标，所以 retryable=true，不违反「结果未知绝不自动重放」。
+   */
+  VIDEO_TAB_NOT_INVOKED: {
+    retryable: true,
+    action:
+      "Click the autobrowser toolbar icon on the target tab (the page to record) so Chromium grants the activeTab permission, then retry 'video start'. If the icon is not pinned to the toolbar, open the Extensions (puzzle) menu and click autobrowser there; script injection and chrome.action.openPopup() do not count as a user invocation.",
+  },
   WORKSPACE_IDENTITY_UNAVAILABLE: {
     retryable: false,
     action:

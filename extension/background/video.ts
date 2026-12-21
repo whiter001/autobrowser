@@ -1,5 +1,6 @@
 import { resolveAgentSelector } from '../../src/core/agent-selectors.js'
 import { VIDEO_DEFAULT_MAX_DURATION_MS } from '../../src/core/timeouts.js'
+import { latestActionInvocation, type ActionInvocationRecord } from './action-invocation.js'
 import { createCodedError } from './errors.js'
 import type { ErrorWithCode } from './error-types.js'
 import {
@@ -56,6 +57,11 @@ interface VideoBrowserApi {
   getMediaStreamId: (tabId: number) => Promise<string>
   ensureOffscreen: () => Promise<void>
   sendMessage: (message: Record<string, unknown>) => Promise<VideoMessageResponse>
+  /**
+   * 读取会话级「用户最近在哪个标签页调用过扩展」记录（chrome.storage.session）。
+   * 只用于 video status 的只读诊断字段与 VIDEO_TAB_NOT_INVOKED 的 details；缺省视为无记录。
+   */
+  readActionInvocation?: (() => Promise<ActionInvocationRecord>) | undefined
   /**
    * 直接交付完整结果的回调（旧/测试替身路径）。
    * 生产环境走分段传输，由 addTransferMessageHandler 注册的协议处理器交付。
@@ -118,6 +124,23 @@ interface PendingOrphan {
 }
 
 const MAX_DIAGNOSTIC_EVENTS = 100
+
+/**
+ * Chromium 拒绝 getMediaStreamId 的原文（extensions/browser/permissions 侧）：
+ * "Extension has not been invoked for the current page (see activeTab permission). ..."
+ * 只认这一句：其它 tabCapture 失败（例如 chrome:// 页面）不该被归到「未调用」。
+ */
+const TAB_NOT_INVOKED_PATTERN = /has not been invoked for the current page/i
+
+function readErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message
+  if (typeof error === 'string') return error
+  if (error && typeof error === 'object') {
+    const message = (error as { message?: unknown }).message
+    if (typeof message === 'string') return message
+  }
+  return ''
+}
 
 function toCodedError(error: unknown): ErrorWithCode {
   if (error instanceof VideoTransferError) return createCodedError(error.message, error.code)
@@ -192,6 +215,28 @@ export function createVideoDomain({
     if (!waiter) return
     resultWaiters.delete(tabId)
     waiter.reject(error)
+  }
+
+  /** 读会话级调用记录；读失败按无记录处理，诊断信息不能反过来打断录制流程。 */
+  async function readInvocation(): Promise<ActionInvocationRecord> {
+    if (!browser.readActionInvocation) return { tabs: {} }
+    try {
+      return await browser.readActionInvocation()
+    } catch {
+      return { tabs: {} }
+    }
+  }
+
+  /** video status 的只读诊断字段：用户最近一次在哪个标签页调用过扩展。 */
+  function invocationFields(record: ActionInvocationRecord): {
+    invokedTabId: number | null
+    invokedAt: string | null
+  } {
+    const latest = latestActionInvocation(record)
+    return {
+      invokedTabId: latest ? latest.tabId : null,
+      invokedAt: latest ? latest.invokedAt : null,
+    }
   }
 
   // 旧/测试替身路径：完整结果直接回调；生产环境由分段重组完成后 resolve 等待者。
@@ -520,7 +565,32 @@ export function createVideoDomain({
         'INVALID_COMMAND_ARGS',
       )
     await browser.ensureOffscreen()
-    const streamId = await browser.getMediaStreamId(tab.id)
+    let streamId: string
+    try {
+      streamId = await browser.getMediaStreamId(tab.id)
+    } catch (error) {
+      const rawMessage = readErrorMessage(error)
+      if (!TAB_NOT_INVOKED_PATTERN.test(rawMessage)) throw error
+      // 只有一个原因会走到这里：扩展没在目标标签页被真实用户调用过（activeTab 前置条件），
+      // 而程序化注入 / openPopup 都不算调用。裸抛 Chromium 原文用户无从下手，换成带稳定
+      // 错误码的失败 + 下一步动作（见 src/core/error-actions.ts 的 VIDEO_TAB_NOT_INVOKED）。
+      // 失败点在 sendMessage('autobrowser.video.start') 之前：还没建立录制会话、没开始采集，
+      // 所以这个错误可以安全重试（retryable: true），与「录制开始后结果未知绝不重放」不冲突。
+      const { invokedTabId, invokedAt } = invocationFields(await readInvocation())
+      throw createCodedError(
+        `Chromium refused to capture this tab: the autobrowser extension has not been invoked on it yet (activeTab precondition). Click the autobrowser toolbar icon on the target tab, then retry 'video start'.`,
+        'VIDEO_TAB_NOT_INVOKED',
+        {
+          details: {
+            tabId: tab.id,
+            invokedTabId,
+            invokedAt,
+            // 原始 Chromium 报错留在 details 里供排查，不直接作为用户可见的主错误文案。
+            chromiumMessage: rawMessage,
+          },
+        },
+      )
+    }
     const sessionId = crypto.randomUUID()
     const response = await browser.sendMessage({
       type: 'autobrowser.video.start',
@@ -561,6 +631,8 @@ export function createVideoDomain({
       maxDurationMs: active?.maxDurationMs || null,
       chapterCount: active?.chapters.length || 0,
       showActions: Boolean(active?.callouts),
+      // 只读诊断：用户最近一次在哪个标签页调用过扩展（null 表示本会话内还没有记录）。
+      ...invocationFields(await readInvocation()),
     }
   }
 

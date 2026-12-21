@@ -3,7 +3,7 @@
 ## 诊断与自动 snapshot
 
 - `tracing start` / `tracing stop [output.json]` 记录目标 tab 的 CDP trace，最大 32MiB；超限明确失败，不静默截断。CLI 把 trace 落盘并返回路径，避免大段数据进入模型上下文。
-- `video start` / `video stop [output.webm]` 使用 Chrome tabCapture + offscreen MediaRecorder 录制 WebM，默认最长 10 分钟、文件上限 64MiB。`video chapter <title>` 添加章节，JSON sidecar 在 `video stop` 时输出；`video show-actions` / `video hide-actions` 控制后续动作 callout 和目标高亮。浏览器不支持 tabCapture 时按错误信息诊断，不伪造视频结果。
+- `video start` / `video stop [output.webm]` 使用 Chrome tabCapture + offscreen MediaRecorder 录制 WebM，默认最长 10 分钟、文件上限 64MiB。录制前必须先在目标标签页点击一次 autobrowser 扩展图标（真实用户调用才授予 activeTab；脚本注入与 openPopup 都不算），否则 `video start` 返回 `VIDEO_TAB_NOT_INVOKED`（retryable=true，按 suggestedAction 提示用户点图标后重试）；`video status` 的只读字段 `invokedTabId`/`invokedAt` 显示用户最近一次在哪个标签页调用过扩展。`video chapter <title>` 添加章节，JSON sidecar 在 `video stop` 时输出；`video show-actions` / `video hide-actions` 控制后续动作 callout 和目标高亮。录制时长注意：默认 vp9 + 250ms timeslice 在 Chrome for Testing 153 上首个非空分片约 7.5s 才产出，录得太短（约 8s 以内）就 `video stop` 会得到 `bytes:0`/空 `data` 的空视频（`video stop` 本身仍成功，不是失败）；要拿到有效视频请至少录约 10 秒，不要因为空数据反复重试。浏览器不支持 tabCapture 时按错误信息诊断，不伪造视频结果。
 - `actions [list|clear]` 查看或清理有界动作时间线，包含命令、目标、耗时和错误，但不保存参数值，密码、脚本、cookie 等不会进入日志。
 - `set auto-snapshot on|off` 控制动作后自动 snapshot，默认关闭；只覆盖导航和输入动作，snapshot 失败通过 `snapshotError` 返回，不覆盖原动作结果。开启后会显著增加输出，排查完应关闭。
 - `set focus on|off` 只对目标 tab 设置 CDP 焦点仿真，可在隐藏标签页测量依赖可见性或动画的弹窗；不会激活标签页，测量后应关闭。

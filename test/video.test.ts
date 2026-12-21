@@ -1,8 +1,15 @@
 import { describe, expect, test } from 'bun:test'
+import type { ActionInvocationRecord } from '../extension/background/action-invocation.js'
 import { createVideoDomain } from '../extension/background/video.js'
 import { stub, stubTab } from './test-doubles.js'
 
-function createVideoHarness(bytes = 4) {
+function createVideoHarness(
+  bytes = 4,
+  options: {
+    getMediaStreamId?: (tabId: number) => Promise<string>
+    actionInvocation?: ActionInvocationRecord
+  } = {},
+) {
   const messages: Array<Record<string, unknown>> = []
   const expressions: Array<{ source: string; options: unknown }> = []
   let resultListener:
@@ -17,7 +24,10 @@ function createVideoHarness(bytes = 4) {
       },
     ),
     browser: {
-      getMediaStreamId: async () => 'stream-id',
+      getMediaStreamId: options.getMediaStreamId ?? (async () => 'stream-id'),
+      ...(options.actionInvocation
+        ? { readActionInvocation: async () => options.actionInvocation! }
+        : {}),
       ensureOffscreen: async () => {},
       sendMessage: async (message) => {
         messages.push(message)
@@ -87,5 +97,68 @@ describe('video recording domain', () => {
     await Bun.sleep(15)
     expect(await domain.status(1)).toMatchObject({ recording: false })
     expect(await domain.stop(1)).toMatchObject({ recording: false, data: 'VklERU8=' })
+  })
+
+  test('maps the Chromium "not invoked" rejection to VIDEO_TAB_NOT_INVOKED without starting a recording', async () => {
+    const chromiumMessage =
+      'Extension has not been invoked for the current page (see activeTab permission). Chrome pages cannot be captured.'
+    const { domain, messages } = createVideoHarness(4, {
+      getMediaStreamId: async () => {
+        throw new Error(chromiumMessage)
+      },
+      actionInvocation: { tabs: { '2': '2026-12-22T10:00:00.000Z' } },
+    })
+    const rejection = await domain.start(1).then(
+      () => null,
+      (error: unknown) => error as Record<string, unknown>,
+    )
+    expect(rejection).not.toBeNull()
+    expect(rejection?.code).toBe('VIDEO_TAB_NOT_INVOKED')
+    // 主文案是面向用户的下一步提示，不是 Chromium 原文；原文留在 details 里供排查。
+    expect(String(rejection?.message)).not.toBe(chromiumMessage)
+    expect(String(rejection?.message)).toContain('toolbar icon')
+    expect(rejection?.details).toEqual({
+      tabId: 1,
+      invokedTabId: 2,
+      invokedAt: '2026-12-22T10:00:00.000Z',
+      chromiumMessage,
+    })
+    // 失败点在录制开始之前：没有向 offscreen 发送 video.start，也没有留下活动录制。
+    expect(messages).toEqual([])
+    expect(await domain.status(1)).toMatchObject({ recording: false })
+  })
+
+  test('passes through other tabCapture failures unchanged', async () => {
+    const { domain } = createVideoHarness(4, {
+      getMediaStreamId: async () => {
+        throw new Error('Chrome pages cannot be captured.')
+      },
+    })
+    const rejection = await domain.start(1).then(
+      () => null,
+      (error: unknown) => error as Record<string, unknown>,
+    )
+    expect(rejection).not.toBeNull()
+    expect(rejection?.code).toBeUndefined()
+    expect(String(rejection?.message)).toBe('Chrome pages cannot be captured.')
+  })
+
+  test('status reports the read-only invokedTabId/invokedAt diagnostics', async () => {
+    const empty = createVideoHarness()
+    expect(await empty.domain.status(1)).toMatchObject({
+      invokedTabId: null,
+      invokedAt: null,
+    })
+
+    const recorded = createVideoHarness(4, {
+      actionInvocation: {
+        tabs: { '2': '2026-12-22T10:00:00.000Z', '5': '2026-12-22T10:05:00.000Z' },
+      },
+    })
+    expect(await recorded.domain.status(1)).toMatchObject({
+      recording: false,
+      invokedTabId: 5,
+      invokedAt: '2026-12-22T10:05:00.000Z',
+    })
   })
 })

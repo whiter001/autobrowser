@@ -238,6 +238,12 @@ export function createOffscreenRecorder(
         session.bytes += event.data.size
       }
     }
+    // 诊断备注（Chrome for Testing 153 实测，不改行为）：上面选出的默认 codec 是
+    // video/webm;codecs=vp9，配合这里的 250ms timeslice 时首个非空 ondataavailable 分片
+    // 要到 ~7.5s 才出现；录制不足约 8s 就 stop，chunks 总量为 0，video stop 会返回
+    // bytes:0 / 空 data（命令本身成功，不是失败）。要改 codec 偏好或 timeslice 属用户可见
+    // 行为变更，需要单独授权；当前只在文档里提示「需要有效视频至少录约 10 秒」。
+    // （对照：vp8 + timeslice、vp9 不带 timeslice 都会立刻产出数据。）
     try {
       recorder.start(250)
     } catch (error) {

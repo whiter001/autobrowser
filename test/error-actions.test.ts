@@ -49,6 +49,18 @@ describe('error action table', () => {
     expect(describeErrorCode('DOWNLOAD_FILE_ERROR')?.action).toContain('exists')
   })
 
+  test('registers VIDEO_TAB_NOT_INVOKED as retryable with a click-the-extension-icon next step', () => {
+    // 该错误在录制开始前抛出：用户点一次扩展图标后重试即可，所以 retryable=true；
+    // 文案必须给出「在目标标签页点击扩展图标」这个唯一可行动作，而不是透传 Chromium 原文。
+    const entry = describeErrorCode('VIDEO_TAB_NOT_INVOKED')
+    expect(entry).not.toBeNull()
+    expect(entry?.retryable).toBe(true)
+    expect(entry?.action).toContain('toolbar icon')
+    expect(entry?.action).toContain('activeTab')
+    expect(entry?.action).toContain('retry')
+    expect(ERROR_ACTIONS.VIDEO_TAB_NOT_INVOKED).toBeDefined()
+  })
+
   test('keeps COMMAND_TIMEOUT as a non-retryable legacy alias aligned with COMMAND_DEADLINE_EXCEEDED', () => {
     const legacy = describeErrorCode('COMMAND_TIMEOUT')
     const deadline = describeErrorCode('COMMAND_DEADLINE_EXCEEDED')

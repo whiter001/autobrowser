@@ -789,10 +789,17 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
       'start [--max-duration-ms <n>]（默认 10 分钟，最长 1 小时）；stop [output.webm]（最大 64MiB）。',
       'chapter <title> [--description <text>] [--duration <ms>] 会在 stop 时写出 JSON 附属文件。',
       'show-actions [--duration <ms>] [--position <css>] [--highlight-style <outline>]；hide-actions 会关闭操作标注。',
+      'Chromium 只允许在用户真实调用过扩展的标签页上录制：先在目标标签页点击一次 autobrowser 扩展图标，否则 start 报 VIDEO_TAB_NOT_INVOKED。',
     ],
   ],
-  'video.start': ['开始录制目标标签页。', 'autobrowser video start [--max-duration-ms <n>]'],
-  'video.status': ['报告当前录制状态。', 'autobrowser video status'],
+  'video.start': [
+    '开始录制目标标签页；需先在目标标签页点击一次扩展图标（授予 activeTab），否则报 VIDEO_TAB_NOT_INVOKED。',
+    'autobrowser video start [--max-duration-ms <n>]',
+  ],
+  'video.status': [
+    '报告当前录制状态，并附带只读诊断 invokedTabId/invokedAt（用户最近一次在哪个标签页调用过扩展）。',
+    'autobrowser video status',
+  ],
   'video.stop': ['停止录制并把视频写入文件。', 'autobrowser video stop [output.webm]'],
   'video.chapter': [
     '为录制添加章节标记。',

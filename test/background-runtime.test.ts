@@ -1,4 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import {
+  ACTION_INVOCATION_STORAGE_KEY,
+  normalizeActionInvocation,
+} from '../extension/background/action-invocation.js'
 import { createBackgroundRuntime } from '../extension/background/runtime.js'
 import { createExtensionState } from '../extension/background/state.js'
 
@@ -33,6 +37,7 @@ function defineGlobal(name: string, value: unknown): void {
  * tabs/storage 回调；不模拟真实浏览器行为，只记录哪些回调被注册。
  */
 function createChromeStub() {
+  const sentMessages: unknown[] = []
   const runtime = {
     id: 'test-extension',
     lastError: undefined,
@@ -43,7 +48,10 @@ function createChromeStub() {
     onInstalled: createEvent(),
     onStartup: createEvent(),
     onMessage: createEvent(),
-    sendMessage: async () => ({ ok: true }),
+    sendMessage: async (message: unknown) => {
+      sentMessages.push(message)
+      return { ok: true }
+    },
   }
   const storageLocalGet = (keys: unknown, callback?: (items: Record<string, unknown>) => void) => {
     const result = Array.isArray(keys)
@@ -57,8 +65,42 @@ function createChromeStub() {
     }
     return Promise.resolve(result)
   }
+  // 会话级存储用内存表模拟：action.onClicked 记录与 video status 诊断都读写这里。
+  const sessionStore: Record<string, unknown> = {}
+  const storageSessionGet = (
+    keys: unknown,
+    callback?: (items: Record<string, unknown>) => void,
+  ) => {
+    const result = Array.isArray(keys)
+      ? Object.fromEntries(keys.map((key) => [String(key), sessionStore[String(key)]]))
+      : typeof keys === 'string'
+        ? { [keys]: sessionStore[keys] }
+        : { ...sessionStore }
+    if (typeof callback === 'function') {
+      callback(result)
+      return undefined
+    }
+    return Promise.resolve(result)
+  }
+  const actionClicked = createEvent()
+  // tabs.get 的替身数据源：需要真实走 getTargetTab 的用例（如 video start 取流参数）自行登记 tab。
+  const tabsById = new Map<number, unknown>()
+  // 记录 tabCapture.getMediaStreamId 收到的 options，用于断言取流参数形态。
+  const getMediaStreamIdOptions: Array<Record<string, unknown>> = []
   return {
     runtime,
+    sentMessages,
+    tabsById,
+    getMediaStreamIdOptions,
+    tabCapture: {
+      getMediaStreamId: async (options: Record<string, unknown> = {}) => {
+        getMediaStreamIdOptions.push(options)
+        return 'stream-id'
+      },
+    },
+    action: {
+      onClicked: actionClicked,
+    },
     storage: {
       local: {
         get: storageLocalGet,
@@ -70,14 +112,25 @@ function createChromeStub() {
           return Promise.resolve(items)
         },
       },
+      session: {
+        get: storageSessionGet,
+        set: (items: Record<string, unknown>, callback?: () => void) => {
+          Object.assign(sessionStore, items)
+          if (typeof callback === 'function') {
+            callback()
+            return undefined
+          }
+          return Promise.resolve()
+        },
+      },
       onChanged: createEvent(),
     },
     tabs: {
       query: (_queryInfo: unknown, callback: (tabs: unknown[]) => void) => {
         callback([])
       },
-      get: (_tabId: number, callback: (tab: undefined) => void) => {
-        callback(undefined)
+      get: (tabId: number, callback: (tab: unknown) => void) => {
+        callback(tabsById.get(tabId))
       },
       create: (_props: unknown, callback: (tab: undefined) => void) => {
         callback(undefined)
@@ -140,8 +193,10 @@ afterEach(() => {
   defineGlobal('chrome', originalChrome)
 })
 
-function installChromeStub(): void {
-  defineGlobal('chrome', createChromeStub())
+function installChromeStub(): ReturnType<typeof createChromeStub> {
+  const stub = createChromeStub()
+  defineGlobal('chrome', stub)
+  return stub
 }
 
 describe('background runtime lazy domain construction', () => {
@@ -201,5 +256,85 @@ describe('background runtime lazy domain construction', () => {
       'commandRouter',
       'connection',
     ])
+  })
+
+  test('action.onClicked 只把调用记录进 storage.session（按 tabId 精确），不触发任何录制副作用', async () => {
+    const stub = installChromeStub()
+    const state = createExtensionState(57978)
+    const runtime = createBackgroundRuntime({ state })
+    runtime.activateStartup()
+    await Promise.resolve()
+
+    const listeners = stub.action.onClicked.listeners
+    expect(listeners.length).toBe(1)
+    const onClicked = listeners[0] as (tab: { id?: number }) => void
+
+    onClicked({ id: 42 })
+    await Bun.sleep(0)
+    const afterFirst = normalizeActionInvocation(
+      (
+        (await chrome.storage.session.get(ACTION_INVOCATION_STORAGE_KEY)) as Record<string, unknown>
+      )[ACTION_INVOCATION_STORAGE_KEY],
+    )
+    expect(Object.keys(afterFirst.tabs)).toEqual(['42'])
+
+    // 在另一个标签页点图标：只新增 43 的记录，42 的原记录保持不变（不会被覆盖/抹掉）。
+    onClicked({ id: 43 })
+    await Bun.sleep(0)
+    const afterSecond = normalizeActionInvocation(
+      (
+        (await chrome.storage.session.get(ACTION_INVOCATION_STORAGE_KEY)) as Record<string, unknown>
+      )[ACTION_INVOCATION_STORAGE_KEY],
+    )
+    expect(Object.keys(afterSecond.tabs).sort()).toEqual(['42', '43'])
+    expect(afterSecond.tabs['42']).toBe(afterFirst.tabs['42'])
+
+    // 非法 tabId 不写记录（不会把 undefined/0 变成一条记录）。
+    onClicked({})
+    await Bun.sleep(0)
+    const afterInvalid = normalizeActionInvocation(
+      (
+        (await chrome.storage.session.get(ACTION_INVOCATION_STORAGE_KEY)) as Record<string, unknown>
+      )[ACTION_INVOCATION_STORAGE_KEY],
+    )
+    expect(Object.keys(afterInvalid.tabs).sort()).toEqual(['42', '43'])
+
+    // 处理器职责边界：不开始/停止录制，也不向 offscreen 发送任何 video 消息。
+    expect(
+      stub.sentMessages.some(
+        (message) =>
+          typeof message === 'object' &&
+          message !== null &&
+          String((message as { type?: unknown }).type || '').startsWith('autobrowser.video'),
+      ),
+    ).toBe(false)
+  })
+
+  test('video start 取流只传 targetTabId，不传 consumerTabId（行为级回归锁）', async () => {
+    // 回归背景（CfT 153 实测）：consumerTabId 的语义是「消费流的 tab」，会把流限制在该 tab 的
+    // 渲染进程内，offscreen 文档拿同一个 streamId 调 getUserMedia 会报 "Error starting tab capture"；
+    // 目标 tab 非活动时单独传 consumerTabId 还会直接报 not invoked。取流必须用 targetTabId。
+    const stub = installChromeStub()
+    const state = createExtensionState(57978)
+    const runtime = createBackgroundRuntime({ state })
+    runtime.activateStartup()
+    await Promise.resolve()
+    stub.tabsById.set(42, { id: 42, url: 'https://example.com/' })
+
+    const video = runtime.domains.video()
+    try {
+      const started = await video.start(42)
+      expect(started).toMatchObject({ recording: true })
+      expect(stub.getMediaStreamIdOptions.length).toBe(1)
+      const options = stub.getMediaStreamIdOptions[0]!
+      // 采集目标是目标 tab。
+      expect(options.targetTabId).toBe(42)
+      // 本次修复的实质：consumerTabId 不能出现（用「不存在该键」而非「恰好只有一个键」断言，
+      // 以后 Chromium 新增可选参数时不会误报）。
+      expect(options).not.toHaveProperty('consumerTabId')
+    } finally {
+      // 清掉 start 留下的活动录制与计时器，避免挂起的 10 分钟 timer。
+      video.handleTabRemoved(42)
+    }
   })
 })
