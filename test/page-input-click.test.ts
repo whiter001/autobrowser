@@ -330,7 +330,8 @@ describe('page input click CDP-first priority', () => {
       selectOpen: true,
     })
     expect(openedLate.trace).toEqual([])
-  })
+    // 两次 click 各自等满真实 500ms 点击后导航观察窗：环境/负载依赖型慢用例，显式给 30s 预算。
+  }, 30_000)
 
   test('keeps the plain DOM fallback result for non-Ant-Select targets', async () => {
     const cdpError = new Error('input timed out') as Error & { code: string }

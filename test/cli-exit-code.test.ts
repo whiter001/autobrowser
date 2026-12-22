@@ -89,7 +89,8 @@ describe('CLI response exit codes', () => {
           server.stop(true)
           await rm(homeDir, { recursive: true, force: true })
         }
-      })
+        // 进程级慢用例：真实启动 CLI 子进程并起本地 serve，显式给 30s 预算。
+      }, 30_000)
     }
   }
 

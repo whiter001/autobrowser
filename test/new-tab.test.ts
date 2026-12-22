@@ -266,7 +266,8 @@ describe('显式跟随时对新标签的有界等待', () => {
     expect(result).not.toHaveProperty('newTabHandle')
     expect(elapsed).toBeGreaterThanOrEqual(NEW_TAB_FOLLOW_WAIT_MS - 100)
     expect(elapsed).toBeLessThan(NEW_TAB_FOLLOW_WAIT_MS + 2000)
-  })
+    // 真实等满 1s 新标签跟随窗口：等待真实计时器窗口的慢用例，显式给 30s 预算。
+  }, 30_000)
 
   test('等待期间被取消时立即中断', async () => {
     const harness = createClickHarness({ newTabId: 7, newTabDelayMs: 5000 })

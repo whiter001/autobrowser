@@ -204,7 +204,8 @@ describe('media domain completeness', () => {
     expect(result.media[0]?.suggestedAction).toContain('network har start')
     expect(result.media[0]?.suggestedAction).toContain('--include-urls')
     expect(result.media[0]?.suggestedAction).toContain('master m3u8')
-  })
+    // 真实等满 1s 媒体源观察窗：等待真实计时器窗口的慢用例，显式给 30s 预算。
+  }, 30_000)
 
   test('a blocked probe still points at the fresh HAR recovery path', async () => {
     const { domain } = createHarness({

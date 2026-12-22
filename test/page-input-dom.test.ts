@@ -317,7 +317,8 @@ describe('optional input read-back', () => {
       readBack: { expectedValue: 'new', observedValue: 'old', matched: false },
     })
     expect(getReads()).toBeGreaterThan(1)
-  })
+    // 读回超时按真实 500ms 计时器等待并叠加键盘回退重试：环境/负载依赖型慢用例，显式给 30s 预算。
+  }, 30_000)
 
   test('fill confirms a stable controlled input value', async () => {
     const { pageInput } = controlledInput('type')

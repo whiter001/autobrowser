@@ -7,6 +7,8 @@ import type { CommandContext } from '../src/cli/commands/types.js'
 import { cliErrorPayload } from './command-line-test-utils.js'
 import { stub } from './test-doubles.js'
 
+// 这些用例经 runCli 真实启动 CLI 子进程：进程级/环境依赖型慢用例，
+// 逐条显式给 30s 预算，避免负载下被默认 5s 误杀。
 // Run real CLI processes so ambient targets, response exit codes and multi-request output
 // are tested without replacing process-global streams in other CLI suites.
 async function runCli(argv: string[], replies: unknown[]) {
@@ -108,7 +110,7 @@ describe('CLI navigation and media readiness', () => {
             },
           },
         ])
-      })
+      }, 30_000)
     }
   }
 
@@ -131,7 +133,7 @@ describe('CLI navigation and media readiness', () => {
             result: { url: 'https://example.com/final' },
             error: { code: 'WAIT_NOT_CONFIRMED' },
           })
-        })
+        }, 30_000)
       }
     }
     test(`${command} preserves successful navigation in a failed wait response`, async () => {
@@ -150,7 +152,7 @@ describe('CLI navigation and media readiness', () => {
       expect(result.exitCode).toBe(1)
       expect(JSON.parse(result.stdout)).toEqual(reply)
       expect(result.requests).toHaveLength(1)
-    })
+    }, 30_000)
   }
 
   for (const command of [
@@ -168,7 +170,7 @@ describe('CLI navigation and media readiness', () => {
         expect(result.exitCode).toBe(1)
         expect(cliErrorPayload(result.stdout).error.message).toContain('duplicate')
         expect(result.requests).toHaveLength(0)
-      })
+      }, 30_000)
     }
   }
 
@@ -188,7 +190,7 @@ describe('CLI navigation and media readiness', () => {
       ...missingFrame,
       result: { tab: created.result.tab },
     })
-  })
+  }, 30_000)
 
   for (const status of [{}, { captureId: null }, { captureId: 'other' }]) {
     test(`guarded HAR stop refuses old/mismatched status: ${JSON.stringify(status)}`, async () => {
@@ -201,7 +203,7 @@ describe('CLI navigation and media readiness', () => {
         { command: 'network', args: { action: 'har', subaction: 'status', tabId: 't3' } },
       ])
       expect(cliErrorPayload(result.stdout).error.message).toContain('stop was not sent')
-    })
+    }, 30_000)
   }
 
   for (const captureId of [undefined, 'changed']) {
@@ -222,7 +224,7 @@ describe('CLI navigation and media readiness', () => {
         },
       ])
       expect(cliErrorPayload(result.stdout).error.message).toContain('network har recover')
-    })
+    }, 30_000)
   }
 
   test('old extension include-urls failure explains that capture may be stopped and recoverable', async () => {
@@ -236,7 +238,7 @@ describe('CLI navigation and media readiness', () => {
     const error = cliErrorPayload(result.stdout).error
     expect(error.message).toContain('capture may already be stopped')
     expect(error.message).toContain('network har recover')
-  })
+  }, 30_000)
 
   test('tab new binds new handle and preserves tab on wait failure', async () => {
     const result = await runCli(
@@ -276,7 +278,7 @@ describe('CLI navigation and media readiness', () => {
     // 失败路径不刷新摘要，保留创建时的 tab
     expect(output.result.tab).toEqual(created.result.tab)
     expect(output.error).toEqual(failure.error)
-  })
+  }, 30_000)
 
   test('tab new refreshes the created tab and meta after a successful wait', async () => {
     const result = await runCli(
@@ -307,7 +309,7 @@ describe('CLI navigation and media readiness', () => {
     expect(output.ok).toBe(true)
     expect(output.result.tab).toEqual(listed.result.tabs[0])
     expect(output.result.meta).toEqual(waitMeta)
-  })
+  }, 30_000)
 
   test('tab new url condition uses the new handle', async () => {
     const result = await runCli(
@@ -320,7 +322,7 @@ describe('CLI navigation and media readiness', () => {
     })
     expect(result.exitCode).toBe(0)
     expect(JSON.parse(result.stdout).result.tab).toEqual(listed.result.tabs[0])
-  })
+  }, 30_000)
 
   test('tab new missing handle fails without waiting on an ambient tab', async () => {
     const result = await runCli(
@@ -330,14 +332,14 @@ describe('CLI navigation and media readiness', () => {
     expect(result.exitCode).toBe(1)
     expect(result.requests).toHaveLength(1)
     expect(JSON.parse(result.stdout).result.tab.url).toBe('about:blank')
-  })
+  }, 30_000)
 
   test('failed creation never issues a wait', async () => {
     const result = await runCli(['tab', 'new', '--wait-for', 'selector', 'article'], [failure])
     expect(result.requests).toHaveLength(1)
     expect(result.exitCode).toBe(1)
     expect(JSON.parse(result.stdout)).toEqual(failure)
-  })
+  }, 30_000)
 
   test('a thrown wait transport error retains the created handle in the final failure', async () => {
     const output: unknown[] = []
@@ -368,7 +370,7 @@ describe('CLI navigation and media readiness', () => {
     const result = await runCli(['tab', 'new', 'https://example.com'], [created])
     expect(result.stdout).toBe(`${JSON.stringify(created)}\n`)
     expect(result.requests).toHaveLength(1)
-  })
+  }, 30_000)
 
   test('goto fallback also honors the wait on the new handle and final failure', async () => {
     const result = await runCli(
@@ -379,7 +381,7 @@ describe('CLI navigation and media readiness', () => {
     expect(result.requests[2]?.args.tabId).toBe('t7')
     expect(result.exitCode).toBe(1)
     expect(JSON.parse(result.stdout).result.tab.handle).toBe('t7')
-  })
+  }, 30_000)
 
   for (const ok of [true, false]) {
     test(`media wait and collection use one target-bound request: ${ok}`, async () => {
@@ -427,7 +429,7 @@ describe('CLI navigation and media readiness', () => {
         },
       ])
       expect(JSON.parse(result.stdout)).toEqual(reply)
-    })
+    }, 30_000)
   }
 
   for (const [extra, result] of [
@@ -442,7 +444,7 @@ describe('CLI navigation and media readiness', () => {
       expect(reply.exitCode).toBe(1)
       expect(cliErrorPayload(reply.stdout).error.message).toContain('did not confirm')
       expect(reply.requests).toHaveLength(1)
-    })
+    }, 30_000)
   }
 
   for (const argv of [
@@ -458,6 +460,6 @@ describe('CLI navigation and media readiness', () => {
       const result = await runCli(argv, [])
       expect(result.exitCode).toBe(1)
       expect(result.requests).toHaveLength(0)
-    })
+    }, 30_000)
   }
 })
