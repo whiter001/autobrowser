@@ -39,6 +39,7 @@ import { recordAction, recordCommandFailure } from './records.js'
 import {
   buildCommandRunScope,
   createCommandResultContext,
+  createPreEnqueueDeadlineGuard,
   resolveCommandDeadline,
 } from './execution-context.js'
 import {
@@ -201,6 +202,16 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     context?.throwIfCancelled()
     // deadline 只在入口解析一次，队列/子步骤/操作上下文全部消费同一个值
     const deadline = resolveCommandDeadline(request, context)
+    // 入队前的目标解析/守卫不在 FIFO 里，队列计时器与 cancel 都看不到它；
+    // 同一命令级 deadline（并联动父命令取消信号）在这里先约束这一段，到期/取消后不再入队。
+    const commandId = request?.id || crypto.randomUUID()
+    const preEnqueueDeadline = createPreEnqueueDeadlineGuard({
+      commandId,
+      command,
+      deadlineAt: deadline.deadlineAt,
+      deadlineSource: deadline.deadlineSource,
+      signal: context?.signal,
+    })
     const workspace = readStringArg(args, 'workspace').trim() || null
     const autoAttachDisabled = args.autoAttach === false
     args = applyBatchStepOverrides(command, args, workspace, autoAttachDisabled)
@@ -240,45 +251,60 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
       return resolvedTabId
     }
 
+    // 每次等待 I/O 后复核：到期/被父命令取消后不再启动下一步守卫，也不入队
+    const assertPreEnqueueAllowed = (): void => {
+      preEnqueueDeadline.throwIfExpired()
+      context?.throwIfCancelled()
+    }
+
     try {
-      // args 已经过 applyBatchStepOverrides；提前算出 batch 队列 key，入队前失败也能记到正确 key
-      if (command === 'batch') batchQueueKey = resolveBatchQueueKey(state, args, explicitTabTarget)
-      // 扩展侧只保留防御性参数/上限校验；deadline 不在这里按参数重算（relay 是唯一权威）
-      validateCommandArgs(command, args)
+      await preEnqueueDeadline.run(async () => {
+        assertPreEnqueueAllowed()
+        // args 已经过 applyBatchStepOverrides；提前算出 batch 队列 key，入队前失败也能记到正确 key
+        if (command === 'batch')
+          batchQueueKey = resolveBatchQueueKey(state, args, explicitTabTarget)
+        // 扩展侧只保留防御性参数/上限校验；deadline 不在这里按参数重算（relay 是唯一权威）
+        validateCommandArgs(command, args)
 
-      if (workspace) {
-        // global / target / 排除 action（如 window new）均由 CommandDescriptor 统一派生
-        if (isWorkspaceTargetCommand(command, action, tabTargetable)) {
-          pinnedTabId = await resolveWorkspaceTargetTabId({
-            workspaceManager,
-            command,
-            workspace,
-            args,
-            explicitTabTarget,
-            url,
-            trackAutoAttachment,
-          })
+        if (workspace) {
+          // global / target / 排除 action（如 window new）均由 CommandDescriptor 统一派生
+          if (isWorkspaceTargetCommand(command, action, tabTargetable)) {
+            pinnedTabId = await resolveWorkspaceTargetTabId({
+              workspaceManager,
+              command,
+              workspace,
+              args,
+              explicitTabTarget,
+              url,
+              trackAutoAttachment,
+              assertBeforeCreate: assertPreEnqueueAllowed,
+            })
+          }
+        } else {
+          pinnedTabId =
+            controlCommand || networkControl
+              ? null
+              : await pinCommandTargetTabId(state, getTargetTab, command, action, explicitTabTarget)
         }
-      } else {
-        pinnedTabId =
-          controlCommand || networkControl
-            ? null
-            : await pinCommandTargetTabId(state, getTargetTab, command, action, explicitTabTarget)
-      }
-      tabId = typeof pinnedTabId === 'number' ? pinnedTabId : explicitTabTarget
-      queryTargetTabId = workspace
-        ? (pinnedTabId ?? legacyQueryTargetTabId)
-        : legacyQueryTargetTabId
+        assertPreEnqueueAllowed()
+        tabId = typeof pinnedTabId === 'number' ? pinnedTabId : explicitTabTarget
+        queryTargetTabId = workspace
+          ? (pinnedTabId ?? legacyQueryTargetTabId)
+          : legacyQueryTargetTabId
 
-      // 先做可能有 I/O 的对话框检查，再跑独占守卫并紧邻同步计数，消除 guard 通过后被 run 插队而漏计数的窗口
-      await commandGuards.assertNoOpenDialog(command, tabId)
-      await commandGuards.assertNoActivePageScript(
-        command,
-        action,
-        args,
-        typeof pinnedTabId === 'number' ? pinnedTabId : tabId,
-        { tabTargetable, networkControl, workspace },
-      )
+        // 先做可能有 I/O 的对话框检查，再跑独占守卫并紧邻同步计数，消除 guard 通过后被 run 插队而漏计数的窗口
+        await commandGuards.assertNoOpenDialog(command, tabId)
+        assertPreEnqueueAllowed()
+        await commandGuards.assertNoActivePageScript(
+          command,
+          action,
+          args,
+          typeof pinnedTabId === 'number' ? pinnedTabId : tabId,
+          { tabTargetable, networkControl, workspace },
+        )
+        // 真正 enqueue 前的最后边界：命中已取消/已到期就不入队
+        assertPreEnqueueAllowed()
+      })
     } catch (error) {
       // 入队前的失败不会进 FIFO，必须单独留痕，否则 diagnose 查不到这条命令。
       recordCommandFailure({
@@ -437,6 +463,8 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
             },
             {
               ...request,
+              // 入口已生成兜底 commandId：队列项 id 必须与入队前 deadline 错误 details.commandId 一致
+              id: commandId,
               // 父命令取消/超时时联动取消仍在排队或运行中的内部步骤
               ...(options.context ? { parentSignal: options.context.signal } : {}),
               // 只记录命令名和所属 workspace，命令参数可能含 URL/脚本/selector，不能进入历史

@@ -111,6 +111,57 @@ describe('command queue', () => {
     )
   })
 
+  test('cancelled history entries carry COMMAND_CANCELLED while deadline keeps its own code', async () => {
+    const queue = createCommandQueue()
+    const gate = createDeferred()
+    let runningStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      runningStarted = resolve
+    })
+    const running = queue.enqueue(
+      'tab:1',
+      async () => {
+        runningStarted()
+        await gate.promise
+        return 'late'
+      },
+      { id: 'cancel-running' },
+    )
+    await started
+    const queued = queue.enqueue('tab:1', async () => 'never', { id: 'cancel-queued' })
+
+    expect(queue.cancel('cancel-queued')).toBe(true)
+    expect(queue.cancel('cancel-running')).toBe(true)
+    await expect(queued).rejects.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    await expect(running).rejects.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    for (const id of ['cancel-queued', 'cancel-running']) {
+      const entry = queue.list().find((candidate) => candidate.id === id)
+      expect(entry).toMatchObject({
+        state: 'cancelled',
+        errorCode: 'COMMAND_CANCELLED',
+      })
+    }
+
+    // deadline 路径的稳定错误码不因取消项补 errorCode 而改变
+    const expired = queue.enqueue('tab:2', async () => 'never', {
+      id: 'deadline-entry',
+      deadlineAt: new Date(Date.now() - 1).toISOString(),
+      deadlineSource: 'relay',
+    })
+    await expect(expired).rejects.toMatchObject({ code: 'COMMAND_DEADLINE_EXCEEDED' })
+    expect(queue.list().find((candidate) => candidate.id === 'deadline-entry')).toMatchObject({
+      state: 'failed',
+      errorCode: 'COMMAND_DEADLINE_EXCEEDED',
+    })
+    gate.resolve()
+    // 取消后底层任务迟到结束会把历史改写成 completed_late/failed_late；改写必须沿用取消的错误码，
+    // 否则真实环境里「取消一条正在跑的命令」在 diagnose 里又退回只有文本没有分类
+    await Bun.sleep(5)
+    expect(queue.list().find((candidate) => candidate.id === 'cancel-running')).toMatchObject({
+      errorCode: 'COMMAND_CANCELLED',
+    })
+  })
+
   test('deadline settles a running task to failed and aborts its context', async () => {
     const queue = createCommandQueue()
     let context!: Parameters<Parameters<typeof queue.enqueue>[1]>[0]

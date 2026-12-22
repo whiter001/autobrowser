@@ -1,9 +1,13 @@
 import { isRecord } from '../../../src/core/record.js'
 import { commandAutoSnapshots } from '../../../src/core/commands/schema.js'
-import type { CommandDeadlineSource } from '../../../src/core/command-deadline.js'
+import {
+  createCommandDeadlineError,
+  type CommandDeadlineSource,
+} from '../../../src/core/command-deadline.js'
 import { DEFAULT_REQUEST_TIMEOUT_MS } from '../../../src/core/timeouts.js'
 import { resolveEffectiveFrameSelector } from '../targeting.js'
 import { createCommandMetaBuilder } from '../command-meta.js'
+import { createCancellationError } from '../operation-context.js'
 import { indexResultElementRefs } from './targets.js'
 import type { CommandExecutionContext } from '../command-queue.js'
 import type { PageObserveDomain } from '../command-domains.js'
@@ -40,6 +44,87 @@ export function resolveCommandDeadline(
   return {
     deadlineAt: new Date(Date.now() + DEFAULT_REQUEST_TIMEOUT_MS).toISOString(),
     deadlineSource: 'local-fallback',
+  }
+}
+
+export interface PreEnqueueDeadlineGuard {
+  /** 入队前阶段是否已越过命令级 deadline */
+  expired(): boolean
+  /** 已到期则抛出与队列结算同形状的 COMMAND_DEADLINE_EXCEEDED */
+  throwIfExpired(): void
+  run<T>(work: () => Promise<T>): Promise<T>
+}
+
+/**
+ * 入队前阶段（目标解析、守卫）的命令级 deadline / 父取消守卫。
+ *
+ * 这一段不在 FIFO 里，队列计时器与 expireDeadline/cancel 都看不到它：如果只靠
+ * 入队后结算，挂起的 Chrome/存储 I/O 会让命令既不进历史也永远不 settle，且 relay
+ * 已超时后仍可能继续建 tab/attach。这里用同一命令级 deadline 直接约束这段异步工作，
+ * 到点或被父命令取消时立即拒绝（调用方据此不入队），底层迟到结果被丢弃。
+ */
+export function createPreEnqueueDeadlineGuard(input: {
+  commandId: string
+  command?: string | undefined
+  deadlineAt: string
+  deadlineSource: CommandDeadlineSource
+  /** 父命令 context 的取消信号；存在时入队前阶段同样可被父取消/父 deadline 打断 */
+  signal?: AbortSignal | undefined
+}): PreEnqueueDeadlineGuard {
+  const deadlineMs = Date.parse(input.deadlineAt)
+  const expired = (): boolean => Number.isFinite(deadlineMs) && Date.now() >= deadlineMs
+  const buildError = () =>
+    createCommandDeadlineError({
+      commandId: input.commandId,
+      ...(input.command ? { command: input.command } : {}),
+      deadlineAt: input.deadlineAt,
+      deadlineSource: input.deadlineSource,
+      phase: 'before-execution',
+    })
+  const signal = input.signal
+  const abortedError = (): Error => {
+    const reason: unknown = signal?.reason
+    // OperationContext 以错误对象 abort；非错误原因归为取消，不能误报成 deadline
+    return reason instanceof Error
+      ? reason
+      : createCancellationError(input.commandId, 'parent command cancelled')
+  }
+
+  return {
+    expired,
+    throwIfExpired() {
+      if (expired()) throw buildError()
+    },
+    async run<T>(work: () => Promise<T>): Promise<T> {
+      // 启动任何 I/O 前先判定：已到期/已取消时不做目标解析或守卫副作用
+      if (signal?.aborted) throw abortedError()
+      if (expired()) throw buildError()
+      const pending = work()
+      const hasDeadline = Number.isFinite(deadlineMs)
+      if (!hasDeadline && !signal) return await pending
+
+      let timer: ReturnType<typeof setTimeout> | null = null
+      let onAbort: (() => void) | null = null
+      const interrupted = new Promise<never>((_resolve, reject) => {
+        if (hasDeadline) {
+          timer = setTimeout(() => reject(buildError()), Math.max(0, deadlineMs - Date.now()))
+        }
+        if (signal) {
+          onAbort = () => reject(abortedError())
+          signal.addEventListener('abort', onAbort, { once: true })
+          // 监听注册前 work 的同步段内 signal 可能已 abort，不能错过这次取消
+          if (signal.aborted) onAbort()
+        }
+      })
+      try {
+        return await Promise.race([pending, interrupted])
+      } finally {
+        if (timer) clearTimeout(timer)
+        if (signal && onAbort) signal.removeEventListener('abort', onAbort)
+        // 到期/取消先结算后底层 I/O 仍可能迟到失败：消费掉，避免 unhandled rejection 打断 worker
+        void pending.catch(() => {})
+      }
+    },
   }
 }
 

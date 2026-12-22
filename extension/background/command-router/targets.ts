@@ -191,6 +191,8 @@ export async function resolveWorkspaceTargetTabId(input: {
   explicitTabTarget: TabInput
   url: string
   trackAutoAttachment: (tabId: number) => number
+  /** 新建 tab 前的 deadline/取消复核：到期后不再启动新的建 tab 副作用（正常路径时序不变） */
+  assertBeforeCreate?: () => void
 }): Promise<number | null> {
   const {
     workspaceManager,
@@ -200,6 +202,7 @@ export async function resolveWorkspaceTargetTabId(input: {
     explicitTabTarget,
     url,
     trackAutoAttachment,
+    assertBeforeCreate,
   } = input
   if (command === 'open') {
     try {
@@ -215,6 +218,8 @@ export async function resolveWorkspaceTargetTabId(input: {
       )
     } catch (error) {
       if ((error as ErrorWithCode).code !== 'WORKSPACE_TARGET_REQUIRED') throw error
+      // 前一次工作区解析可能耗尽 deadline：到点后不再新建 tab，避免 relay 已超时后仍产生副作用
+      assertBeforeCreate?.()
       const created = await workspaceManager.createWorkspaceTab(workspace, url)
       const tab = isRecord(created.tab) ? created.tab : {}
       if (typeof tab.id !== 'number') throw new Error('workspace open created no target tab')

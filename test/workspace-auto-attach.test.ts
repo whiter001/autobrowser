@@ -402,6 +402,73 @@ describe('workspace auto attach through the command router', () => {
     expect(navigateCalls).toEqual([{ tabId: 9, url: 'https://new.example' }])
   })
 
+  test('open does not create a tab when the command deadline expires during target resolution', async () => {
+    const created: number[] = []
+    const originalChrome = globalThis.chrome
+    Object.defineProperty(globalThis, 'chrome', {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: {
+        runtime: { lastError: undefined },
+        storage: {
+          local: {
+            // 工作区目标解析要先读 storage.local；让它慢于 deadline，观察到期后是否仍新建 tab
+            get: (_keys: unknown, callback: (items: Record<string, unknown>) => void) => {
+              setTimeout(() => callback({}), 40)
+            },
+            set: (_items: unknown, callback?: () => void) => callback?.(),
+          },
+        },
+      },
+    })
+    try {
+      const { router } = createMinimalRouter({
+        getTargetTab: async (input) => ({ id: tabIdFromInput(input) }),
+        createTab: async (url) => {
+          created.push(9)
+          return { id: 9, url }
+        },
+      })
+      const deadlineAt = new Date(Date.now() + 25).toISOString()
+      const error = await router
+        .handleCommand({
+          command: 'open',
+          id: 'open-pre-enqueue-deadline',
+          deadlineAt,
+          args: { workspace: 'ai-a', url: 'https://late.example' },
+        })
+        .catch((caught: unknown) => caught)
+      expect(error).toMatchObject({
+        code: 'COMMAND_DEADLINE_EXCEEDED',
+        retryable: false,
+        details: {
+          commandId: 'open-pre-enqueue-deadline',
+          command: 'open',
+          deadlineAt,
+          deadlineSource: 'relay',
+        },
+      })
+      // 等慢 I/O 落地：到期后不再新建 tab，也没有入队历史
+      await Bun.sleep(40)
+      expect(created).toEqual([])
+      const listed = (await router.handleCommand({
+        command: 'command',
+        args: { action: 'list' },
+      })) as { commands: Array<Record<string, unknown>> }
+      expect(listed.commands.filter((entry) => entry.id === 'open-pre-enqueue-deadline')).toEqual(
+        [],
+      )
+    } finally {
+      Object.defineProperty(globalThis, 'chrome', {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: originalChrome,
+      })
+    }
+  })
+
   test('an explicit browser-internal tab fails before auto-claiming or running the command', async () => {
     const { router, snapshotCalls } = routerWithTabs([tab(1, 'chrome://settings')], {
       getTargetTab: async (input) => stubTab(tabIdFromInput(input), { url: 'chrome://settings' }),

@@ -54,7 +54,7 @@ interface CommandQueueEntry {
   deadlineSource?: CommandDeadlineSource
   finishedAt: string | null
   error: string | null
-  /** 失败错误码；命令队列本身只记消息，失败历史会带上原始错误码 */
+  /** 终态错误码：取消项固定为 COMMAND_CANCELLED，deadline/失败项带对应错误码；旧记录可能缺失 */
   errorCode?: string | null
   /** 仅迟到完成时保留结果，避免正常历史额外持有大快照 */
   result?: unknown
@@ -160,6 +160,8 @@ interface QueueItem<TResult = unknown> extends CommandQueueEntry {
   resolve: (value: TResult) => void
   reject: (reason: Error) => void
   settled: boolean
+  /** 结算时确定的终态错误码；迟到结果改写历史时沿用它，避免取消项丢失机器分类 */
+  settledErrorCode?: string | undefined
   operation?: ReturnType<typeof createOperationContext>
 }
 
@@ -432,8 +434,13 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
     item.state = 'cancelled'
     item.operation?.cancel(reason)
     itemsById.delete(item.id)
-    recordHistory(item, 'cancelled', reason)
-    item.reject(createCancellationError(item.id, reason))
+    const error = createCancellationError(item.id, reason)
+    // 历史与 reject 复用同一错误对象：取消项的 errorCode 始终与 createCancellationError 一致
+    // 同时记到队列项上：取消后底层任务迟到结束会把历史改写成 completed_late/failed_late，
+    // 那次改写必须沿用同一个错误码，否则「取消一条正在跑的命令」在 diagnose 里又只剩文本没有分类
+    item.settledErrorCode = error.code
+    recordHistory(item, 'cancelled', reason, undefined, error.code)
+    item.reject(error)
   }
 
   /**
@@ -508,7 +515,7 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
             item.resolve(result)
             recordHistory(item, 'completed')
           } else if (item.state === 'cancelled') {
-            recordHistory(item, 'completed_late', null, result)
+            recordHistory(item, 'completed_late', null, result, item.settledErrorCode)
           }
         },
         (error) => {
@@ -522,6 +529,8 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
               item,
               'failed_late',
               error instanceof Error ? error.message : String(error),
+              undefined,
+              item.settledErrorCode,
             )
           }
         },

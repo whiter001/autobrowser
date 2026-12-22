@@ -816,4 +816,112 @@ describe('command deadline authority contract', () => {
       }),
     )
   })
+
+  test('an already-expired deadline rejects before pre-enqueue I/O and never enqueues', async () => {
+    let getTargetTabCalls = 0
+    const { router, snapshotCalls } = createMinimalRouter({
+      getTargetTab: async () => {
+        getTargetTabCalls += 1
+        return { id: 1 }
+      },
+    })
+    const deadlineAt = new Date(Date.now() - 1).toISOString()
+    const error = await router
+      .handleCommand({
+        command: 'snapshot',
+        id: 'pre-enqueue-expired',
+        deadlineAt,
+        args: {},
+      })
+      .catch((caught: unknown) => caught)
+    expect(error).toMatchObject({
+      code: 'COMMAND_DEADLINE_EXCEEDED',
+      retryable: false,
+      details: {
+        commandId: 'pre-enqueue-expired',
+        command: 'snapshot',
+        deadlineAt,
+        deadlineSource: 'relay',
+      },
+    })
+    // 入队前已到期：目标解析/守卫的 I/O 不启动，命令也不执行、不进入 FIFO 历史
+    expect(getTargetTabCalls).toBe(0)
+    expect(snapshotCalls).toHaveLength(0)
+    const history = await listCommandHistory(router)
+    expect(history.filter((entry) => entry.id === 'pre-enqueue-expired')).toEqual([])
+  })
+
+  test('pre-enqueue I/O hanging past the deadline rejects instead of enqueueing', async () => {
+    let getTargetTabCalls = 0
+    const { router, snapshotCalls } = createMinimalRouter({
+      // 模拟入队前目标解析的 Chrome I/O 永久挂起：不靠真实计时复现挂起，而是用短 deadline 触发守卫
+      getTargetTab: () => {
+        getTargetTabCalls += 1
+        return new Promise<{ id: number }>(() => {})
+      },
+    })
+    const deadlineAt = new Date(Date.now() + 25).toISOString()
+    const error = await router
+      .handleCommand({
+        command: 'snapshot',
+        id: 'pre-enqueue-hanging',
+        deadlineAt,
+        args: {},
+      })
+      .catch((caught: unknown) => caught)
+    expect(getTargetTabCalls).toBe(1)
+    expect(error).toMatchObject({
+      code: 'COMMAND_DEADLINE_EXCEEDED',
+      retryable: false,
+      details: {
+        commandId: 'pre-enqueue-hanging',
+        command: 'snapshot',
+        deadlineAt,
+        deadlineSource: 'relay',
+      },
+    })
+    expect(snapshotCalls).toHaveLength(0)
+    const history = await listCommandHistory(router)
+    expect(history.filter((entry) => entry.id === 'pre-enqueue-hanging')).toEqual([])
+    // 未入队但失败有独立留痕，diagnose 仍能按 commandId 查到
+    const report = (await router.handleCommand({
+      command: 'diagnose',
+      args: { commandId: 'pre-enqueue-hanging' },
+    })) as { command: Record<string, unknown> }
+    expect(report.command).toMatchObject({
+      id: 'pre-enqueue-hanging',
+      state: 'failed',
+      errorCode: 'COMMAND_DEADLINE_EXCEEDED',
+    })
+  })
+
+  test('a parent cancellation interrupts a hanging pre-enqueue step without enqueueing it', async () => {
+    let getTargetTabCalls = 0
+    let enteredPreEnqueue!: () => void
+    const hanging = new Promise<void>((resolve) => {
+      enteredPreEnqueue = resolve
+    })
+    const { router, snapshotCalls } = createMinimalRouter({
+      getTargetTab: () => {
+        getTargetTabCalls += 1
+        enteredPreEnqueue()
+        return new Promise<{ id: number }>(() => {})
+      },
+    })
+    const outcome = router
+      .handleCommand({
+        command: 'batch',
+        id: 'batch-pre-cancel',
+        deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+        args: { steps: [{ command: 'snapshot', args: {} }] },
+      })
+      .catch((caught: unknown) => caught)
+    await hanging
+    expect(router.cancelCommand('batch-pre-cancel')).toBe(true)
+    expect(await outcome).toMatchObject({ code: 'COMMAND_CANCELLED' })
+    await Bun.sleep(5)
+    expect(snapshotCalls).toHaveLength(0)
+    const history = await listCommandHistory(router)
+    expect(history.filter((entry) => entry.command === 'snapshot')).toEqual([])
+  })
 })
