@@ -199,7 +199,10 @@ export function createOffscreenRecorder(
       video: videoConstraints,
       audio: false,
     })
-    const mimeType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((type) =>
+    // 编码偏好按用户授权改为 vp8 优先：vp8 + 下面的 250ms timeslice 首帧延迟更短，短录制也能拿到
+    // 非空 WebM（本机实测 5s 录制已有数据；4s 边界及更短录制仍可能受采集/合成器启动延迟波动影响）。
+    // vp9 / 通用 webm 保留为不同平台与 Chromium 版本的兼容回退。
+    const mimeType = ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm'].find((type) =>
       deps.isTypeSupported(type),
     )
     if (!mimeType) {
@@ -238,12 +241,14 @@ export function createOffscreenRecorder(
         session.bytes += event.data.size
       }
     }
-    // 诊断备注（Chrome for Testing 153 实测，不改行为）：上面选出的默认 codec 是
-    // video/webm;codecs=vp9，配合这里的 250ms timeslice 时首个非空 ondataavailable 分片
-    // 要到 ~7.5s 才出现；录制不足约 8s 就 stop，chunks 总量为 0，video stop 会返回
-    // bytes:0 / 空 data（命令本身成功，不是失败）。要改 codec 偏好或 timeslice 属用户可见
-    // 行为变更，需要单独授权；当前只在文档里提示「需要有效视频至少录约 10 秒」。
-    // （对照：vp8 + timeslice、vp9 不带 timeslice 都会立刻产出数据。）
+    // 编码诊断（Chrome for Testing 153，配合下面保持不变的 250ms timeslice；这是用户授权的选择）：
+    // - 旧的默认 vp9 + timeslice 首个非空 ondataavailable 分片要约 7.5s 才出现；录制不足约 8s
+    //   就 stop 时 chunks 总量为 0，video stop 会返回 bytes:0 / 空 data（命令本身成功，不是失败）；
+    //   本机复测 vp9 在 4s / 4.5s / 5s / 6s 短录仍是 0，vp8 5s 可稳定拿到非空数据；
+    // - vp8 的首帧输出更早，因此把默认偏好从 vp9 改为 vp8；vp9 / 通用 webm 作为不同平台/
+    //   版本不支持 vp8 时的回退。
+    // timeslice 仍为 250ms，分段传输协议不变；极短录制（例如 1.5s，采集/合成器启动延迟尚未
+    // 结束时）仍可能没有帧，遇到空数据可适当延长录制再试。
     try {
       recorder.start(250)
     } catch (error) {

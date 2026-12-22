@@ -49,6 +49,7 @@ function createHarness(
     tabIds?: number[]
     safetyGraceMs?: number
     completedTtlMs?: number
+    isTypeSupported?: (mimeType: string) => boolean
   } = {},
 ) {
   const tabs = new Set(options.tabIds ?? [1])
@@ -122,7 +123,7 @@ function createHarness(
         recorders.push(handle)
         return handle as unknown as MediaRecorder
       },
-      isTypeSupported: () => true,
+      isTypeSupported: options.isTypeSupported ?? (() => true),
       sendMessage: offscreenSend,
     },
     {
@@ -194,6 +195,44 @@ function createHarness(
 }
 
 describe('video offscreen lifecycle and handshake', () => {
+  test('prefers vp8 when both vp8 and vp9 are supported, with vp9/webm fallbacks', async () => {
+    const preferred = createHarness({
+      tabIds: [1],
+      isTypeSupported: (mimeType) =>
+        mimeType === 'video/webm;codecs=vp8' || mimeType === 'video/webm;codecs=vp9',
+    })
+    try {
+      await preferred.offscreen.startRecording({ tabId: 1, streamId: 'stream-id' })
+      expect(preferred.recorders[0]?.mimeType).toBe('video/webm;codecs=vp8')
+      expect(preferred.offscreen.listSessions()[0]?.mimeType).toBe('video/webm;codecs=vp8')
+    } finally {
+      await preferred.cleanup()
+    }
+
+    const vp9Fallback = createHarness({
+      tabIds: [1],
+      isTypeSupported: (mimeType) =>
+        mimeType === 'video/webm;codecs=vp9' || mimeType === 'video/webm',
+    })
+    try {
+      await vp9Fallback.offscreen.startRecording({ tabId: 1, streamId: 'stream-id' })
+      expect(vp9Fallback.recorders[0]?.mimeType).toBe('video/webm;codecs=vp9')
+    } finally {
+      await vp9Fallback.cleanup()
+    }
+
+    const webmFallback = createHarness({
+      tabIds: [1],
+      isTypeSupported: (mimeType) => mimeType === 'video/webm',
+    })
+    try {
+      await webmFallback.offscreen.startRecording({ tabId: 1, streamId: 'stream-id' })
+      expect(webmFallback.recorders[0]?.mimeType).toBe('video/webm')
+    } finally {
+      await webmFallback.cleanup()
+    }
+  })
+
   test('SW restart handshake recovers a live offscreen recording and stop transfers it in segments', async () => {
     const h = createHarness({ tabIds: [1] })
     try {
@@ -212,7 +251,7 @@ describe('video offscreen lifecycle and handshake', () => {
           startedAt: started.startedAt,
           maxDurationMs: 600_000,
           bytes: 1_000,
-          mimeType: 'video/webm;codecs=vp9',
+          mimeType: 'video/webm;codecs=vp8',
           state: 'recording',
         },
       ])
@@ -249,7 +288,7 @@ describe('video offscreen lifecycle and handshake', () => {
         stoppedAt: expect.any(String),
         chapters: [],
         bytes: 300_000,
-        mimeType: 'video/webm;codecs=vp9',
+        mimeType: 'video/webm;codecs=vp8',
       })
       expect(Buffer.from(String(result.data), 'base64')).toEqual(Buffer.from(h.expected))
       expect(h.offscreen.listSessions()).toEqual([])

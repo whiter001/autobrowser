@@ -19,7 +19,10 @@
  *
  * 用法：
  *   bun scripts/verify-video-tab-invocation.ts [--mode=auto|manual] [--headed|--headless]
- *     [--chrome=<path>] [--timeout-ms=<n>] [--keep-open]
+ *     [--chrome=<path>] [--timeout-ms=<n>] [--record-ms=<n>] [--keep-open]
+ *   --record-ms 控制 video start 后等待多少毫秒再 video stop（默认 10000）；短录制（如 5000，
+ *   小于 vp9 首帧延迟）用于验证 vp8 优先编码下能产出非空视频；极短录制（如 1500）在部分环境下
+ *   仍可能受采集/合成器启动延迟影响而没有帧。
  *
  * 前置：先 bun run build:chrome（脚本会检查 chrome/manifest.json 是否声明 activeTab 与入口产物）。
  * 隔离性：自带随机端口的 relay/IPC、临时 profile 与本地 HTTP 靶页，不触碰常驻 relay（57978/57979）
@@ -41,6 +44,7 @@ interface ProbeOptions {
   headed: boolean | null
   chromePath: string | null
   timeoutMs: number
+  recordMs: number
   keepOpen: boolean
 }
 
@@ -50,6 +54,7 @@ function parseArgs(argv: readonly string[]): ProbeOptions {
     headed: null,
     chromePath: process.env.CHROME_BIN || null,
     timeoutMs: 120_000,
+    recordMs: 10_000,
     keepOpen: false,
   }
   for (const arg of argv) {
@@ -62,6 +67,9 @@ function parseArgs(argv: readonly string[]): ProbeOptions {
     else if (arg.startsWith('--timeout-ms=')) {
       const parsed = Number.parseInt(arg.slice('--timeout-ms='.length), 10)
       if (Number.isFinite(parsed) && parsed > 0) options.timeoutMs = parsed
+    } else if (arg.startsWith('--record-ms=')) {
+      const parsed = Number.parseInt(arg.slice('--record-ms='.length), 10)
+      if (Number.isFinite(parsed) && parsed > 0) options.recordMs = parsed
     } else {
       throw new Error(`unknown argument: ${arg}`)
     }
@@ -455,7 +463,7 @@ async function run(): Promise<number> {
     beforeInvocation: null,
     afterInvocation: null,
     stopResponse: null,
-    diagnostics: {},
+    diagnostics: { recordMs: options.recordMs },
   }
 
   const homeDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-video-probe-home-'))
@@ -778,7 +786,7 @@ async function run(): Promise<number> {
       `[probe] storage.session 记录：${JSON.stringify(sessionRecord)}；permissions.contains(activeTab)=${String(outcome.diagnostics.permissionsContainsActiveTab)}`,
     )
 
-    // 5) 调用后：video start 成功、录约 10 秒、video stop 能拿到真实 WebM 字节。
+    // 5) 调用后：video start 成功、按 --record-ms 录制（默认 10 秒）、video stop 能拿到真实 WebM 字节。
     // activeTab 授予的硬证据就是 video start 自己成功走完 getMediaStreamId + offscreen getUserMedia：
     // 注意不要在录制前先在 SW 里额外调 getMediaStreamId，那会占用 tab 的待消费流，
     // 让紧随其后的 getUserMedia 失败（实测报 "Error starting tab capture"）。
@@ -802,9 +810,12 @@ async function run(): Promise<number> {
         `调用后 video status 未显示 recording=true：${JSON.stringify(statusRecording)}`,
       )
     }
-    // vp9 + timeslice 的 WebM/MediaRecorder 实测首个非空分片要到 ~7.5s 才出现（CfT 153）：
-    // 录太短（如 2.5s）时 video stop 会返回空数据。这里录 10 秒，确保拿到真实视频字节。
-    await Bun.sleep(10_000)
+    // 默认编码为 vp8（vp9 仅作回退）：vp8 + 250ms timeslice 首帧延迟更短，短录制也能拿到非空数据；
+    // 录制时长由 --record-ms 控制（默认 10 秒）。旧的 vp9 优先首选帧延迟更长（~7.5s 量级），
+    // 因此用 --record-ms=5000 这类短录制即可复现「vp9 优先 → bytes:0」并验证 vp8 修复
+    // （更短的 1500ms 在部分环境会因采集/合成器启动延迟同样拿不到帧）。
+    console.log(`[probe] 录制 ${options.recordMs}ms 后 video stop`)
+    await Bun.sleep(options.recordMs)
     const stopResponse = await command('video', { action: 'stop', tabId: targetTabId })
     outcome.stopResponse = stopResponse
     recordingStarted = false
