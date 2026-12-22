@@ -14,6 +14,7 @@ const MANIFEST_PATH = path.resolve(import.meta.dir, '../extension/manifest.json'
 interface ExtensionManifest {
   permissions?: unknown
   action?: unknown
+  minimum_chrome_version?: unknown
 }
 
 const manifest = JSON.parse(await readFile(MANIFEST_PATH, 'utf8')) as ExtensionManifest
@@ -44,5 +45,15 @@ describe('extension manifest 契约（activeTab / action.onClicked / 会话调�
     const persistedKeys = Object.values(PERSISTENCE_KEYS).map((spec) => spec.key)
     expect(persistedKeys).not.toContain(ACTION_INVOCATION_STORAGE_KEY)
     expect(persistedKeys.length).toBe(8)
+  })
+
+  test('minimum_chrome_version >= 116：低于 116 时 getMediaStreamId({ targetTabId }) 取流 API 不存在，扩展装了也录不了像', () => {
+    // 116 是 targetTabId 的真实能力下限；仓库实际声明 120 作为安装下限（与既有的 Chrome 120 对齐）。
+    const raw = manifest.minimum_chrome_version
+    expect(typeof raw).toBe('string')
+    const parsed = Number(raw)
+    expect(Number.isFinite(parsed)).toBe(true)
+    // Chrome < 116 没有 getMediaStreamId({ targetTabId })，tabCapture 取流失败。
+    expect(parsed).toBeGreaterThanOrEqual(116)
   })
 })

@@ -445,6 +445,191 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     action:
       'The layer target exists only outside the previous container. Order --within layers outermost-to-innermost and keep each target inside its parent; autobrowser will not escape the container for you.',
   },
+  BROWSER_DRIVER_UNAVAILABLE: {
+    retryable: true,
+    action:
+      "Start the WebDriver driver on the configured port (geckodriver for Firefox; safaridriver with Safari's Develop > Allow Remote Automation for Safari/WebKit), confirm it is reachable, then rerun the WebDriver command.",
+  },
+  CDP_DEADLINE_EXCEEDED: {
+    retryable: false,
+    action:
+      "The CDP command may still complete after the deadline. Run 'command status <id>', 'command list' and 'diagnose <id>' and inspect the current page before deciding; do not replay clicks, navigation or other side-effecting commands blindly.",
+  },
+  COMMAND_FAILED: {
+    retryable: false,
+    action:
+      "The command failed without a more specific error code, so its effects are unknown. Run 'command list' and 'status', inspect the response details and the current page before deciding whether to retry; never replay side-effecting commands automatically.",
+  },
+  DIAGNOSE_COMMAND_NOT_FOUND: {
+    retryable: true,
+    action:
+      "Run 'command status <id>' and 'command list' first: the command may still be queued, or its history entry was evicted from the bounded list. Retry 'diagnose <id>' only after confirming the id; do not guess a replacement.",
+  },
+  DOWNLOAD_HTTP_ERROR: {
+    retryable: false,
+    action:
+      'Check details.status and details.sourceUrl: a 404/410 signed link is expired or already consumed, so reopen the original page or /dl/ URL for a fresh link; for other HTTP errors fix the source URL or page access, then retry the download deliberately.',
+  },
+  DOWNLOAD_TIMEOUT: {
+    retryable: false,
+    action:
+      'Check details.stage, receivedBytes and uploadedBytes: bytes may already have been uploaded. Retry the original download URL with a larger --timeout-ms, or obtain a fresh signed link from the original page instead of reusing an expired final URL.',
+  },
+  EXTENSION_COMMAND_ERROR: {
+    retryable: false,
+    action:
+      "The extension failed without a specific error code, so its effects are unknown. Inspect 'status', 'command list', the error details and the current page before deciding whether to retry; do not replay side-effecting commands automatically.",
+  },
+  EXTENSION_ERROR: {
+    retryable: false,
+    action:
+      "Check that the extension is connected and the target tab is still attached with 'status' and 'tab list'; reconnect with 'autobrowser connect' if needed, and inspect the page before retrying. Do not blindly repeat side-effecting commands.",
+  },
+  EXTENSION_NOT_FOUND: {
+    retryable: false,
+    action:
+      "Run 'autobrowser extension list' to confirm installed extension ids, then use an installed id (or load the extension) before retrying.",
+  },
+  EXTENSION_RELOAD_FAILED: {
+    retryable: false,
+    action:
+      "The extension was disabled and re-enabling it failed, so it may be left disabled. Open chrome://extensions (or edge://extensions), check its state, enable it with 'autobrowser extension enable <id>' or reload it manually, then confirm the extension reconnects before continuing.",
+  },
+  EXTENSION_RELOAD_UNSUPPORTED: {
+    retryable: true,
+    action:
+      "Reload store-installed or policy-managed extensions manually from chrome://extensions or edge://extensions; a disabled extension must be enabled first with 'autobrowser extension enable <id>', and only development-mode unpacked extensions can be reloaded by autobrowser. After fixing that, retry.",
+  },
+  EXTENSION_SELF_DISABLE: {
+    retryable: false,
+    action:
+      'autobrowser will not disable itself because that would cut the relay. Disable or remove the autobrowser extension manually from chrome://extensions or edge://extensions if you really need to.',
+  },
+  FRAME_NOT_FOUND: {
+    retryable: false,
+    action:
+      "Run 'snapshot' or 'webmcp list' to get the current frame ids and selectors, then pass a valid --frame value; the requested frame does not exist in this tab.",
+  },
+  INVALID_COLLECT_SPEC: {
+    retryable: false,
+    action:
+      'Fix the collect spec JSON: make the output path differ from the checkpoint path and correct the mode-specific fields, then rerun collect with the corrected spec.',
+  },
+  INVALID_COMMAND_RESULT: {
+    retryable: false,
+    action:
+      "The underlying command returned an unexpected response shape. Run 'command list' and 'command status <id>' and check 'status' before retrying; do not assume the command had no effect.",
+  },
+  INVALID_SESSION_NAME: {
+    retryable: false,
+    action:
+      'Pass a session name that starts with a letter or digit and contains only letters, digits, dots, underscores or hyphens (max 64 chars); the default session and an empty name cannot be used here.',
+  },
+  SESSION_EXISTS: {
+    retryable: true,
+    action:
+      'A session with this name already exists. Reuse it with --session <name>, or create the new one under a different name.',
+  },
+  SESSION_NOT_FOUND: {
+    retryable: false,
+    action:
+      "Run 'session list' to see existing sessions or 'session create <name>' first, then rerun the command with a valid named session.",
+  },
+  SESSION_PORT_UNAVAILABLE: {
+    retryable: true,
+    action:
+      'Pick a relay port and an IPC port that are free and different from each other (or omit --relay-port/--ipc-port to let autobrowser choose free ports), then retry session create.',
+  },
+  TRACING_ACTIVE: {
+    retryable: true,
+    action:
+      "Tracing is already active for this tab. Stop it with 'tracing stop' (and save the current trace) before starting a new run.",
+  },
+  TRACING_DETACHED: {
+    retryable: false,
+    action:
+      "The debugger detached while tracing, so the trace is incomplete. Check 'tab list' and 'status', reattach the tab, then start a new tracing run; do not treat the previous trace as complete.",
+  },
+  TRACING_ERROR: {
+    retryable: false,
+    action:
+      "Check 'tab list' and 'status' for the debugger attachment and the current page, then start a new tracing run if needed; the previous tracing result is not usable.",
+  },
+  TRACING_NOT_STARTED: {
+    retryable: true,
+    action:
+      "No trace is active for this tab. Start tracing first with 'tracing start', then retry 'tracing stop'.",
+  },
+  TRACING_TIMEOUT: {
+    retryable: false,
+    action:
+      "Check 'tab list' and the debugger attachment and let the page settle, then start a fresh tracing run (or reduce the captured activity) instead of assuming the timed-out trace is complete.",
+  },
+  VIDEO_ACTIVE: {
+    retryable: true,
+    action:
+      "A recording is already active for this tab. Stop it with 'video stop' and save the result before starting a new recording.",
+  },
+  VIDEO_DETACHED: {
+    retryable: false,
+    action:
+      "The tab detached during recording, so the captured video may be partial. Check 'video status' and 'tab list', confirm whether a result was saved, then start a new recording only after deciding; do not assume the detached recording completed.",
+  },
+  VIDEO_ERROR: {
+    retryable: false,
+    action:
+      "Check 'video status', 'tab list' and the extension connection: a recording may have started or partial data may exist. Stop or discard the old session before starting a new recording, and do not replay side-effecting page actions blindly.",
+  },
+  VIDEO_NOT_STARTED: {
+    retryable: true,
+    action:
+      "No recording is active for this tab. Start one first with 'video start', then retry the video stop/chapter/callout operation.",
+  },
+  WEBDRIVER_COMMAND_ERROR: {
+    retryable: false,
+    action:
+      'Inspect details.error, details.status and the browser/driver state; the WebDriver command may have partially executed. Fix the cause before retrying, and do not replay side-effecting commands blindly.',
+  },
+  WEBDRIVER_PROTOCOL_ERROR: {
+    retryable: false,
+    action:
+      'The WebDriver driver returned an invalid protocol response. Check that the driver is healthy and returning WebDriver JSON (details.status/body), restart the driver or session if needed, then retry.',
+  },
+  WEBDRIVER_SESSION_INVALID: {
+    retryable: true,
+    action:
+      'The stored WebDriver session is no longer valid and the failed command did not run. Rerun the command to start a new session; the previous browser window and its state are gone.',
+  },
+  WEBMCP_EVALUATION_ERROR: {
+    retryable: false,
+    action:
+      'Inspect the evaluation exception and the current page; a WebMCP tool call may already have had side effects. Fix the frame/tool or page state before retrying, and do not blindly replay the call.',
+  },
+  WEBMCP_FRAME_ERROR: {
+    retryable: false,
+    action:
+      "Check details.errors, 'tab list' and 'snapshot': confirm the selected frame exists and the tab is attached, choose a frame that supports WebMCP, then retry 'webmcp list'.",
+  },
+  WEBMCP_TOOL_ERROR: {
+    retryable: false,
+    action:
+      'Inspect details (the untrusted tool error) and the input arguments; the tool may have partially executed. Fix the input, tool or page state before retrying, and never blindly replay the tool call.',
+  },
+  WEBMCP_TOOL_NOT_FOUND: {
+    retryable: false,
+    action:
+      "Run 'webmcp list' to refresh the available tools for the selected frame, then call an exact tool name from that list.",
+  },
+  QUALITY_GATE_FAILED: {
+    retryable: false,
+    action:
+      'Inspect details.expect and details.actual: fix the collected/extracted data or relax the expect assertions, then rerun or resume; retrying the same command unchanged will fail the same gate.',
+  },
+  RESPONSE_TRANSFER_ERROR: {
+    retryable: false,
+    action:
+      "Check 'status' and 'command list', reconnect or update both the relay and the extension, then request the result again; inspect the page before retrying side-effecting commands.",
+  },
 }
 
 /** 未知错误码也要给出"先查状态再决定"的通用动作，不能让 agent 只看到一句报错 */

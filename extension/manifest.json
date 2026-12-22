@@ -1,5 +1,6 @@
 {
   "manifest_version": 3,
+  "minimum_chrome_version": "120",
   "name": "autobrowser bridge",
   "version": "0.1.7",
   "description": "Lets the local autobrowser CLI drive this browser.",

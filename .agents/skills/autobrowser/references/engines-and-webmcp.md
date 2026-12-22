@@ -2,7 +2,7 @@
 
 ## 浏览器引擎与能力边界
 
-- 默认 `--engine chromium` 使用扩展 + CDP。Firefox/WebKit 使用标准 WebDriver，需先启动 geckodriver/safaridriver，再把 `--engine firefox|webkit` 放在命令名前；driver 地址可用 `--webdriver-url` 覆盖。
+- 默认 `--engine chromium` 使用扩展 + CDP。扩展需要 Chrome 120+（manifest `minimum_chrome_version`，低于此版本装不上）：取流 API `getMediaStreamId({ targetTabId })` 需要 Chrome 116+。Firefox/WebKit 使用标准 WebDriver，需先启动 geckodriver/safaridriver，再把 `--engine firefox|webkit` 放在命令名前；driver 地址可用 `--webdriver-url` 覆盖。
 - WebDriver 核心范围是导航、snapshot（不支持 `--changed`）、click/fill/type/press、get/is、storage、cookies、视口或单元素 PNG screenshot 和 close/status。`get` 的 `count`/`box`/`styles` 没有 WebDriver 专用实现，不能按 Chromium 语义使用。遇到 `BROWSER_CAPABILITY_UNSUPPORTED` 时改用已适配命令或回到 Chromium，不要把 CDP/network/tracing 等专属能力当成跨浏览器承诺。
 - 能力拒绝并非全量参数校验：`goto/open` 的 `waitUntil`、`settleTimeoutMs`、`domQuietMs`、`timeoutMs` 当前会被接受但不会生效。需要这些等待或超时语义时使用 Chromium，不要把成功回执当成选项已执行。
 - `BROWSER_DRIVER_UNAVAILABLE` 先检查 driver 进程、URL 和 Safari 远程自动化设置；`WEBDRIVER_SESSION_INVALID` 表示旧会话已失效，适配层只会在执行前校验时重建，不会盲目重放副作用命令。

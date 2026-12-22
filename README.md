@@ -183,7 +183,7 @@ autobrowser script add --file ./init.js   # 每次导航前注入
 
 ## 浏览器支持
 
-- **Chromium（Chrome/Edge）**：完整能力，走扩展 + CDP，workspace、网络拦截、HAR、视频录制等均可用。
+- **Chromium（Chrome/Edge）**：完整能力，走扩展 + CDP，workspace、网络拦截、HAR、视频录制等均可用。扩展需要 Chrome 120+（低于此版本无法安装）：取流 API `getMediaStreamId({ targetTabId })` 需要 Chrome 116+，这里取 120 与仓库既有的 Chrome 120（阅读清单）对齐。
 - **Firefox / WebKit**：走标准 WebDriver（`geckodriver`/`safaridriver`），支持导航、snapshot、点击/填写、状态、storage、cookies 与截图；Chromium 专有能力返回 `BROWSER_CAPABILITY_UNSUPPORTED`。
 
 ```bash
