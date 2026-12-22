@@ -299,6 +299,10 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
     if (!storage || writing) return
     writing = true
     try {
+      // 恢复完成前的 history/evictedIds 还是空的，此时生成的快照落盘会覆盖磁盘上的旧历史；
+      // 所有写路径（enqueue/recordHistory/reset/recordFailure）都经由 persist→drain，故统一在此等恢复。
+      // restoration 对读取失败已自行 catch 成诊断并 resolve，不会因此挂起队列。
+      await restoration
       while (dirty) {
         dirty = false
         // 每次实际写入时重新生成完整快照，trailing 写入才能覆盖阻塞期间的所有变更

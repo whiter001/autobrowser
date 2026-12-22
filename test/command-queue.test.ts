@@ -669,6 +669,103 @@ describe('command queue', () => {
     expect(queue.diagnostics().lastPersistedAt).toBeString()
   })
 
+  test('defers writes until restoration completes so early failures keep stored history', async () => {
+    const gate = createDeferred()
+    const stored: Record<string, unknown> = {
+      'autobrowser.command-history.v1': {
+        commands: [
+          {
+            id: 'old1',
+            key: 'tab:1',
+            command: 'snapshot',
+            state: 'completed',
+            enqueuedAt: '2026-01-01T00:00:00.000Z',
+            startedAt: '2026-01-01T00:00:00.000Z',
+            deadlineAt: null,
+            finishedAt: '2026-01-01T00:00:01.000Z',
+            error: null,
+          },
+        ],
+        failures: [],
+        evictedIds: ['old-evicted-1', 'old-evicted-2'],
+        evictedCount: 9,
+      },
+    }
+    const writes: Array<Record<string, unknown>> = []
+    const storage = {
+      get: async () => {
+        await gate.promise
+        return stored
+      },
+      set: async (items: Record<string, unknown>) => {
+        writes.push(items)
+      },
+    }
+    // 模拟 SW 刚启动、storage.get 仍挂起：故意不等待 queue.ready() 就直接记入队前失败
+    const queue = createCommandQueue({ storage })
+    queue.recordFailure({
+      id: 'fail1',
+      key: 'tab:2',
+      command: 'click',
+      error: 'page has an open confirm dialog',
+      errorCode: 'MODAL_OPEN',
+    })
+    await flush(0)
+    // 恢复完成前不得落盘：此时快照里的空 history/evictedIds 会覆盖磁盘上的旧历史
+    expect(writes).toEqual([])
+
+    gate.resolve()
+    await queue.ready()
+    await flush(0)
+
+    expect(writes).toHaveLength(1)
+    const payload = writes[0]!['autobrowser.command-history.v1'] as {
+      commands: Array<{ id: string }>
+      failures: Array<{ id: string }>
+      evictedIds: string[]
+      evictedCount: number
+    }
+    // 最终落盘同时保留旧命令历史、旧淘汰记录与新失败
+    expect(payload.commands.map((entry) => entry.id)).toEqual(['old1'])
+    expect(payload.failures.map((entry) => entry.id)).toEqual(['fail1'])
+    expect(payload.evictedIds).toEqual(['old-evicted-1', 'old-evicted-2'])
+    expect(payload.evictedCount).toBe(9)
+    expect(queue.list().map((entry) => entry.id)).toEqual(['old1'])
+    expect(queue.failures().map((entry) => entry.id)).toEqual(['fail1'])
+    expect(queue.wasEvicted('old-evicted-1')).toBe(true)
+  })
+
+  test('still persists an early failure after a failed storage restore', async () => {
+    const gate = createDeferred()
+    const writes: Array<Record<string, unknown>> = []
+    const storage = {
+      get: async (): Promise<Record<string, unknown>> => {
+        await gate.promise
+        throw new Error('storage unavailable')
+      },
+      set: async (items: Record<string, unknown>) => {
+        writes.push(items)
+      },
+    }
+    const queue = createCommandQueue({ storage })
+    queue.recordFailure({ id: 'fail-1', key: 'tab:1', command: 'click', error: 'boom' })
+    gate.resolve()
+    await queue.ready()
+    await flush(0)
+
+    // 读取失败只进诊断：写入照常进行，不能因为等待恢复而卡死
+    expect(queue.diagnostics().lastRestoreError).toBe('storage unavailable')
+    expect(writes).toHaveLength(1)
+    const payload = writes[0]!['autobrowser.command-history.v1'] as {
+      failures: Array<{ id: string }>
+    }
+    expect(payload.failures.map((entry) => entry.id)).toEqual(['fail-1'])
+    await expect(
+      queue.enqueue('tab:1', async () => 'done', { id: 'after-failed-restore' }),
+    ).resolves.toBe('done')
+    await flush(0)
+  })
+
   test('coalesces changes during an in-flight write into one trailing latest snapshot', async () => {
     const stored: Record<string, unknown> = {}
     const gate = createDeferred()
