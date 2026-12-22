@@ -611,10 +611,10 @@ describe('cli command routing', () => {
     const payload = JSON.parse(result.stdout)
     expect(payload.ok).toBe(false)
     expect(payload.error.code).toBe('COMMAND_EXECUTION_UNKNOWN')
+    expect(payload.error.retryable).toBe(false)
     expect(payload.error.message).toContain('fill')
-    expect(payload.error.suggestedAction).toContain('autobrowser command list')
-    expect(payload.error.suggestedAction).toContain('autobrowser status')
-    expect(payload.error.suggestedAction).toContain('autobrowser snapshot')
+    expect(payload.error.suggestedAction).toContain('command status')
+    expect(payload.error.suggestedAction).toContain('never replay')
   })
 
   test('reports unknown execution for a reset connection without starting the background server', async () => {

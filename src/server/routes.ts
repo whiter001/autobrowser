@@ -1,7 +1,12 @@
 import { htmlResponse, jsonResponse, textResponse } from '../node/protocol.js'
 import { ResponseUploadError } from '../node/response-upload.js'
 import { FileUploadError } from '../node/file-upload.js'
-import { normalizeErrorEnvelope, type ErrorEnvelope } from '../core/error-envelope.js'
+import {
+  normalizeErrorEnvelope,
+  projectErrorEnvelope,
+  type ErrorEnvelope,
+  type ErrorResponseFields,
+} from '../core/error-envelope.js'
 import type { Runtime } from '../node/runtime.js'
 import type { ErrorWithCode } from '../node/runtime-types.js'
 import { connectPage } from './connect-page.js'
@@ -34,9 +39,14 @@ function validateHost(request: Request, listenerPort: number | undefined): Respo
   return null
 }
 
+/** 路由层错误体统一走 core 封套后投影，字段集合与 CLI / 扩展一致。 */
+function buildRouteErrorBody(error: unknown): ErrorResponseFields {
+  return projectErrorEnvelope(normalizeErrorEnvelope(error, { fallbackCode: 'COMMAND_FAILED' }))
+}
+
 function unauthorizedResponse(): Response {
   return jsonResponse(
-    { ok: false, error: { message: 'unauthorized', code: 'UNAUTHORIZED' } },
+    { ok: false, error: buildRouteErrorBody({ message: 'unauthorized', code: 'UNAUTHORIZED' }) },
     { status: 401 },
   )
 }
@@ -96,7 +106,10 @@ function createUploadRouteHandler<Offset, Result extends UploadRouteProgress>(op
         return jsonResponse(
           {
             ok: false,
-            error: { message: uploadError.message, code: uploadError.code },
+            error: buildRouteErrorBody({
+              message: uploadError.message,
+              code: uploadError.code,
+            }),
             receivedBytes: uploadError.receivedBytes,
           },
           { status: uploadError.httpStatus },
@@ -136,25 +149,13 @@ export function buildCommandErrorEnvelope(error: unknown): ErrorEnvelope {
 export function buildCommandErrorBody(error: unknown): {
   ok: false
   result?: unknown
-  error: {
-    message: string
-    code: string
-    retryable: boolean
-    details: unknown
-    suggestedAction: string | undefined
-  }
+  error: ErrorResponseFields
 } {
   const envelope = buildCommandErrorEnvelope(error)
   return {
     ok: false,
     ...('result' in envelope ? { result: envelope.result } : {}),
-    error: {
-      message: envelope.message,
-      code: envelope.code,
-      retryable: envelope.retryable,
-      details: envelope.details,
-      suggestedAction: envelope.suggestedAction,
-    },
+    error: projectErrorEnvelope(envelope),
   }
 }
 
@@ -252,7 +253,7 @@ export function createIpcFetchHandler(options: {
 
           if (!command) {
             return jsonResponse(
-              { ok: false, error: { message: 'missing command' } },
+              { ok: false, error: buildRouteErrorBody(new Error('missing command')) },
               { status: 400 },
             )
           }
@@ -271,7 +272,7 @@ export function createIpcFetchHandler(options: {
           }
         })
         .catch((error: Error) =>
-          jsonResponse({ ok: false, error: { message: error.message } }, { status: 400 }),
+          jsonResponse({ ok: false, error: buildRouteErrorBody(error) }, { status: 400 }),
         )
     }
 

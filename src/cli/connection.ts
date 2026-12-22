@@ -2,7 +2,7 @@ import {
   classifyCommandConnectionError,
   COMMAND_EXECUTION_UNKNOWN,
 } from '../core/command-outcome.js'
-import { normalizeErrorEnvelope } from '../core/error-envelope.js'
+import { normalizeErrorEnvelope, projectErrorEnvelope } from '../core/error-envelope.js'
 import type { CommandResponse } from './client.js'
 
 export { classifyCommandConnectionError }
@@ -63,22 +63,13 @@ export function buildCommandExecutionUnknownResponse(
       message,
       code: COMMAND_EXECUTION_UNKNOWN,
       details: { command, originalMessage },
-      suggestedAction:
-        "Run 'autobrowser command list' (or 'autobrowser command status <id>') to check whether the command is still pending, then 'autobrowser status' and 'autobrowser snapshot' to inspect the browser before retrying. Do not blindly replay side-effecting commands such as click, fill, goto or form submissions.",
     },
-    { fallbackCode: COMMAND_EXECUTION_UNKNOWN, fillSuggestedAction: false },
+    { fallbackCode: COMMAND_EXECUTION_UNKNOWN },
   )
 
   return {
     ok: false,
-    error: {
-      message: envelope.message,
-      code: envelope.code,
-      ...(envelope.details !== undefined ? { details: envelope.details } : {}),
-      ...(envelope.suggestedAction !== undefined
-        ? { suggestedAction: envelope.suggestedAction }
-        : {}),
-    },
+    error: projectErrorEnvelope(envelope),
   }
 }
 

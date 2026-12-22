@@ -49,11 +49,36 @@ export interface NormalizeErrorEnvelopeOptions {
   includeExtensionFields?: boolean | undefined
 }
 
+/** 对外错误对象的五字段投影（details 仅在存在时出现）。 */
+export interface ErrorResponseFields {
+  message: string
+  code: string
+  retryable: boolean
+  details?: unknown
+  suggestedAction?: string
+}
+
 /** 读取错误对象显式给出的非空 suggestedAction（扩展投影需要区分「显式」与「表补齐」）。 */
 export function readErrorSuggestedAction(error: unknown): string | undefined {
   if (!isRecord(error)) return undefined
   const value = error.suggestedAction
   return typeof value === 'string' && value ? value : undefined
+}
+
+/**
+ * 把统一封套投影成对外 error 对象：message/code/retryable/details/suggestedAction。
+ * 各端响应都走这里，避免某条路径漏掉 retryable 或 suggestedAction。
+ */
+export function projectErrorEnvelope(envelope: ErrorEnvelope): ErrorResponseFields {
+  return {
+    message: envelope.message,
+    code: envelope.code,
+    retryable: envelope.retryable,
+    ...(envelope.details !== undefined ? { details: envelope.details } : {}),
+    ...(envelope.suggestedAction !== undefined
+      ? { suggestedAction: envelope.suggestedAction }
+      : {}),
+  }
 }
 
 function readErrorMessage(error: unknown, options: NormalizeErrorEnvelopeOptions): string {

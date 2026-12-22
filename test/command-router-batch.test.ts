@@ -217,6 +217,8 @@ describe('command router batch handling', () => {
               message: 'cannot access chrome:// and edge:// urls',
               code: 'EXTENSION_COMMAND_ERROR',
               retryable: false,
+              suggestedAction:
+                "The extension failed without a specific error code, so its effects are unknown. Inspect 'status', 'command list', the error details and the current page before deciding whether to retry; do not replay side-effecting commands automatically.",
             },
           },
         },

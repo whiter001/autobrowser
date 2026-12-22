@@ -1,4 +1,5 @@
 import { isRecord, type CommandResponse } from './client.js'
+import { normalizeErrorEnvelope, projectErrorEnvelope } from '../core/error-envelope.js'
 import { toTextValue } from '../core/text.js'
 import {
   createWebDriverClient,
@@ -31,15 +32,18 @@ const KEY_MAP: Record<string, string> = {
 }
 
 function unsupported(engine: string, command: string, detail?: string): CommandResponse {
-  return {
-    ok: false,
-    error: {
+  const envelope = normalizeErrorEnvelope(
+    {
       code: 'BROWSER_CAPABILITY_UNSUPPORTED',
       message: detail || `${command} is not supported by the ${engine} WebDriver adapter`,
-      suggestedAction:
-        'Use the supported WebDriver core commands, or run this command with --engine chromium.',
       details: { engine, command },
     },
+    { fallbackCode: 'BROWSER_CAPABILITY_UNSUPPORTED' },
+  )
+
+  return {
+    ok: false,
+    error: projectErrorEnvelope(envelope),
   }
 }
 
@@ -392,14 +396,17 @@ export function createWebDriverCommandHandler({
       }
     } catch (error) {
       const failure = error as WebDriverError
-      return {
-        ok: false,
-        error: {
+      const envelope = normalizeErrorEnvelope(
+        {
           message: failure.message,
           code: failure.code || 'WEBDRIVER_COMMAND_ERROR',
           ...(failure.details !== undefined ? { details: failure.details } : {}),
-          ...(failure.suggestedAction ? { suggestedAction: failure.suggestedAction } : {}),
         },
+        { fallbackCode: 'WEBDRIVER_COMMAND_ERROR' },
+      )
+      return {
+        ok: false,
+        error: projectErrorEnvelope(envelope),
       }
     }
   }

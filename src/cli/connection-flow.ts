@@ -23,7 +23,11 @@ import {
   type ConnectionTarget,
 } from './connection.js'
 import { classifyCommandConnectionError } from '../core/command-outcome.js'
-import { normalizeErrorEnvelope, type ErrorEnvelope } from '../core/error-envelope.js'
+import {
+  normalizeErrorEnvelope,
+  projectErrorEnvelope,
+  type ErrorEnvelope,
+} from '../core/error-envelope.js'
 import {
   isServerSnapshotStatus,
   normalizeSavedPort,
@@ -71,11 +75,7 @@ function createInvalidCommandArgsResponse(error: unknown): CommandResponse {
 
   return {
     ok: false,
-    error: {
-      message: envelope.message,
-      code: envelope.code,
-      ...(envelope.details === undefined ? {} : { details: envelope.details }),
-    },
+    error: projectErrorEnvelope(envelope),
   }
 }
 

@@ -1,6 +1,6 @@
 import {
   normalizeErrorEnvelope,
-  readErrorSuggestedAction,
+  projectErrorEnvelope,
   type ErrorEnvelope,
 } from '../../src/core/error-envelope.js'
 import type { ErrorWithCode } from './error-types.js'
@@ -70,20 +70,15 @@ export function serializeCommandFailure(error: unknown): {
 // suggestedAction/ref/pageEpoch 等引导字段对 AI 自愈很关键，两条路径都不能丢
 
 /**
- * 把任意异常收敛成结构化错误（message/code/suggestion/details），
+ * 把任意异常收敛成结构化错误（message/code/retryable/suggestion/details），
  * 保证扩展侧的机器可读信息在 CLI 端不丢失。
- * 封套字段来自 core 的统一构造；这里只按扩展既有协议形状投影：
- * suggestedAction 仅在错误显式给出时输出，保持旧响应字节不变。
+ * 封套字段来自 core 的统一构造（含中央错误表兜底的 suggestedAction），
+ * 这里只按扩展既有协议形状投影，并保留 ref / pageEpoch 等扩展字段。
  */
 export function serializeCommandError(error: unknown): SerializedCommandError {
   const envelope = buildCommandErrorEnvelope(error)
-  const explicitSuggestedAction = readErrorSuggestedAction(error)
   return {
-    message: envelope.message,
-    code: envelope.code,
-    retryable: envelope.retryable,
-    ...(typeof envelope.details !== 'undefined' ? { details: envelope.details } : {}),
-    ...(explicitSuggestedAction ? { suggestedAction: explicitSuggestedAction } : {}),
+    ...projectErrorEnvelope(envelope),
     ...(envelope.ref ? { ref: envelope.ref } : {}),
     ...(typeof envelope.expectedPageEpoch === 'number'
       ? { expectedPageEpoch: envelope.expectedPageEpoch }
