@@ -1,5 +1,5 @@
 import { isRecord } from '../../src/core/record.js'
-import { commandWorkspaceGlobal, commandWorkspaceTarget } from '../../src/core/commands/schema.js'
+import { commandWorkspaceTarget } from '../../src/core/commands/schema.js'
 import type { CommandArgs } from './types.js'
 
 /**
@@ -29,11 +29,6 @@ export function applyBatchStepOverrides(
       }
     }),
   }
-}
-
-/** 工作区下的全局命令：能力由 CommandDescriptor.workspaceGlobal 统一声明。 */
-export function isWorkspaceGlobalCommand(command: string): boolean {
-  return commandWorkspaceGlobal(command)
 }
 
 /** 工作区下需要绑定目标 tab 的命令：委托 CommandDescriptor 派生的统一判定（含 window new 排除项）。 */

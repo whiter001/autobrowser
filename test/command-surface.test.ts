@@ -1,6 +1,4 @@
 import { describe, expect, test } from 'bun:test'
-import { readFile } from 'node:fs/promises'
-import path from 'node:path'
 import { COMMAND_LOADERS } from '../src/cli/commands/index.js'
 import { COMMAND_ACTIONS, SET_RESETTABLE_VALUE_TYPES } from '../src/cli/commands/actions.js'
 import { HELP_ROOT, type HelpNode } from '../src/cli/help.js'
@@ -8,7 +6,11 @@ import { validateCommandArgs } from '../src/core/command-spec.js'
 import { runCli } from './command-line-test-utils.js'
 import { createCommandHandlers } from '../extension/background/command-handlers.js'
 import { COMMAND_CATALOG } from '../src/core/command-catalog.js'
-import { commandAutoSnapshots, commandSkipsTabQueue } from '../src/core/command-definitions.js'
+import {
+  commandAutoSnapshots,
+  commandSkipsTabQueue,
+  commandSupportsTabTargetAction,
+} from '../src/core/command-definitions.js'
 import {
   COMMAND_TREE,
   FIND_MAX_WITHIN_LAYERS,
@@ -31,7 +33,12 @@ import {
 import { READ_PAGE_PDF_MAX_BYTES } from '../src/core/pdfjs-assets.js'
 import { RECIPE_MAX_TIMEOUT_MS, RECIPE_MIN_TIMEOUT_MS } from '../src/node/recipe.js'
 import { createMinimalRouter } from './fixtures/minimal-router.js'
-import { stub } from './test-doubles.js'
+import { classifyCommandControl } from '../extension/background/command-router/queue.js'
+import { createCommandResultContext } from '../extension/background/command-router/execution-context.js'
+import { lazyValue } from '../extension/background/lazy.js'
+import { createExtensionState } from '../extension/background/state.js'
+import type { PageObserveDomain } from '../extension/background/command-domains.js'
+import { stub, stubDomain, stubTab } from './test-doubles.js'
 import {
   COMMANDS_REFERENCE_PATH,
   extractCommandListLines,
@@ -362,24 +369,83 @@ describe('command catalog queue and auto-snapshot capabilities', () => {
     expect(commandAutoSnapshots('not-a-command')).toBe(false)
   })
 
-  test('extension router derives both capabilities from the shared catalog instead of local lists', async () => {
-    const source = (
-      await Promise.all(
-        ['entry.ts', 'execution-context.ts'].map((file) =>
-          readFile(
-            path.resolve(import.meta.dir, `../extension/background/command-router/${file}`),
-            'utf8',
-          ),
-        ),
+  test('extension router derives control and auto-snapshot decisions from the shared catalog', async () => {
+    // 不再 grep router 源码字符串：直接断言 router 实际消费的判定出口逐项对齐 COMMAND_CATALOG。
+    // 1) 控制面 / network har 控制规则：对每个目录命令 × CLI 动作采样，与 descriptor 元数据一致；
+    //    任何本地硬编码名单（绕开 skipsTabQueue / tabTargetActions）都会在这里漂移。
+    const actionSamples = new Set<string>([''])
+    for (const entry of Object.values(ACTION_TABLE)) {
+      for (const action of entry.actions) actionSamples.add(action)
+    }
+    for (const descriptor of COMMAND_CATALOG) {
+      for (const action of actionSamples) {
+        const classification = classifyCommandControl(descriptor.name, action, '')
+        const tabTargetable = commandSupportsTabTargetAction(descriptor.name, action)
+        expect(classification.tabTargetable).toBe(tabTargetable)
+        expect(classification.controlCommand).toBe(
+          descriptor.skipsTabQueue === true && !tabTargetable,
+        )
+        expect(classification.networkControl).toBe(false)
+      }
+    }
+    // network har 的 stop/status/recover 是唯一的 networkControl 组合；start 仍按普通命令排队。
+    for (const subaction of ['', 'start', 'stop', 'status', 'recover', 'export']) {
+      expect(classifyCommandControl('network', 'har', subaction).networkControl).toBe(
+        subaction === 'stop' || subaction === 'status' || subaction === 'recover',
       )
-    ).join('\n')
-    // 源码级不变式与下方运行时行为测试测的不是同一件事：这里锁「router 里没有第二份本地能力清单」，
-    // 防止有人为了让某命令跳过队列/自动快照，在 router 手写本地名单绕开共享 catalog。
-    expect(source).not.toContain('CONTROL_COMMANDS')
-    expect(source).not.toContain('AUTO_SNAPSHOT_COMMANDS')
-    expect(source).toContain('commandSkipsTabQueue')
-    expect(source).toContain('commandAutoSnapshots')
-    expect(source).toContain('commandSkipsTabQueue(command) && !tabTargetable')
+    }
+    expect(classifyCommandControl('status', '', '')).toEqual({
+      tabTargetable: false,
+      controlCommand: true,
+      networkControl: false,
+    })
+    expect(classifyCommandControl('network', 'har', 'stop')).toEqual({
+      tabTargetable: true,
+      controlCommand: false,
+      networkControl: true,
+    })
+    expect(classifyCommandControl('script', 'add', '')).toEqual({
+      tabTargetable: true,
+      controlCommand: false,
+      networkControl: false,
+    })
+    expect(classifyCommandControl('script', 'list', '')).toEqual({
+      tabTargetable: false,
+      controlCommand: false,
+      networkControl: false,
+    })
+
+    // 2) 自动快照：调用 router 的结果上下文真实执行一次 withAutoSnapshot，逐命令核对行为。
+    //    若执行侧维护了本地 AUTO_SNAPSHOT_COMMANDS 清单而与 catalog 不一致，这里会漂移。
+    const state = createExtensionState(57978)
+    state.session.autoSnapshot = true
+    const snapshotCalls: string[] = []
+    const resultContext = createCommandResultContext({
+      state,
+      pageObserve: lazyValue(
+        stubDomain<PageObserveDomain>({
+          snapshotTab: async () => {
+            snapshotCalls.push('snapshotTab')
+            return { snapshotId: 'snapshot-1' }
+          },
+        }),
+      ),
+      getTargetTab: async () => stubTab(1),
+    })
+    for (const descriptor of COMMAND_CATALOG) {
+      snapshotCalls.length = 0
+      const result = await resultContext.withAutoSnapshot({
+        command: descriptor.name,
+        tabId: 1,
+        pinnedTabId: null,
+        result: { ok: true },
+        executionFrame: null,
+      })
+      const expected = descriptor.autoSnapshot === true
+      expect(snapshotCalls.length).toBe(expected ? 1 : 0)
+      expect(Object.prototype.hasOwnProperty.call(result, 'snapshot')).toBe(expected)
+      expect(commandAutoSnapshots(descriptor.name)).toBe(expected)
+    }
   })
 
   test('extension router applies catalog queue and auto-snapshot capabilities at runtime', async () => {

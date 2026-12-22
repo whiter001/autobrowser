@@ -8,6 +8,38 @@ import { resolveTabInput } from '../targeting.js'
 import { readTabInputArg } from '../command-router-context.js'
 import type { CommandArgs, ExtensionState, TabInput } from '../types.js'
 
+export interface CommandControlClassification {
+  /** 当前 action 是否绑定 tab 目标（如 script add；script list/remove 不绑定） */
+  tabTargetable: boolean
+  /** 控制面命令：descriptor 标记 skipsTabQueue 且当前 action 不是 tab 目标 */
+  controlCommand: boolean
+  /** network har 的 stop/status/recover：不占用 tab FIFO，也不绑定目标 tab */
+  networkControl: boolean
+}
+
+/** network har 中不占用 tab FIFO / 不绑定目标 tab 的控制子命令（与 har 生命周期控制一致）。 */
+const NETWORK_HAR_CONTROL_SUBACTIONS: readonly string[] = ['stop', 'status', 'recover']
+
+/**
+ * 控制面判定的单一出处：entry 的单命令路由与 batch 队列扫描共用同一纯函数，
+ * 避免「控制命令 / network har 控制子命令」规则在两边各写一份后漂移。
+ */
+export function classifyCommandControl(
+  command: string,
+  action: string,
+  subaction: string,
+): CommandControlClassification {
+  const tabTargetable = commandSupportsTabTargetAction(command, action)
+  return {
+    tabTargetable,
+    controlCommand: commandSkipsTabQueue(command) && !tabTargetable,
+    networkControl:
+      command === 'network' &&
+      action === 'har' &&
+      NETWORK_HAR_CONTROL_SUBACTIONS.includes(subaction),
+  }
+}
+
 /**
  * 计算 batch 命令的队列 key：按步骤实际目标 tab 归组，而不是一律落到全局当前目标 tab。
  *
@@ -70,15 +102,10 @@ export function resolveBatchQueueKey(
       }
 
       const stepAction = typeof stepArgs.action === 'string' ? stepArgs.action : ''
-      const stepTabTargetable = commandSupportsTabTargetAction(cmd, stepAction)
-      const stepControl = commandSkipsTabQueue(cmd) && !stepTabTargetable
       const stepSubaction = typeof stepArgs.subaction === 'string' ? stepArgs.subaction : ''
-      const stepNetworkControl =
-        cmd === 'network' &&
-        stepAction === 'har' &&
-        ['stop', 'status', 'recover'].includes(stepSubaction)
+      const stepControl = classifyCommandControl(cmd, stepAction, stepSubaction)
       // 不占用 tab FIFO 的步骤不影响 batch 的队列归属
-      if (stepControl || stepNetworkControl || cmd === 'download') continue
+      if (stepControl.controlCommand || stepControl.networkControl || cmd === 'download') continue
 
       const stepExplicit = readTabInputArg(stepArgs, 'handle') || readTabInputArg(stepArgs, 'tabId')
       if (stepExplicit != null && String(stepExplicit).trim() !== '') {

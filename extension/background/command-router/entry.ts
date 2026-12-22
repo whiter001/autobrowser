@@ -21,10 +21,6 @@ import {
 } from '../command-router-context.js'
 import { isRecord } from '../../../src/core/record.js'
 import { validateCommandArgs } from '../../../src/core/command-spec/index.js'
-import {
-  commandSkipsTabQueue,
-  commandSupportsTabTargetAction,
-} from '../../../src/core/commands/schema.js'
 import { resolveEffectiveFrameSelector } from '../targeting.js'
 import type { ExtensionControlDomain } from '../extension-control.js'
 import type {
@@ -38,7 +34,7 @@ import type { CommandArgs, CommandMessage, FrameSelector, TabInput, TabSummary }
 import { createLazy, type Lazy } from '../lazy.js'
 import { createCommandGuards } from './guards.js'
 import { createPageCommandTracker } from './page-command-tracker.js'
-import { planCommandQueue, resolveBatchQueueKey } from './queue.js'
+import { classifyCommandControl, planCommandQueue, resolveBatchQueueKey } from './queue.js'
 import { recordAction, recordCommandFailure } from './records.js'
 import {
   buildCommandRunScope,
@@ -221,15 +217,16 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     const pageSize = readOptionalNumberArg(args, 'pageSize')
     const limit = readOptionalNumberArg(args, 'limit')
     const cursor = readStringArg(args, 'cursor')
-    // tab 目标按 action 粒度判定：script add 要走正常目标解析，script list/remove 仍是控制面命令
-    const tabTargetable = commandSupportsTabTargetAction(command, action)
-    const controlCommand = commandSkipsTabQueue(command) && !tabTargetable
+    // tab 目标按 action 粒度判定；控制面/network har 控制规则与 batch 队列扫描共用同一纯函数。
+    const { tabTargetable, controlCommand, networkControl } = classifyCommandControl(
+      command,
+      action,
+      subaction,
+    )
 
     // fallback note 与旧模式的全局查询口径都要用固定之前的目标。
     const targetTabIdBeforeCommand = state.targeting.targetTabId
     const legacyQueryTargetTabId = resolveEffectiveTargetTabId(state, explicitTabTarget)
-    const networkControl =
-      command === 'network' && action === 'har' && ['stop', 'status', 'recover'].includes(subaction)
     let pinnedTabId: number | null = null
     let batchQueueKey: string | null = null
     let autoAttachedTabId: number | null = null

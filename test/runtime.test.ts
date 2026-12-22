@@ -633,7 +633,10 @@ describe('runtime snapshot', () => {
 
     const stateDir = path.join(homeDir, '.autobrowser')
     await mkdir(stateDir, { recursive: true })
-    const staleTemp = path.join(stateDir, 'state.json.1234.deadbeef.tmp')
+    const staleTemp = path.join(
+      stateDir,
+      'state.json.1234.00000000-0000-4000-8000-000000000005.tmp',
+    )
     await writeFile(staleTemp, '{')
     const hourAgo = new Date(Date.now() - 3_600_000)
     await utimes(staleTemp, hourAgo, hourAgo)

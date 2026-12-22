@@ -265,7 +265,9 @@ export function createBodyFetcher({
     // 等待队列也计入预算，stop 不会被排队工作无限拖延。
     const timer = setTimeout(() => {
       // 超时的尝试作废：finish 会清理 record 缓存，后续 detail 能重新发起真正的 CDP 抓取。
-      task.finish('Network.getResponseBody timed out after 30000ms (including queue wait)')
+      task.finish(
+        `Network.getResponseBody timed out after ${NETWORK_BODY_FETCH_TIMEOUT_MS}ms (including queue wait)`,
+      )
       // 底层 CDP 可能仍挂起，但本地槽必须归还，排队工作才能继续；底层 finally 只会释放一次。
       releaseBodySlot(task)
       pumpBodyQueue()

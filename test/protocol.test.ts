@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { access, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import * as fsPromises from 'node:fs/promises'
 import { createServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -105,28 +106,84 @@ describe('protocol file helpers', () => {
     const stateDir = path.join(tempDir, '.autobrowser')
     await mkdir(stateDir, { recursive: true })
 
-    const staleState = path.join(stateDir, 'state.json.1234.deadbeef.tmp')
-    const staleToken = path.join(stateDir, 'token.1234.deadbeef.tmp')
-    const fresh = path.join(stateDir, 'config.json.9999.fresh.tmp')
+    // writeFileAtomically 的实际命名：<目标文件名>.<pid>.<uuid>.tmp（任意目标文件名）。
+    const staleState = path.join(
+      stateDir,
+      'state.json.1234.00000000-0000-4000-8000-000000000001.tmp',
+    )
+    const staleToken = path.join(stateDir, 'token.1234.00000000-0000-4000-8000-000000000002.tmp')
+    const staleWebdriver = path.join(
+      stateDir,
+      'webdriver-firefox.json.1234.00000000-0000-4000-8000-000000000003.tmp',
+    )
+    const fresh = path.join(stateDir, 'config.json.9999.00000000-0000-4000-8000-000000000004.tmp')
     const unrelated = path.join(stateDir, 'notes.txt')
+    const plainTmp = path.join(stateDir, 'notes.tmp')
     await writeFile(staleState, '{')
     await writeFile(staleToken, '{')
+    await writeFile(staleWebdriver, '{')
     await writeFile(fresh, '{')
     await writeFile(unrelated, 'keep me')
+    await writeFile(plainTmp, 'keep me too')
 
     const hourAgo = new Date(Date.now() - 3_600_000)
     await utimes(staleState, hourAgo, hourAgo)
     await utimes(staleToken, hourAgo, hourAgo)
+    await utimes(staleWebdriver, hourAgo, hourAgo)
 
     await cleanupStaleTempFiles(tempDir)
 
     await expect(access(staleState)).rejects.toThrow()
     await expect(access(staleToken)).rejects.toThrow()
-    // 新鲜（仍在写入中）的临时文件和无关文件不应被删
+    await expect(access(staleWebdriver)).rejects.toThrow()
+    // 新鲜（仍在写入中）的临时文件、无关文件以及不符合 writeFileAtomically 命名的 .tmp 不应被删
     // （bun 的 access() 成功时 resolve 为 null，因此这里直接 await，缺文件会抛 ENOENT）
     await access(fresh)
     await access(unrelated)
+    await access(plainTmp)
   })
+
+  test('passes the requested mode to writeFile when creating the temp file', async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-protocol-test-'))
+    tempDirs.push(tempDir)
+    const filePath = path.join(tempDir, '.autobrowser', 'token')
+    const options: Array<unknown> = []
+    const originalWriteFile = fsPromises.writeFile
+    const spy = spyOn(fsPromises, 'writeFile').mockImplementation(async (file, data, opts) => {
+      if (String(file).endsWith('.tmp')) options.push(opts)
+      await originalWriteFile(file, data, opts)
+    })
+    try {
+      await writeJsonFile(filePath, { token: 'secret' })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(options).toEqual([{ encoding: 'utf8', mode: 0o600 }])
+  })
+
+  test.skipIf(process.platform === 'win32')(
+    'creates the temp file with restricted permissions before chmod runs',
+    async () => {
+      const tempDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-protocol-test-'))
+      tempDirs.push(tempDir)
+      const filePath = path.join(tempDir, '.autobrowser', 'state.json')
+      const observedModes: number[] = []
+      const originalWriteFile = fsPromises.writeFile
+      const spy = spyOn(fsPromises, 'writeFile').mockImplementation(async (file, data, opts) => {
+        await originalWriteFile(file, data, opts)
+        if (String(file).endsWith('.tmp')) {
+          observedModes.push((await stat(String(file))).mode & 0o777)
+        }
+      })
+      try {
+        await writeJsonFile(filePath, { version: 1 })
+      } finally {
+        spy.mockRestore()
+      }
+      // 在 writeFile 刚完成、chmod 尚未执行时，临时文件就已经是 0o600，不存在宽权限窗口。
+      expect(observedModes).toEqual([0o600])
+    },
+  )
 
   test('tolerates a missing state directory during temp cleanup', async () => {
     const tempDir = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-protocol-test-'))

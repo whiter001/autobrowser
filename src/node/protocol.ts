@@ -83,8 +83,17 @@ export function isValidPort(port: number): boolean {
   return Number.isInteger(port) && port >= 1 && port <= 65535
 }
 
-/** 状态文件临时文件命名：<basename>.<pid>.<uuid>.tmp */
-const TEMP_FILE_NAME_PATTERN = /^(state\.json|token|config\.json)\.[^/]+\.tmp$/
+/** writeFileAtomically 的临时文件命名：<目标文件名>.<pid>.<uuid>.tmp。 */
+function atomicTempPath(filePath: string): string {
+  return `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`
+}
+
+/**
+ * 启动清理与 atomicTempPath 共用同一命名约定：任意目标文件名 + .<pid>.<uuid>.tmp。
+ * 不再只列 state.json/token/config.json —— writeJsonFile 也用于 webdriver、session、recipe、collect 等。
+ */
+const TEMP_FILE_NAME_PATTERN =
+  /^.+\.[0-9]+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/
 /** 启动清理时仅删除明显是上一次崩溃残留的临时文件（默认老于 5s），避免误删并发写入中的临时文件 */
 
 /**
@@ -218,7 +227,8 @@ async function replaceFile(tempPath: string, filePath: string): Promise<void> {
 /**
  * 原子写文件：先写同目录临时文件，再一次性替换目标，任何时刻读到的目标要么是旧的完整内容、
  * 要么是新的完整内容（Windows 上也不能直接覆盖写，否则并发读会读到截断/新旧混合的半截 JSON）。
- * mode 传入时在替换之前收紧临时文件权限，避免目标文件出现权限窗口期；Windows 不支持 chmod 语义，保持不调用。
+ * mode 传入时在创建临时文件时就用目标权限，再用 chmod 兜底，消除「默认 umask 权限 → chmod」的
+ * 宽权限窗口期；Windows 不使用 chmod 语义，只把 mode 交给 writeFile（系统忽略 POSIX 权限位）。
  */
 export async function writeFileAtomically(
   filePath: string,
@@ -226,9 +236,13 @@ export async function writeFileAtomically(
   options: { mode?: number } = {},
 ): Promise<void> {
   await mkdir(path.dirname(filePath), { recursive: true })
-  const tempPath = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`
+  const tempPath = atomicTempPath(filePath)
   try {
-    await writeFile(tempPath, content, 'utf8')
+    await writeFile(
+      tempPath,
+      content,
+      options.mode === undefined ? 'utf8' : { encoding: 'utf8', mode: options.mode },
+    )
     if (process.platform !== 'win32' && options.mode !== undefined) {
       try {
         await chmod(tempPath, options.mode)
