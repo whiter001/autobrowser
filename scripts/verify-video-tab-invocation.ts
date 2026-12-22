@@ -378,6 +378,25 @@ function describeFailure(label: string, response: CommandResponse): void {
   console.error(`  ${label}: ok=${response.ok} error=${JSON.stringify(response.error, null, 2)}`)
 }
 
+/**
+ * 打印用摘要：video stop 的 result.data 是整段视频的 base64（数百 KB），不能原样打到 stdout。
+ * 省略正文，只保留长度等摘要字段，避免日志被淹没与视频内容外泄。
+ */
+function summarizeCommandResponse(response: CommandResponse | null): unknown {
+  if (!response) return response
+  const result = response.result as Record<string, unknown> | undefined
+  if (!result || typeof result !== 'object' || typeof result.data !== 'string') return response
+  const { data, ...rest } = result
+  return {
+    ...response,
+    result: { ...rest, dataOmitted: true, dataLength: data.length },
+  }
+}
+
+function summarizeOutcome(outcome: ProbeOutcome): unknown {
+  return { ...outcome, stopResponse: summarizeCommandResponse(outcome.stopResponse) }
+}
+
 /** 返回一个在扩展 Service Worker 上下文里执行表达式并取回的 helper（CDP Runtime.evaluate）。 */
 function createSwEvaluator(
   cdp: CdpClient,
@@ -495,6 +514,53 @@ async function run(): Promise<number> {
   let cdp: CdpClient | null = null
   let recordingStarted = false
   let targetTabId: number | null = null
+  let cleanupPromise: Promise<void> | null = null
+  let cleanedWithKeepOpen: boolean | null = null
+
+  /**
+   * 幂等清理：正常退出与信号退出共用同一个 promise，避免重复 kill / 重复删除。
+   * --keep-open 只在正常退出时保留 Chrome 与临时目录；信号中断一律结束 Chrome 进程树并删临时目录。
+   */
+  function cleanup(keepChromeOpen: boolean): Promise<void> {
+    if (!cleanupPromise) {
+      cleanedWithKeepOpen = keepChromeOpen
+      cleanupPromise = (async () => {
+        if (!keepChromeOpen) {
+          cdp?.close()
+          await killChrome(chrome)
+          await removeDirectory(profileDir)
+        }
+        servers?.stop()
+        httpServer.close()
+        if (!keepChromeOpen) await removeDirectory(homeDir)
+      })()
+    } else if (!keepChromeOpen && cleanedWithKeepOpen === true) {
+      // 正常退出已按 --keep-open 跳过清理，随后才收到信号：在清理末尾补做强制清理。
+      cleanedWithKeepOpen = false
+      cleanupPromise = cleanupPromise.then(async () => {
+        cdp?.close()
+        await killChrome(chrome)
+        await removeDirectory(profileDir)
+        await removeDirectory(homeDir)
+      })
+    }
+    return cleanupPromise
+  }
+
+  let signalHandling = false
+  const handleSignal = (signal: NodeJS.Signals): void => {
+    const exitCode = signal === 'SIGINT' ? 130 : 143
+    if (signalHandling) process.exit(exitCode)
+    signalHandling = true
+    console.error(`\n[probe] 收到 ${signal}：结束 Chrome 进程树并清理临时目录后退出`)
+    void cleanup(false).finally(() => {
+      process.exit(exitCode)
+    })
+  }
+  const handleSigint = (): void => handleSignal('SIGINT')
+  const handleSigterm = (): void => handleSignal('SIGTERM')
+  process.on('SIGINT', handleSigint)
+  process.on('SIGTERM', handleSigterm)
 
   try {
     servers = await startServers({ homeDir, relayPort, ipcPort, token })
@@ -505,7 +571,11 @@ async function run(): Promise<number> {
     let launched = false
     let lastLaunchError: unknown = null
     for (const binary of chromeBinaries) {
+      // 复用同一个 profileDir 时，先清掉上一次候选/上一次运行遗留的端口文件，
+      // 否则 waitForDevToolsActivePort 会读到旧端口并误连。
+      await rm(path.join(profileDir, 'DevToolsActivePort'), { force: true })
       const candidate = spawnChrome(binary, profileDir, extensionDir, headed)
+      chrome = candidate
       let stderr = ''
       candidate.stderr?.on('data', (chunk: Buffer) => {
         stderr = `${stderr}${chunk.toString()}`.slice(-4000)
@@ -515,16 +585,12 @@ async function run(): Promise<number> {
       try {
         const devtoolsUrl = await waitForDevToolsActivePort(profileDir, 20_000)
         cdp = await connectCdp(devtoolsUrl)
-        chrome = candidate
         launched = true
         break
       } catch (error) {
         lastLaunchError = error instanceof Error ? error : new Error(String(error))
-        try {
-          candidate.kill()
-        } catch {
-          // 已退出
-        }
+        await killChrome(candidate)
+        if (chrome === candidate) chrome = null
         console.warn(
           `[verify-video-tab-invocation] chrome candidate failed: ${binary}`,
           stderr.slice(-500),
@@ -785,17 +851,11 @@ async function run(): Promise<number> {
       console.log(
         `[probe] --keep-open：保留 Chrome（pid=${chrome?.pid ?? '?'}，profile=${profileDir}）`,
       )
-    } else {
-      cdp?.close()
-      await killChrome(chrome)
-      await removeDirectory(profileDir)
     }
-    servers?.stop()
-    httpServer.close()
-    if (!options.keepOpen) await removeDirectory(homeDir)
-    console.log(
-      `[probe] outcome=${JSON.stringify({ ...outcome, diagnostics: outcome.diagnostics }, null, 2)}`,
-    )
+    await cleanup(options.keepOpen)
+    console.log(`[probe] outcome=${JSON.stringify(summarizeOutcome(outcome), null, 2)}`)
+    process.removeListener('SIGINT', handleSigint)
+    process.removeListener('SIGTERM', handleSigterm)
   }
 }
 

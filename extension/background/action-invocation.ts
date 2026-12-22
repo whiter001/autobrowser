@@ -11,8 +11,16 @@
  * （不落盘、不进 8 个持久化键集合），浏览器重启后不会留下虚假的「调用过」记录。
  *
  * 记录按 tabId 精确区分：在别的标签页点图标只改那一个 tabId 的条目，不会覆盖/抹掉本页记录。
+ * 记录有界（最多 ACTION_INVOCATION_MAX_TABS 个标签页，超限淘汰调用时间最早的），
+ * 并在 tab 关闭或顶层文档导航后删除对应条目（后者见 registerActionInvocationNavigationListener）。
  */
 export const ACTION_INVOCATION_STORAGE_KEY = 'autobrowser.actionInvocation.v1'
+
+/**
+ * 记录最多保留的标签页条目数：与仓库既有的会话级有界记录（NEW_TAB_MAX_RECORDS=20）同一量级。
+ * 超过上限时按调用时间淘汰最旧的条目 —— 诊断关心最近的调用，最旧条目最先失去意义。
+ */
+export const ACTION_INVOCATION_MAX_TABS = 20
 
 export interface ActionInvocationRecord {
   /** tabId（十进制字符串）→ 该标签页最近一次被用户调用扩展的时间（ISO 8601） */
@@ -32,6 +40,25 @@ function isTimestamp(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && Number.isFinite(Date.parse(value))
 }
 
+/**
+ * 只保留调用时间最新的若干条；时间相同时把 tabId 小的当作更旧。没有超限时原样返回。
+ */
+function trimOldestInvocations(tabs: Record<string, string>): Record<string, string> {
+  const keys = Object.keys(tabs)
+  if (keys.length <= ACTION_INVOCATION_MAX_TABS) return tabs
+  const oldestFirst = [...keys].sort((left, right) => {
+    const delta = Date.parse(tabs[left] ?? '') - Date.parse(tabs[right] ?? '')
+    return delta !== 0 ? delta : Number(left) - Number(right)
+  })
+  const evicted = new Set(oldestFirst.slice(0, keys.length - ACTION_INVOCATION_MAX_TABS))
+  const kept: Record<string, string> = {}
+  for (const key of keys) {
+    const value = tabs[key]
+    if (!evicted.has(key) && value !== undefined) kept[key] = value
+  }
+  return kept
+}
+
 /** 只接受合法 tabId 与可解析的时间戳；脏数据按空记录/跳过该条目处理，不抛错。 */
 export function normalizeActionInvocation(raw: unknown): ActionInvocationRecord {
   const tabs: Record<string, string> = {}
@@ -44,11 +71,11 @@ export function normalizeActionInvocation(raw: unknown): ActionInvocationRecord 
     if (!Number.isSafeInteger(tabId) || !isTimestamp(value)) continue
     tabs[key] = value
   }
-  return { tabs }
+  return { tabs: trimOldestInvocations(tabs) }
 }
 
 /**
- * 记录一次真实调用：只写被点击的那个 tabId，其它标签页的条目原样保留。
+ * 记录一次真实调用：只写被点击的那个 tabId，其它标签页的条目原样保留（超过上限时淘汰最旧的）。
  * tabId 非法或时间戳不可解析时返回原记录（不产生不可用的状态）。
  */
 export function recordActionInvocation(
@@ -57,7 +84,23 @@ export function recordActionInvocation(
   invokedAt: string,
 ): ActionInvocationRecord {
   if (!isPositiveTabId(tabId) || !isTimestamp(invokedAt)) return record
-  return { tabs: { ...record.tabs, [String(tabId)]: invokedAt } }
+  return { tabs: trimOldestInvocations({ ...record.tabs, [String(tabId)]: invokedAt }) }
+}
+
+/**
+ * 删除某个 tabId 的记录（tab 关闭、或在顶层导航后 activeTab 授予失效）。
+ * tabId 非法或本来就没有该条目时返回原记录。
+ */
+export function removeActionInvocation(
+  record: ActionInvocationRecord,
+  tabId: number,
+): ActionInvocationRecord {
+  if (!isPositiveTabId(tabId)) return record
+  const key = String(tabId)
+  if (!Object.prototype.hasOwnProperty.call(record.tabs, key)) return record
+  const tabs = { ...record.tabs }
+  delete tabs[key]
+  return { tabs }
 }
 
 /** 最近一次调用发生在哪个标签页（按记录时间取最大；从未调用返回 null）。 */
@@ -86,9 +129,22 @@ export interface ActionInvocationStorage {
 }
 
 export interface ActionInvocationStore {
+  /** 读取当前记录；storage 读失败时按无记录处理（只读诊断，不因此中断调用方）。 */
   read: () => Promise<ActionInvocationRecord>
+  /**
+   * 记录一次调用（读-改-写串行）。
+   * storage 读失败时放弃本次写入并 reject：拿空记录当基底会把其它 tab 的既有记录整份抹掉，
+   * 留给下一次点击/写入在成功读取后再补。
+   */
   record: (tabId: number, invokedAt?: string) => Promise<ActionInvocationRecord>
+  /**
+   * 删除某个标签页的记录（tab 关闭、或顶层导航后 activeTab 失效）。
+   * 读失败时同样放弃本次写入并 reject；本来没有该 tab 的条目时不写盘。
+   */
+  forget: (tabId: number) => Promise<ActionInvocationRecord>
 }
+
+type RawRead = { ok: true; record: ActionInvocationRecord } | { ok: false; error: unknown }
 
 /**
  * 读-改-写包装。记录是「一个键里的整份对象」，所以连续点多个标签页时必须串行，
@@ -99,30 +155,59 @@ export function createActionInvocationStore(
 ): ActionInvocationStore {
   let tail: Promise<unknown> = Promise.resolve()
 
-  async function read(): Promise<ActionInvocationRecord> {
+  async function readRaw(): Promise<RawRead> {
     try {
-      return normalizeActionInvocation(await storage.get())
-    } catch {
-      // 读失败时退回空记录：点击记录只是诊断/错误文案的辅助信息，不能反过来打断用户点击。
-      return { tabs: {} }
+      return { ok: true, record: normalizeActionInvocation(await storage.get()) }
+    } catch (error) {
+      return { ok: false, error }
     }
+  }
+
+  async function read(): Promise<ActionInvocationRecord> {
+    const raw = await readRaw()
+    // 读失败时退回空记录：点击记录只是诊断/错误文案的辅助信息，不能反过来打断用户点击。
+    return raw.ok ? raw.record : { tabs: {} }
+  }
+
+  function serialize(task: () => Promise<ActionInvocationRecord>): Promise<ActionInvocationRecord> {
+    const next = tail.then(task)
+    // 单次读/写失败不能堵死后续点击：队列尾巴吞掉错误，错误仍抛给本次调用方。
+    tail = next.catch(() => undefined)
+    return next
+  }
+
+  async function update(
+    mutate: (record: ActionInvocationRecord) => ActionInvocationRecord,
+  ): Promise<ActionInvocationRecord> {
+    const raw = await readRaw()
+    if (!raw.ok) {
+      // 读失败时放弃本次写入：空/陈旧基底写回会抹掉其它 tab 的既有记录。错误抛给调用方兜底。
+      const reason = raw.error instanceof Error ? raw.error.message : String(raw.error)
+      throw new Error(`failed to read action invocation record; write skipped (${reason})`, {
+        cause: raw.error,
+      })
+    }
+    const updated = mutate(raw.record)
+    // 变更函数返回原引用表示无需写盘（例如删除一个本来不存在的 tabId）。
+    if (updated === raw.record) return updated
+    await storage.set(updated)
+    return updated
   }
 
   function record(
     tabId: number,
     invokedAt: string = new Date().toISOString(),
   ): Promise<ActionInvocationRecord> {
-    const next = tail.then(async () => {
-      const updated = recordActionInvocation(await read(), tabId, invokedAt)
-      await storage.set(updated)
-      return updated
-    })
-    // 单次写入失败不能堵死后续点击：队列尾巴吞掉错误，错误仍抛给本次调用方。
-    tail = next.catch(() => undefined)
-    return next
+    return serialize(
+      async () => await update((current) => recordActionInvocation(current, tabId, invokedAt)),
+    )
   }
 
-  return { read, record }
+  function forget(tabId: number): Promise<ActionInvocationRecord> {
+    return serialize(async () => await update((current) => removeActionInvocation(current, tabId)))
+  }
+
+  return { read, record, forget }
 }
 
 export interface ActionClickedEvent {
@@ -143,6 +228,38 @@ export function registerActionInvocationListener(
     if (!isPositiveTabId(tabId)) return
     void store.record(tabId).catch((error: unknown) => {
       console.warn('autobrowser: failed to record action invocation', tabId, error)
+    })
+  })
+}
+
+export interface ActionInvocationNavigationEvent {
+  addListener: (
+    listener: (details: { tabId?: number | undefined; frameId?: number | undefined }) => void,
+  ) => void
+}
+
+/**
+ * 注册顶层文档导航提交（chrome.webNavigation.onCommitted，frameId === 0）后清除该 tab 的调用记录。
+ *
+ * 本地探针（Chrome for Testing 153，无 host_permissions 的探针扩展，用 scripting.executeScript
+ * 是否成功判定 activeTab）实测：
+ * - 跨 origin 导航会撤销该 tab 的 activeTab 授予；
+ * - 同 origin 路径导航 / reload 仍保留授予；fragment / history.pushState 不改变授予，
+ *   它们分别触发 onReferenceFragmentUpdated / onHistoryStateUpdated，不触发 onCommitted。
+ * 这里对任何顶层文档提交都清除记录，是保守取舍：记录只用于只读诊断，video start 的授权判定
+ * 始终由 Chromium 完成 —— 宁可同 origin 导航后少报一个仍有效的 invokedTabId，也不在跨 origin
+ * 导航后继续显示已失效的 invokedTabId。子框架导航不改变顶层文档的授予，忽略。
+ */
+export function registerActionInvocationNavigationListener(
+  event: ActionInvocationNavigationEvent,
+  store: ActionInvocationStore,
+): void {
+  event.addListener((details) => {
+    if (details?.frameId !== 0) return
+    const tabId = details.tabId
+    if (!isPositiveTabId(tabId)) return
+    void store.forget(tabId).catch((error: unknown) => {
+      console.warn('autobrowser: failed to clear action invocation after navigation', tabId, error)
     })
   })
 }

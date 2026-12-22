@@ -101,6 +101,9 @@ function createChromeStub() {
     action: {
       onClicked: actionClicked,
     },
+    webNavigation: {
+      onCommitted: createEvent(),
+    },
     storage: {
       local: {
         get: storageLocalGet,
@@ -197,6 +200,14 @@ function installChromeStub(): ReturnType<typeof createChromeStub> {
   const stub = createChromeStub()
   defineGlobal('chrome', stub)
   return stub
+}
+
+async function readActionInvocationFromSession() {
+  const stored = (await chrome.storage.session.get(ACTION_INVOCATION_STORAGE_KEY)) as Record<
+    string,
+    unknown
+  >
+  return normalizeActionInvocation(stored[ACTION_INVOCATION_STORAGE_KEY])
 }
 
 describe('background runtime lazy domain construction', () => {
@@ -308,6 +319,56 @@ describe('background runtime lazy domain construction', () => {
           String((message as { type?: unknown }).type || '').startsWith('autobrowser.video'),
       ),
     ).toBe(false)
+  })
+
+  test('tab 关闭时清理该 tab 的调用记录（复用既有的 tabs.onRemoved 监听）', async () => {
+    const stub = installChromeStub()
+    const state = createExtensionState(57978)
+    const runtime = createBackgroundRuntime({ state })
+    runtime.activateStartup()
+    await Promise.resolve()
+
+    const onClicked = stub.action.onClicked.listeners[0] as (tab: { id?: number }) => void
+    onClicked({ id: 42 })
+    onClicked({ id: 43 })
+    await Bun.sleep(5)
+    expect(Object.keys((await readActionInvocationFromSession()).tabs).sort()).toEqual(['42', '43'])
+
+    const onRemovedListeners = stub.tabs.onRemoved.listeners
+    expect(onRemovedListeners.length).toBe(1)
+    const onRemoved = onRemovedListeners[0] as (tabId: number) => void
+    onRemoved(42)
+    await Bun.sleep(5)
+    expect(Object.keys((await readActionInvocationFromSession()).tabs)).toEqual(['43'])
+  })
+
+  test('顶层文档导航提交后清除该 tab 的调用记录，子框架导航不清', async () => {
+    const stub = installChromeStub()
+    const state = createExtensionState(57978)
+    const runtime = createBackgroundRuntime({ state })
+    runtime.activateStartup()
+    await Promise.resolve()
+
+    const onClicked = stub.action.onClicked.listeners[0] as (tab: { id?: number }) => void
+    onClicked({ id: 42 })
+    onClicked({ id: 43 })
+    await Bun.sleep(5)
+    expect(Object.keys((await readActionInvocationFromSession()).tabs).sort()).toEqual(['42', '43'])
+
+    const committedListeners = stub.webNavigation.onCommitted.listeners
+    expect(committedListeners.length).toBe(1)
+    const onCommitted = committedListeners[0] as (details: {
+      tabId?: number
+      frameId?: number
+    }) => void
+
+    onCommitted({ tabId: 42, frameId: 9 })
+    await Bun.sleep(5)
+    expect(Object.keys((await readActionInvocationFromSession()).tabs).sort()).toEqual(['42', '43'])
+
+    onCommitted({ tabId: 42, frameId: 0 })
+    await Bun.sleep(5)
+    expect(Object.keys((await readActionInvocationFromSession()).tabs)).toEqual(['43'])
   })
 
   test('video start 取流只传 targetTabId，不传 consumerTabId（行为级回归锁）', async () => {

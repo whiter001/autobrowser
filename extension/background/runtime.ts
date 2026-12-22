@@ -19,6 +19,7 @@ import {
   ACTION_INVOCATION_STORAGE_KEY,
   createActionInvocationStore,
   registerActionInvocationListener,
+  registerActionInvocationNavigationListener,
 } from './action-invocation.js'
 import { createManagedTabFactory } from './managed-tab.js'
 import { createCommandRouter } from './command-router.js'
@@ -500,6 +501,14 @@ export function createBackgroundRuntime({ state }: { state: ExtensionState }) {
         clearTabRuntimeState: (tabId) => {
           if (network.isInitialized()) network().removeRoutesForTab(tabId)
           tabSessions().dispose(tabId)
+          // 关掉的 tab 不会再有 activeTab 授予：顺手清掉它的调用记录，避免记录无界残留。
+          void actionInvocation.forget(tabId).catch((error: unknown) => {
+            console.warn(
+              'autobrowser: failed to clear action invocation for closed tab',
+              tabId,
+              error,
+            )
+          })
           // 关 tab 路径同样要收敛视频录制：清理本地状态并丢弃 offscreen 会话。
           video().handleTabRemoved(tabId)
         },
@@ -560,6 +569,9 @@ export function createBackgroundRuntime({ state }: { state: ExtensionState }) {
     // storage.session）；activeTab 授予由 Chromium 在真实用户调用时自行完成。处理器不
     // 开始/停止录制，不产生任何录制副作用（见 action-invocation.ts）。
     registerActionInvocationListener(chrome.action.onClicked, actionInvocation)
+    // 顶层文档导航提交后清除该 tab 的调用记录：跨 origin 导航会撤销 activeTab，继续保留
+    // 会让 video status 显示已失效的 invokedTabId（本地探针与取舍见 action-invocation.ts）。
+    registerActionInvocationNavigationListener(chrome.webNavigation.onCommitted, actionInvocation)
 
     // 新标签记录：target=_blank / window.open 打开的标签会带上 openerTabId，
     // 点击后据此判断"这次点击是不是开了新标签"。记录是有界的，不会无限增长。
