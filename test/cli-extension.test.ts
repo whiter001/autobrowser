@@ -199,4 +199,48 @@ describe('cli extension command', () => {
     expect(printHelp(['extension', 'enable'])).toContain('原生确认 UI')
     expect(printHelp(['extension', 'disable'])).toContain('不能禁用 autobrowser 自身')
   })
+
+  for (const [args, usage] of [
+    [['reload', '--help'], 'autobrowser extension reload [extension-id]'],
+    [['list', '--help'], 'autobrowser extension list'],
+  ] as const) {
+    test(`prints help for ${args.join(' ')} without sending a request`, async () => {
+      const result = await runExtension([...args])
+      expect(result.code).toBe(0)
+      expect(result.requests).toEqual([])
+      expect(result.stdout).toContain(usage)
+    })
+  }
+
+  for (const [args, usage] of [
+    [['info', '--help'], 'autobrowser extension info'],
+    [['reconnect', '-h'], 'autobrowser extension reconnect'],
+    [['enable', 'foo', '--help'], 'autobrowser extension enable <extension-id>'],
+    [['disable', '--help'], 'autobrowser extension disable <extension-id>'],
+  ] as const) {
+    test(`prints help for ${args.join(' ')} without sending a request`, async () => {
+      const result = await runExtension([...args])
+      expect(result.code).toBe(0)
+      expect(result.requests).toEqual([])
+      expect(result.stdout).toContain(usage)
+    })
+  }
+
+  test('does not treat --help after the -- separator as a help request', async () => {
+    const enable = await runExtension(['enable', '--', '--help'])
+    expect(enable.code).toBe(1)
+    expect(enable.requests).toEqual([])
+    expect(enable.stdout + enable.stderr).toContain(
+      'unexpected argument for extension enable: --help',
+    )
+    expect(enable.stdout + enable.stderr).not.toContain('用法：')
+
+    const reload = await runExtension(['reload', '--', '--help'])
+    expect(reload.code).toBe(1)
+    expect(reload.requests).toEqual([])
+    expect(reload.stdout + reload.stderr).toContain(
+      'unexpected argument for extension reload: --help',
+    )
+    expect(reload.stdout + reload.stderr).not.toContain('用法：')
+  })
 })

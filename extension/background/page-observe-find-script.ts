@@ -29,8 +29,10 @@ export function buildSemanticFindExpression(params: SemanticFindExpressionParams
         const candidatesCount = ${params.candidatesCount};
         const withinSelectors = ${JSON.stringify(params.resolvedWithin)};
         const antTreeNodeSelector = ${JSON.stringify(ANT_TREE_NODE_SELECTOR)};
-        // 可点击判定与候选列表必须同时包含 TreeSelect 节点，否则 role/name 命中了却退回到普通文本节点
-        const actionableSelector = 'a[href],button,input:not([type="hidden"]),textarea,select,summary,[role],[tabindex]:not([tabindex="-1"]),' + antTreeNodeSelector;
+        // 可点击判定与候选列表必须同时包含 TreeSelect 节点，否则 role/name 命中了却退回到普通文本节点。
+        // actionable 上溯还要识别 label：Element Plus 等组件把原生 radio/checkbox 视觉隐藏进 label，
+        // 真正承载点击/勾选语义的是 label，不能让内部 span 越过 label 上溯到 radiogroup 容器。
+        const actionableSelector = 'a[href],button,input:not([type="hidden"]),textarea,select,summary,label,[role],[tabindex]:not([tabindex="-1"]),' + antTreeNodeSelector;
 
 ${getPageContextHelpersSource()}
 
@@ -289,6 +291,27 @@ ${getPageRoleNameHelperSource()}
           return node;
         };
 
+        // 同一可操作目标常被内部多层节点同时命中（如 label 与其中的 span）；
+        // 在歧义判定、候选列表与 position 选取前按归一后的 actionable 节点去重，
+        // 合并 exact 标记时保留首个节点，避免同一目标被算成多个匹配。
+        const dedupeByActionableNode = (candidates) => {
+          const normalized = [];
+          const indexByNode = new Map();
+          for (const candidate of candidates) {
+            const node = pickActionableNode(candidate.node) || candidate.node;
+            const existingIndex = indexByNode.get(node);
+            if (existingIndex !== undefined) {
+              if (candidate.exact) {
+                normalized[existingIndex] = { ...normalized[existingIndex], exact: true };
+              }
+              continue;
+            }
+            indexByNode.set(node, normalized.length);
+            normalized.push({ ...candidate, node });
+          }
+          return normalized;
+        };
+
         // 排序键：精确匹配优先于模糊，可交互优先于纯文本兜底；值越小越靠前
         const interactiveSet = new Set(interactiveCandidates);
         const isExactText = (candidate, needle) => {
@@ -465,11 +488,39 @@ ${getPageRoleNameHelperSource()}
           ].includes(inferRole(node));
         };
 
+        // 原生 radio/checkbox 常被组件做成 opacity:0 或 0 尺寸（如 Element Plus 单选项），
+        // 但 label 仍是真实点击目标，check/fill 也直接操作该 input；这里只放宽这类表单控件的
+        // 视觉隐藏，display/visibility/hidden/aria-hidden 真正隐藏的节点仍然排除。
+        const isRecoverableRoleInput = (node) => {
+          if (!(node instanceof HTMLElement)) return false;
+          if (String(node.tagName || '').toLowerCase() !== 'input') return false;
+          const inputType = String(node.getAttribute('type') || '').toLowerCase();
+          if (inputType !== 'radio' && inputType !== 'checkbox') return false;
+          if (String(node.getAttribute('aria-hidden') || '').trim().toLowerCase() === 'true') return false;
+          // 子节点自身的 computed display 不反映祖先的 display:none，必须沿祖先链一起检查，
+          // 避免把未激活 tab 面板里的隐藏 radio/checkbox 也捞进来造成误命中或歧义。
+          for (let current = node; current; current = current.parentElement) {
+            if (current.getAttribute('hidden') !== null) return false;
+            const style = current.ownerDocument.defaultView.getComputedStyle(current);
+            if (style.display === 'none' || style.visibility === 'hidden') return false;
+          }
+          return true;
+        };
+
         // 按 DOM 顺序收集全部匹配，first/last/nth 都基于这个序列取值
         const matches = [];
 
         if (strategy === 'role') {
-          for (const node of interactiveCandidates) {
+          // role 策略额外找回视觉隐藏的原生 radio/checkbox；合并去重避免与 interactiveCandidates 重复
+          const roleCandidates = interactiveCandidates.slice();
+          const seenRoleNodes = new Set(interactiveCandidates);
+          for (const node of scopedElements()) {
+            if (!seenRoleNodes.has(node) && isRecoverableRoleInput(node)) {
+              seenRoleNodes.add(node);
+              roleCandidates.push(node);
+            }
+          }
+          for (const node of roleCandidates) {
             if (inferRole(node) !== role) {
               continue;
             }
@@ -581,6 +632,12 @@ ${getPageRoleNameHelperSource()}
             }
           }
         }
+
+        // 归一后的 actionable 节点序列供歧义判定、候选列表与 position 共用；归一必须幂等，
+        // toTargetDescriptor 里再次 pickActionableNode 不会再改变目标。
+        const actionableMatches = dedupeByActionableNode(matches);
+        matches.length = 0;
+        matches.push(...actionableMatches);
 
         // 写操作在多个候选里优先采用唯一的精确匹配：包含匹配只是退路，
         // 当只有一个候选与查询完全相等时它显然就是调用方要的目标，不必再让调用方
