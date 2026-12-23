@@ -97,6 +97,36 @@ describe('workspace CLI context', () => {
     expect(navigated.fetchCalls[0]!.body).toMatchObject({ command: 'goto' })
   })
 
+  test('open honors an explicit --tab handle instead of targeting the workspace default', async () => {
+    const opened = await runCli([
+      '--workspace',
+      'ai-a',
+      'open',
+      'https://example.com',
+      '--tab',
+      't12',
+    ])
+    expect(opened.exitCode).toBe(0)
+    expect(opened.fetchCalls[0]!.body).toMatchObject({
+      command: 'open',
+      args: { workspace: 'ai-a', url: 'https://example.com', tabId: 't12' },
+    })
+
+    // batch 步骤同样继承根级 --tab，open 不再被当成无目标命令
+    const steps = JSON.stringify([
+      { command: 'open', args: { url: 'https://example.com' } },
+      { command: 'snapshot', args: {} },
+    ])
+    const batched = await runCli(['--tab', 't12', 'batch', steps])
+    expect(batched.exitCode).toBe(0)
+    const sentSteps = (
+      batched.fetchCalls[0]!.body?.args as {
+        steps?: Array<{ command: string; args: Record<string, unknown> }>
+      }
+    )?.steps
+    expect(sentSteps?.[0]?.args.tabId).toBe('t12')
+  })
+
   test('auto mode derives a stable workspace from the injected caller identity', async () => {
     await withCallerId('workspace-cli-test', async () => {
       const first = await withWorkspaceEnv('auto', () =>

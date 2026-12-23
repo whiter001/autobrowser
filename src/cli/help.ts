@@ -1,7 +1,7 @@
 import { didYouMeanCommand } from './option-hints.js'
 
 import { HELP_ROOT, type HelpNode } from '../core/command-definitions.js'
-import { ROOT_HELP_FLAGS } from '../core/cli-flags.js'
+import { CLI_FLAG_SPECS, ROOT_HELP_FLAGS } from '../core/cli-flags.js'
 
 export { HELP_ROOT, type HelpNode }
 
@@ -44,16 +44,25 @@ function resolveHelpNode(
   }
 }
 
+const ONLY_BEFORE_COMMAND_FLAGS = new Set(
+  CLI_FLAG_SPECS.filter((spec) => spec.onlyBeforeCommand).map((spec) => spec.name),
+)
+
+function optionTokens(source: string): string[] {
+  return source.match(/--[a-z0-9-]+/gi) ?? []
+}
+
 /** 从命令实际展示的 usage/options 提取候选，避免纠错表与帮助文本各自漂移。 */
 export function getCommandOptionCandidates(pathParts: string[]): string[] {
   const { node } = resolveHelpNode(HELP_ROOT, pathParts)
-  const sources = [
-    ...ROOT_HELP_FLAGS,
-    ...(HELP_ROOT.options ?? []),
-    node.usage,
-    ...(node.options ?? []),
-  ]
-  return [...new Set(sources.flatMap((source) => source.match(/--[a-z0-9-]+/gi) ?? []))]
+  // onlyBeforeCommand 的全局 flag 只在命令名之前被解析器消费：留在候选表里会让
+  // 命令名之后的同名报错又建议用户写同一个 flag（如 tab list 后的 --workspace）。
+  const rootCandidates = [...ROOT_HELP_FLAGS, ...(HELP_ROOT.options ?? [])]
+    .flatMap(optionTokens)
+    .filter((flag) => !ONLY_BEFORE_COMMAND_FLAGS.has(flag.toLowerCase()))
+  // 节点自己的 usage/options 不过滤：storage 等命令确实把 --session 当作自己的选项。
+  const nodeCandidates = [node.usage, ...(node.options ?? [])].flatMap(optionTokens)
+  return [...new Set([...rootCandidates, ...nodeCandidates])]
 }
 
 function renderHelp(node: HelpNode, isRoot = false): string {

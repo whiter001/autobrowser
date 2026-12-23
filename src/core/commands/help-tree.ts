@@ -338,7 +338,7 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
       '--file <path>  从文件读取复杂或多行的脚本源码',
       '--base64  解码机器生成的 base64 载荷（仅用于传输，不是手写源码的默认方式）',
       '--timeout-ms <ms>  页面执行的超时时间，单位毫秒（--timeout 可作为 --timeout-ms 的别名；两者同时使用或重复使用都会报错）',
-      '--max-result-bytes <n>  当 JSON 结果超过 n 个 UTF-8 字节时以 EVAL_RESULT_TOO_LARGE 失败；覆盖 concise 模式默认的 32768 字节上限（detailed 模式默认无上限；结果不会被截断）',
+      '--max-result-bytes <n>  当 JSON 结果超过 n 个 UTF-8 字节时以 EVAL_RESULT_TOO_LARGE 失败；覆盖 concise 模式默认的 32768 字节上限，也覆盖 detailed 模式默认的 33554432 字节（32 MiB）硬预算（结果不会被截断）；嵌套超过 128 层或访问的值/键超过预检访问预算（最多 4000000 个，该预算不随 --max-result-bytes 放大，超大结果请改用 --offset/--limit 分页）时以 EVAL_RESULT_TOO_COMPLEX 失败',
       '--output <path>  把完整的 JSON 结果写入该文件（2 空格缩进，结尾带换行），标准输出只打印 { path, format: "json", bytes }；无论文件扩展名是什么都使用 JSON 格式，因此推荐 .json。相对路径基于当前目录解析，已存在的文件会被覆盖。除非显式指定 --response-format，否则隐含使用 detailed；--max-result-bytes 的优先级仍然更高',
       '源码包含 CSS 选择器、JSON、正则、模板字符串或多行内容时，请直接使用 --file 或 --stdin；不要一开始就依赖 shell 内联转义。',
       '一次性脚本走 --stdin；可复用脚本放进 .js 文件并通过 --file 传入；--base64 用于机器生成的载荷，不是手写源码的默认方式。',

@@ -833,6 +833,14 @@ export function parseWaitArgs(rest: string[]): WaitArgs {
       break
     }
 
+    // 选择器没有选项写法（--selector 会让用户以为能像 --text/--url 那样传值），
+    // 与 snapshot 的引导保持一致，直接指向位置参数形式。
+    if (value === '--selector') {
+      throw new Error(
+        'wait does not accept --selector: pass the selector positionally (autobrowser wait <selector>)',
+      )
+    }
+
     if (value.startsWith('--')) {
       throw new Error(`unsupported wait option: ${value}`)
     }

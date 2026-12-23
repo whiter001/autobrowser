@@ -757,8 +757,13 @@ describe('command router exclusive guard fan-out and implicit target tracking', 
     const navEntered = new Promise<void>((resolve) => {
       markNavEntered = resolve
     })
+    let navigatedTabId: unknown
     const { router, state } = createMinimalRouter({
+      // open 是 tab 目标命令，隐式目标走扩展统一的 getTargetTab 解析链：
+      // mock 必须与场景前提一致（隐式目标 = 当前目标 tab 4），否则断言锁的是 mock 的常量而非契约。
+      getTargetTab: async () => ({ id: 4 }),
       navigateTo: async (tabId, url) => {
+        navigatedTabId = tabId
         markNavEntered()
         await navGate
         return { navigated: true, url, tabId }
@@ -779,6 +784,8 @@ describe('command router exclusive guard fan-out and implicit target tracking', 
     expect(before).toBe('waiting')
     releaseNav()
     await openPromise
+    // 在途导航确实落在当前目标 tab 上，idle 等待的归组才对得上
+    expect(navigatedTabId).toBe(4)
     await expect(idlePromise).resolves.toBe('idle')
   })
 })

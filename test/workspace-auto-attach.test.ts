@@ -515,6 +515,53 @@ describe('workspace auto attach through the command router', () => {
     expect(created).toEqual([9])
   })
 
+  test('open with an explicit tabId navigates only that tab, not the workspace default target', async () => {
+    const { router, navigateCalls } = routerWithTabs([
+      tab(4, 'https://four.example'),
+      tab(5, 'https://five.example'),
+    ])
+    await router.handleCommand({ command: 'tab.attach', args: { workspace: 'ai-a', handle: 't4' } })
+
+    const opened = await router.handleCommand({
+      command: 'open',
+      args: { workspace: 'ai-a', tabId: 5, url: 'https://five.example' },
+    })
+    expect(opened).toMatchObject({ navigated: true, url: 'https://five.example' })
+    expect(navigateCalls).toEqual([{ tabId: 5, url: 'https://five.example' }])
+
+    // 显式目标成为工作区新目标，后续不带 tabId 的 open 也继续导航 5，不会再碰 4
+    await router.handleCommand({
+      command: 'open',
+      args: { workspace: 'ai-a', url: 'https://next.example' },
+    })
+    expect(navigateCalls.at(-1)).toEqual({ tabId: 5, url: 'https://next.example' })
+  })
+
+  test('open with a tabId owned by another workspace fails with TAB_BUSY without navigating', async () => {
+    const { router, navigateCalls } = routerWithTabs([
+      tab(4, 'https://four.example'),
+      tab(5, 'https://five.example'),
+    ])
+    await router.handleCommand({ command: 'tab.attach', args: { workspace: 'ai-a', handle: 't4' } })
+    await router.handleCommand({
+      command: 'tab.attach',
+      args: { workspace: 'owner-ws', handle: 't5' },
+    })
+
+    await expect(
+      router.handleCommand({
+        command: 'open',
+        args: { workspace: 'ai-a', tabId: 5, url: 'https://five.example' },
+      }),
+    ).rejects.toMatchObject({
+      code: 'TAB_BUSY',
+      details: { tabHandle: 't5', workspace: 'owner-ws' },
+    })
+
+    // 不得静默回落到工作区当前目标 tab 4 去导航
+    expect(navigateCalls).toHaveLength(0)
+  })
+
   test('open still auto-attaches an explicitly targeted free tab', async () => {
     const { router, navigateCalls } = routerWithTabs([tab(4, 'https://existing.example')], {
       createTab: async (url) => ({ id: 9, url }),
@@ -549,6 +596,23 @@ describe('workspace auto attach CLI flag', () => {
     expect(explicit.fetchCalls[0]!.body).toMatchObject({
       command: 'snapshot',
       args: { workspace: 'ai-a', tabId: 't2' },
+    })
+    expect(explicit.fetchCalls[0]!.body?.args).not.toHaveProperty('autoAttach')
+  })
+
+  test('forwards an explicit --tab handle for open so it cannot fall back to the workspace target', async () => {
+    const explicit = await runCli([
+      '--workspace',
+      'ai-a',
+      '--tab',
+      't2',
+      'open',
+      'https://example.com',
+    ])
+    expect(explicit.exitCode).toBe(0)
+    expect(explicit.fetchCalls[0]!.body).toMatchObject({
+      command: 'open',
+      args: { workspace: 'ai-a', url: 'https://example.com', tabId: 't2' },
     })
     expect(explicit.fetchCalls[0]!.body?.args).not.toHaveProperty('autoAttach')
   })

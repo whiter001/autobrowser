@@ -106,6 +106,11 @@ const NON_TIMEOUT_LITERAL_ALLOWLIST: ReadonlyArray<{
     reason: 'eval 分页条数上限，不是超时',
   },
   {
+    file: 'extension/background/page-input-helpers.ts',
+    pattern: /EVAL_RESULT_MAX_VISITS\s*=\s*4_000_000/,
+    reason: 'eval 返回值遍历访问上限，不是超时',
+  },
+  {
     file: 'extension/background/page-observe-pdf.ts',
     pattern: /options\.maxPages\s*:\s*5_000/,
     reason: 'PDF 页数默认上限，不是超时',

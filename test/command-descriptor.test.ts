@@ -152,6 +152,11 @@ describe('unified command descriptor single source', () => {
     expect(commandSupportsTabTargetForAction('tab.select')).toBe(false)
 
     expect(commandSupportsTabTarget('run')).toBe(true)
+    // open 支持显式 tab 目标：CLI 的 --tab 才能注入 tabId，避免回落到 workspace 当前目标
+    expect(commandSupportsTabTarget('open')).toBe(true)
+    expect(commandSupportsTabTargetAction('open')).toBe(true)
+    expect(commandSupportsTabTargetForAction('open')).toBe(true)
+    expect(commandTracksRunLock('open')).toBe(true)
     expect(commandTracksRunLock('tab.close')).toBe(true)
     expect(commandTracksRunLock('status')).toBe(false)
     expect(commandWorkspaceTarget('window', 'new', true)).toBe(false)

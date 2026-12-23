@@ -8,6 +8,8 @@ import { stub, stubDebuggerCommand, stubTab } from './test-doubles.js'
 function createScopedRouteHarness(
   failMethods: string[] = [],
   playwrightOwnedTabs: Set<number> = new Set(),
+  // 按 tab 精确注入失败：验证某条命令只刷新自己的目标 tab，不会被无关 tab 的 CDP 失败拖垮
+  failingByTab: Map<number, Set<string>> = new Map(),
 ) {
   const state = createExtensionState(57978)
   state.targeting.attachedTabs.add(1)
@@ -25,7 +27,9 @@ function createScopedRouteHarness(
     params?: Record<string, unknown>,
   ): Promise<TResult> => {
     cdpCalls.push({ tabId, method, params })
-    if (failing.has(method)) throw new Error(`${method} rejected on tab ${tabId}`)
+    if (failing.has(method) || failingByTab.get(tabId)?.has(method)) {
+      throw new Error(`${method} rejected on tab ${tabId}`)
+    }
     return {} as TResult
   }
   const network = createNetworkDomain({
@@ -1728,7 +1732,8 @@ describe('network route tab scoping and interception failure rollback', () => {
     expect(route.tabId).toBe(1)
     const enableCalls = cdpCalls.filter((call) => call.method === 'Fetch.enable')
     expect(enableCalls.map((call) => call.tabId)).toEqual([1])
-    expect(cdpCalls.some((call) => call.method === 'Fetch.disable' && call.tabId === 2)).toBe(true)
+    // 行为变更：刷新只限定目标 tab，不再向无关 tab 发 Fetch.disable（旧实现全量刷新 tab 2/3）
+    expect(cdpCalls.some((call) => call.method === 'Fetch.disable' && call.tabId !== 1)).toBe(false)
 
     // tab 2 上同名 URL 不被 tab 1 的 route mock，只放行
     await network.handleRequestPaused(2, {
@@ -1769,6 +1774,42 @@ describe('network route tab scoping and interception failure rollback', () => {
     // tab 2 的 route 移除后，tab 2 关闭 Fetch，tab 1 本来就不含全局路由也不再开
     await network.unrouteRequest(2, '')
     expect(network.listRoutes().routes).toHaveLength(0)
+  })
+
+  test('route and unroute refresh only the target tab and ignore unrelated tab Fetch failures', async () => {
+    // tab 2 的 Fetch.disable 必定失败：旧实现全量刷新时会把这条无关失败汇总成
+    // NETWORK_INTERCEPTION_REFRESH_FAILED 并回滚内存路由，导致 tab 1 的规则根本没留下
+    const failingByTab = new Map<number, Set<string>>([[2, new Set(['Fetch.disable'])]])
+    const { network, cdpCalls } = createScopedRouteHarness([], new Set(), failingByTab)
+
+    const { route } = await network.routeRequest(1, '/api/user', { body: { ok: true } })
+    expect(route.tabId).toBe(1)
+    expect(
+      cdpCalls.filter((call) => call.method === 'Fetch.enable').map((call) => call.tabId),
+    ).toEqual([1])
+    expect(cdpCalls.some((call) => call.method === 'Fetch.disable' && call.tabId === 2)).toBe(false)
+    expect(network.listRoutes().routes).toHaveLength(1)
+
+    // unroute 同理：只刷新 tab 1，不向 tab 2 发 Fetch.disable，也不会被它的失败回滚
+    await network.unrouteRequest(1, '/api/user')
+    expect(network.listRoutes().routes).toHaveLength(0)
+    expect(cdpCalls.some((call) => call.method === 'Fetch.disable' && call.tabId === 2)).toBe(false)
+  })
+
+  test('removing a legacy global route falls back to refreshing every attached tab', async () => {
+    const { network, cdpCalls, state } = createScopedRouteHarness()
+    // 历史全局路由（tabId 缺失）对所有 tab 生效，删除它后必须全量刷新，避免其它 tab 残留 Fetch.enable
+    state.network.routes.push({ id: 'legacy-global', pattern: '/api/legacy', abort: true })
+    cdpCalls.length = 0
+
+    await network.unrouteRequest(1, '/api/legacy')
+
+    expect(network.listRoutes().routes).toHaveLength(0)
+    const disabledTabs = cdpCalls
+      .filter((call) => call.method === 'Fetch.disable')
+      .map((call) => call.tabId)
+      .sort()
+    expect(disabledTabs).toEqual([1, 2, 3])
   })
 
   test('Fetch.enable failure rejects routeRequest and rolls back the route list', async () => {
@@ -1914,7 +1955,10 @@ describe('network route isolation from Playwright Fetch domain and rollback race
     expect(cdpCalls.filter((call) => call.tabId === 2 && call.method.startsWith('Fetch.'))).toEqual(
       [],
     )
-    expect(cdpCalls.some((call) => call.tabId === 3 && call.method === 'Fetch.disable')).toBe(true)
+    // 行为变更：刷新限定目标 tab，无关的 tab 3 同样不应收到 Fetch.*（旧全量刷新会向它发 Fetch.disable）
+    expect(cdpCalls.filter((call) => call.tabId === 3 && call.method.startsWith('Fetch.'))).toEqual(
+      [],
+    )
     expect(state.targeting.attachedTabs.has(2)).toBe(true)
   })
 

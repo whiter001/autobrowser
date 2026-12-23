@@ -15,6 +15,7 @@ import { writeResult as baseWriteResult } from './cli/output.js'
 import { presentCommandResponse } from './cli/response-presenters.js'
 import { extractScreenshotData, resolveScreenshotOutputPath } from './cli/screenshot.js'
 import { type CliDependencies, type CliFlags } from './cli/types.js'
+import { CLI_FLAG_SPECS } from './core/cli-flags.js'
 import { stripBom } from './core/text.js'
 
 // 未知命令的纠错候选来自命令注册表：它是"哪些命令真的能跑"的唯一事实来源
@@ -49,12 +50,45 @@ function createUnknownCommandError(command: string): CliUsageError {
   })
 }
 
+function globalOptionPositionHint(
+  optionName: string,
+  takesValue: boolean,
+  command: string,
+  rest: string[],
+): string {
+  const tokens = [command, ...rest]
+  // 只取到被拒 flag 之前，避免把误写位置之后的参数也拼进示例
+  const flagIndex = tokens.findIndex(
+    (token) => token === optionName || token.startsWith(`${optionName}=`),
+  )
+  const commandPath = (flagIndex === -1 ? [command] : tokens.slice(0, flagIndex)).join(' ')
+  const placeholder = takesValue ? ' <value>' : ''
+  return ` (${optionName} is a global option and must appear before the command name: autobrowser ${optionName}${placeholder} ${commandPath})`
+}
+
 function addCommandOptionHint(error: unknown, command: string, rest: string[]): unknown {
   if (!(error instanceof Error) || error.message.includes('did you mean')) return error
   const match = /^(?:unsupported .*option|unexpected .*argument).*:\s*(--\S+)/.exec(error.message)
   if (!match) return error
   // 正则命中即保证捕获组存在
-  const suffix = optionHintSuffix(match[1]!, getCommandOptionCandidates([command, ...rest]))
+  const rawOption = match[1]!
+  const equals = rawOption.indexOf('=')
+  const optionName = equals === -1 ? rawOption : rawOption.slice(0, equals)
+  const beforeCommandFlag = CLI_FLAG_SPECS.find(
+    (spec) => spec.name === optionName && spec.onlyBeforeCommand,
+  )
+  if (beforeCommandFlag) {
+    // 它确实是合法全局 flag，只是位置不对：不再给最近邻 flag 纠错
+    // （--workspace 会被建议成 --no-workspace），改为指出正确位置。
+    error.message += globalOptionPositionHint(
+      optionName,
+      beforeCommandFlag.takesValue,
+      command,
+      rest,
+    )
+    return error
+  }
+  const suffix = optionHintSuffix(rawOption, getCommandOptionCandidates([command, ...rest]))
   if (suffix) error.message += suffix
   return error
 }

@@ -437,4 +437,38 @@ describe('error action table', () => {
     expect(codes).toContain('PLAYWRIGHT_SCRIPT_TIMEOUT')
     expect(codes).not.toContain('COMMAND_TIMEOUT')
   })
+
+  test('registers EVAL_RESULT_UNSERIALIZABLE as non-retryable with primitive/JSON.stringify guidance', () => {
+    // eval 返回值无法安全序列化：脚本已执行过，原样重跑只会得到同样结果，不能自动重放；
+    // 下一步必须给出可执行的收窄方式，而不是让 agent 换框架或盲目重试。
+    const entry = describeErrorCode('EVAL_RESULT_UNSERIALIZABLE')
+    expect(entry).not.toBeNull()
+    expect(entry?.retryable).toBe(false)
+    expect(entry?.action).toMatch(/primitives?/)
+    expect(entry?.action).toContain('JSON.stringify')
+    expect(entry?.action).toContain('do not replay')
+  })
+
+  test('registers EVAL_RESULT_TOO_COMPLEX as non-retryable and keeps the three eval result failures separate', () => {
+    // 三类 eval 结果失败语义分开：不可序列化 / 过大 / 结构过于复杂；
+    // 结构过于复杂的值本身可序列化，文案不能把用户带偏成「返回值坏了」，也不能自动重放。
+    const tooComplex = describeErrorCode('EVAL_RESULT_TOO_COMPLEX')
+    expect(tooComplex).not.toBeNull()
+    expect(tooComplex?.retryable).toBe(false)
+    expect(tooComplex?.action).toContain('JSON-serializable')
+    expect(tooComplex?.action).toContain('do not replay')
+    expect(tooComplex?.action).toContain('--offset/--limit')
+    expect(ERROR_ACTIONS.EVAL_RESULT_TOO_COMPLEX).toBeDefined()
+
+    const unserializable = describeErrorCode('EVAL_RESULT_UNSERIALIZABLE')
+    expect(unserializable?.action).toContain('circular reference')
+    expect(unserializable?.action).toContain('BigInt')
+    expect(unserializable?.action).not.toContain('depth')
+    expect(unserializable?.action).not.toContain('size')
+
+    const tooLarge = describeErrorCode('EVAL_RESULT_TOO_LARGE')
+    expect(tooLarge?.retryable).toBe(false)
+    expect(tooLarge?.action).toContain('--max-result-bytes')
+    expect(tooLarge?.action).not.toContain('circular')
+  })
 })

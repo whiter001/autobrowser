@@ -10,6 +10,7 @@ import {
 import { optionHintSuffix } from '../option-hints.js'
 import {
   helpRequested,
+  helpRequestedIn,
   parseOrThrow,
   readRequiredArg,
   requestAndWrite,
@@ -18,6 +19,16 @@ import {
   runActionCommand,
 } from './shared.js'
 import type { CommandContext, CommandRegistry } from './types.js'
+
+/**
+ * 只在 `--` 分隔符之前查找帮助旗标：分隔符之后是字面量（例如
+ * `workspace release -- --help` 的 --help 是 workspace id），不能当成帮助请求。
+ */
+function helpRequestedInArgs(args: string[], context: CommandContext, helpPath: string[]): boolean {
+  const separator = args.indexOf('--')
+  const visible = separator === -1 ? args : args.slice(0, separator)
+  return helpRequestedIn(visible, context, helpPath)
+}
 
 async function handleTab(rest: string[], context: CommandContext): Promise<number | void> {
   const resolution = resolveCommandAction(rest[0], 'tab', context, ['tab'])
@@ -215,8 +226,12 @@ async function handleWorkspace(rest: string[], context: CommandContext): Promise
   const resolution = resolveCommandAction(rest[0], 'workspace', context, ['workspace'])
   if (resolution.kind === 'help') return 0
   if (resolution.kind !== 'action') return context.writeHelp(['workspace'])
-  if (resolution.action === 'release' && rest[1]?.startsWith('--')) {
-    throw new Error(`unsupported workspace release option: ${rest[1]}`)
+  if (resolution.action === 'release') {
+    // release 的 --help 可能出现在 action 之后，也可能出现在可选的 workspace id 之后。
+    if (helpRequestedInArgs(rest.slice(1), context, ['workspace', 'release'])) return 0
+    if (rest[1]?.startsWith('--')) {
+      throw new Error(`unsupported workspace release option: ${rest[1]}`)
+    }
   }
   if (resolution.action === 'finish') {
     if (helpRequested(rest[1], context, ['workspace', 'finish'])) return 0
@@ -263,9 +278,12 @@ async function handleTarget(rest: string[], context: CommandContext): Promise<nu
     case 'show':
     case 'clear':
     case 'active': {
+      // 这些 action 没有参数：action 之后的帮助旗标必须拦截，否则 clear 会被直接执行。
+      if (helpRequestedInArgs(rest.slice(1), context, ['target', targetAction])) return 0
       return await runActionCommand(context, 'target', { action: targetAction })
     }
     case 'set': {
+      if (helpRequestedInArgs(rest.slice(1), context, ['target', 'set'])) return 0
       const handle = readRequiredArg(rest[1], context, ['target', 'set'])
       if (!handle) return 0
       return await runActionCommand(context, 'target', { action: 'set', handle })
@@ -289,6 +307,7 @@ async function handleCommandControl(
   // switch 分支集合就是 command 的实现面，测试会拿它和 action 表核对。
   switch (commandAction) {
     case 'list': {
+      if (helpRequestedInArgs(rest.slice(1), context, ['command', 'list'])) return 0
       const pagination = parseOrThrow(() => parseCommandListArgs(rest.slice(1)))
       // 只有用户显式选择 workspace 时才收窄历史；默认 auto workspace 不改变原有全局视图
       if (
@@ -301,6 +320,8 @@ async function handleCommandControl(
       return await runActionCommand(context, 'command', { action: 'list', ...pagination })
     }
     case 'status': {
+      // 不拦的话 --help 会被当成 commandId 发给扩展。
+      if (helpRequestedInArgs(rest.slice(1), context, ['command', 'status'])) return 0
       return await runActionCommand(context, 'command', {
         action: 'status',
         ...(rest[1] ? { commandId: rest[1] } : {}),
@@ -312,6 +333,7 @@ async function handleCommandControl(
       return await runActionCommand(context, 'command', { action: 'cancel', commandId })
     }
     case 'reset': {
+      if (helpRequestedInArgs(rest.slice(1), context, ['command', 'reset'])) return 0
       return await runActionCommand(context, 'command', {
         action: 'reset',
         ...(context.flags.tab ? { handle: context.flags.tab } : {}),

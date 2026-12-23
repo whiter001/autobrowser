@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { getCommandOptionCandidates } from '../src/cli/help.js'
 import { didYouMeanOption, optionHintSuffix } from '../src/cli/option-hints.js'
 import { parseConsoleArgs, parseNetworkRequestsArgs } from '../src/cli/parse.js'
 import { cliErrorPayload, runCli } from './command-line-test-utils.js'
@@ -43,6 +44,41 @@ describe('dispatch-wide option hints', () => {
   test('suggests global option names before command dispatch', async () => {
     const result = await runCli(['--jso', 'status'])
     expect(cliErrorPayload(result.stdout).error.message).toContain('did you mean --json?')
+  })
+
+  test('does not suggest a before-command global flag after the command name', async () => {
+    const result = await runCli(['tab', 'list', '--workspace', 'interprov-qunit-verify'])
+
+    expect(result.exitCode).toBe(1)
+    expect(result.fetchCalls).toHaveLength(0)
+    const payload = cliErrorPayload(result.stdout)
+    expect(payload.error.code).toBe('CLI_INVALID_ARGUMENT')
+    expect(payload.error.message).toContain('unsupported tab list option: --workspace')
+    expect(payload.error.message).not.toContain('did you mean --workspace')
+    expect(payload.error.message).toContain('must appear before the command name')
+    expect(payload.error.message).toContain('autobrowser --workspace <value> tab list')
+  })
+
+  test('keeps before-command globals out of candidates without dropping command-owned flags', () => {
+    const candidates = getCommandOptionCandidates(['tab', 'list'])
+    expect(candidates).not.toContain('--workspace')
+    expect(candidates).not.toContain('--session')
+    expect(candidates).not.toContain('--engine')
+    expect(candidates).not.toContain('--webdriver-url')
+    expect(candidates).toContain('--tab')
+
+    // storage 把 --session 当作自己的选项，节点帮助里的候选不能被全局过滤误伤。
+    expect(getCommandOptionCandidates(['storage', 'get'])).toContain('--session')
+  })
+
+  test('still routes a before-command global flag placed before the command name', async () => {
+    const result = await runCli(['--workspace', 'interprov-qunit-verify', 'tab', 'list'])
+
+    expect(result.exitCode).toBe(0)
+    expect(result.fetchCalls[0]!.body).toMatchObject({
+      command: 'tab.list',
+      args: { workspace: 'interprov-qunit-verify' },
+    })
   })
 })
 

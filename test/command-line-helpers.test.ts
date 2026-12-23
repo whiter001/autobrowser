@@ -1358,3 +1358,22 @@ describe('cli test utility home directory lifecycle', () => {
     }
   })
 })
+
+describe('wait --selector guidance', () => {
+  test('points at the positional selector form without dispatching a request', async () => {
+    expect(parseWaitArgs(['.day-scroll'])).toMatchObject({
+      type: 'selector',
+      selector: '.day-scroll',
+    })
+    expect(() => parseWaitArgs(['#field', '--bogus'])).toThrow('unsupported wait option')
+
+    const result = await runCli(['wait', '--selector', '.day-scroll'])
+    expect(result.exitCode).toBe(1)
+    expect(result.fetchCalls).toHaveLength(0)
+    const payload = cliErrorPayload(result.stdout)
+    expect(payload.error.code).toBe('CLI_INVALID_ARGUMENT')
+    expect(payload.error.message).toContain('wait does not accept --selector')
+    expect(payload.error.message).toContain('autobrowser wait <selector>')
+    expect(payload.error.message).not.toContain('did you mean --selector')
+  })
+})

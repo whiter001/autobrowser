@@ -297,3 +297,51 @@ describe('command safety regressions', () => {
     }
   })
 })
+
+describe('action-level help never executes destructive actions', () => {
+  const helpCases: Array<{ argv: string[]; helpText: string }> = [
+    { argv: ['target', 'clear', '--help'], helpText: 'autobrowser target clear' },
+    { argv: ['target', 'clear', '-h'], helpText: 'autobrowser target clear' },
+    { argv: ['target', 'show', '--help'], helpText: 'autobrowser target show' },
+    { argv: ['target', 'show', '-h'], helpText: 'autobrowser target show' },
+    { argv: ['target', 'active', '--help'], helpText: 'autobrowser target active' },
+    { argv: ['target', 'active', '-h'], helpText: 'autobrowser target active' },
+    { argv: ['workspace', 'release', '--help'], helpText: 'autobrowser workspace release' },
+    { argv: ['workspace', 'release', '-h'], helpText: 'autobrowser workspace release' },
+    {
+      argv: ['workspace', 'release', 'ws-old', '--help'],
+      helpText: 'autobrowser workspace release',
+    },
+    { argv: ['workspace', 'release', 'ws-old', '-h'], helpText: 'autobrowser workspace release' },
+    { argv: ['command', 'status', '--help'], helpText: 'autobrowser command status' },
+    { argv: ['command', 'status', '-h'], helpText: 'autobrowser command status' },
+    { argv: ['command', 'reset', '--help'], helpText: 'autobrowser command reset' },
+    { argv: ['command', 'reset', '-h'], helpText: 'autobrowser command reset' },
+    { argv: ['command', 'list', '--help'], helpText: 'autobrowser command list' },
+    { argv: ['command', 'list', '-h'], helpText: 'autobrowser command list' },
+  ]
+
+  test('action-level help flags print help without fetching', async () => {
+    for (const { argv, helpText } of helpCases) {
+      const result = await runCli(argv)
+      expect(result.exitCode).toBe(0)
+      expect(result.fetchCalls).toHaveLength(0)
+      expect(result.stdout).toContain(helpText)
+      expect(result.stderr).toBe('')
+    }
+  })
+
+  test('target set --help still prints help and target clear still routes', async () => {
+    for (const help of ['--help', '-h']) {
+      const result = await runCli(['target', 'set', help])
+      expect(result.exitCode).toBe(0)
+      expect(result.fetchCalls).toHaveLength(0)
+      expect(result.stdout).toContain('autobrowser target set')
+      expect(result.stderr).toBe('')
+    }
+
+    const routed = await runCli(['target', 'clear'])
+    expect(routed.exitCode).toBe(0)
+    expect(routed.fetchCalls[0]!.body).toEqual({ command: 'target', args: { action: 'clear' } })
+  })
+})

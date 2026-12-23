@@ -129,7 +129,9 @@ export function createEvalCommands(pageContext: PageInputContext) {
       )
         throw createElementNotFoundError(elementSelector)
       const paginated = paginateEvalResult(value, evalOptions)
-      // 分页后检查上限：先切片再量大小，避免大结果在分页前就被字节上限拒绝
+      // 分页后先跑有界预检再检查上限：先切片再量大小，避免大结果在分页前就被字节上限拒绝；
+      // 预检在未传 maxResultBytes（detailed 模式）时同样执行，循环引用/不可序列化在这里抛错，
+      // 保证异常发生在队列任务内部，队列项能结算为 failed 并释放同 tab FIFO。
       assertEvalResultWithinLimit(
         isEvalPaginationRequested(evalOptions) ? paginated : value,
         maxResultBytes,
@@ -151,8 +153,18 @@ return eval(${JSON.stringify(effectiveScript)}) })()`,
       )
       return finish(value)
     } catch (error) {
+      const failureCode = (error as ErrorWithCode).code
       // 错误页守卫在求值用户脚本前返回；即使脚本带顶层 await/return，也不能进入后续求值路径
-      if ((error as ErrorWithCode).code === 'NAVIGATION_FAILED') throw error
+      // 结果预检错误（不可序列化 / 超过字节预算 / 结构过于复杂）发生在脚本已执行完之后：
+      // 探测编译结果没有意义，还可能被取消信号盖掉真实失败
+      if (
+        failureCode === 'NAVIGATION_FAILED' ||
+        failureCode === 'EVAL_RESULT_UNSERIALIZABLE' ||
+        failureCode === 'EVAL_RESULT_TOO_LARGE' ||
+        failureCode === 'EVAL_RESULT_TOO_COMPLEX'
+      ) {
+        throw error
+      }
       // 命令级取消/deadline 已生效时不再探测编译结果，避免取消后还发额外 CDP
       context?.throwIfCancelled()
       // 编译检查失败时按"已执行过"处理，宁可不重试也不能重放副作用

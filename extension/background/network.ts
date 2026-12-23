@@ -126,11 +126,13 @@ export function createNetworkDomain({
 
     state.network.routes.push(route)
     try {
-      await interception.refreshInterceptors()
+      // 只刷新目标 tab：attachedTabs 是扩展全局集合，无参刷新会把其它 workspace 的 tab 也拉进来，
+      // 任一无关 tab 的 Fetch.* 失败都会汇总成刷新失败并回滚这条刚新增的路由。
+      await interception.refreshInterceptors(tab.id)
     } catch (error) {
       // Fetch.enable 失败时规则并未生效，回滚内存新增，避免 route list 里留下假生效规则
       state.network.routes = state.network.routes.filter((item) => item.id !== route.id)
-      await interception.refreshInterceptors().catch(() => {})
+      await interception.refreshInterceptors(tab.id).catch(() => {})
       throw error
     }
 
@@ -170,8 +172,15 @@ export function createNetworkDomain({
     })
     state.network.routes = nextRoutes
 
+    // 受影响 tab 范围：被删的路由只可能属于目标 tab（inScope 允许 undefined 的全局路由）。
+    // 只有删到兼容旧数据的全局路由（route.tabId === undefined，对任意 tab 生效）时才退回全量刷新，
+    // 否则只刷新目标 tab，避免无关 tab 的 Fetch.* 失败把这次删除拖成回滚。
+    const refreshTargetTabId = removed.some(({ route }) => route.tabId === undefined)
+      ? undefined
+      : resolvedTabId
+
     try {
-      await interception.refreshInterceptors()
+      await interception.refreshInterceptors(refreshTargetTabId)
     } catch (error) {
       // 差量补回本次删掉的规则：不回退整个旧数组，避免覆盖并发期间其它 tab 新加的路由
       const restored = [...state.network.routes]
@@ -181,7 +190,7 @@ export function createNetworkDomain({
         restored.splice(Math.min(index, restored.length), 0, route)
       }
       state.network.routes = restored
-      await interception.refreshInterceptors().catch(() => {})
+      await interception.refreshInterceptors(refreshTargetTabId).catch(() => {})
       throw error
     }
 

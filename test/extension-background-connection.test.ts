@@ -1091,4 +1091,101 @@ describe('extension background connection', () => {
       MockWebSocket.instances = []
     }
   })
+
+  test('socket close keeps network request history and page epochs for reconnect recovery', async () => {
+    const originalGlobals = { chrome: globalThis.chrome, WebSocket: globalThis.WebSocket }
+    defineGlobalValue('chrome', {
+      runtime: {
+        id: 'test-extension-id',
+        getManifest: () => ({ version: '1.2.3' }),
+        onInstalled: { addListener: () => {} },
+        onStartup: { addListener: () => {} },
+        onMessage: { addListener: () => {} },
+        openOptionsPage: async () => {},
+      },
+      debugger: {
+        onEvent: { addListener: () => {} },
+      },
+      storage: {
+        local: {
+          set: async () => {},
+          get: async (keys: string | string[] | null) => {
+            if (Array.isArray(keys)) {
+              return Object.fromEntries(
+                keys.map((key) => [key, key === STORAGE_KEY ? 'test-token' : 57978]),
+              )
+            }
+
+            if (typeof keys === 'string') {
+              return { [keys]: keys === STORAGE_KEY ? 'test-token' : 57978 }
+            }
+
+            return { [STORAGE_KEY]: 'test-token', [RELAY_PORT_STORAGE_KEY]: 57978 }
+          },
+        },
+        onChanged: { addListener: () => {} },
+      },
+      tabs: {
+        onRemoved: { addListener: () => {} },
+      },
+    })
+    defineGlobalValue('WebSocket', MockWebSocket)
+    MockWebSocket.instances = []
+
+    const state = createExtensionState(57978)
+    const runtime = createConnectionRuntime({
+      state,
+      handleDebuggerDetach: (tabId) => state.targeting.attachedTabs.delete(tabId),
+      handlePageNavigation: (tabId) => invalidatePageRefs(state, tabId),
+      network: lazyValue({
+        handleRequestPaused: async () => {},
+        handleEvent: async () => {},
+      }),
+      listTabs: async () => [],
+      handleCommand: async () => ({ ok: true }),
+      sendDebuggerCommand: async <TResult = unknown>() => ({}) as TResult,
+      storageLocalGet: async <T extends Record<string, unknown> = Record<string, unknown>>() =>
+        storageValue<T>({ [STORAGE_KEY]: 'test-token', [RELAY_PORT_STORAGE_KEY]: 57978 }),
+      storageLocalSet: async () => {},
+      clearTabRuntimeState: () => {},
+      detachDebugger: async () => {},
+      getDialogStatus: () => ({}),
+    })
+
+    try {
+      runtime.registerChromeListeners()
+      runtime.initialize()
+      await flushMicrotasks()
+      await flushMicrotasks()
+
+      const socket = MockWebSocket.instances[0]!
+      socket.dispatch('open')
+      await flushMicrotasks()
+
+      state.network.requests.push({
+        id: '1:req',
+        tabId: 11,
+        url: 'https://example.com/api',
+        method: 'GET',
+      })
+      state.targeting.pageEpochs.set(11, 4)
+
+      socket.dispatch('close', { code: 1006, reason: 'relay closed', wasClean: false })
+
+      // 契约：断连只清理连接/命令/上传状态，不得清网络请求历史或 pageEpochs；
+      // 否则重连后同一 tab 的 ref 与 epoch 会突然失效（曾被误判为 service worker 重建）。
+      expect(state.network.requests.map((record) => record.id)).toEqual(['1:req'])
+      expect(state.targeting.pageEpochs.get(11)).toBe(4)
+      expect(state.connection.shouldReconnect).toBe(true)
+    } finally {
+      state.connection.shouldReconnect = false
+      if (state.connection.reconnectTimer) clearTimeout(state.connection.reconnectTimer)
+      if (state.connection.heartbeatTimer) clearInterval(state.connection.heartbeatTimer)
+      if (state.connection.heartbeatTimeoutTimer)
+        clearTimeout(state.connection.heartbeatTimeoutTimer)
+      defineGlobalValue('chrome', originalGlobals.chrome)
+      defineGlobalValue('WebSocket', originalGlobals.WebSocket)
+      MockWebSocket.instances = []
+    }
+  })
 })

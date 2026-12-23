@@ -16,7 +16,7 @@ import {
   stubResolveFrameTarget,
   stubTab,
 } from './test-doubles.js'
-import { createCancellableContext } from './fixtures/page-input-helpers.js'
+import { createCancellableContext, createPageInput } from './fixtures/page-input-helpers.js'
 
 function inputGate() {
   let release!: () => void
@@ -1061,5 +1061,176 @@ return eval(${JSON.stringify(script)}) })()`
       else Reflect.deleteProperty(globalThis, 'location')
       Reflect.deleteProperty(globalThis, '__autobrowserErrorPageScriptRan')
     }
+  })
+})
+
+describe('evaluateScript bounded result precheck', () => {
+  // 稀疏数组：O(1) 建出指定长度的空洞数组，等价于 Array(length)，又不触发 unicorn/no-new-array
+  const sparseArray = (length: number): unknown[] => {
+    const result: unknown[] = []
+    result.length = length
+    return result
+  }
+
+  test('rejects circular eval results instead of hanging on serialization', async () => {
+    const cyclic: Record<string, unknown> = { name: 'vue' }
+    cyclic.self = cyclic
+    const pageInput = createPageInput(cyclic)
+
+    // detailed 模式（未传 maxResultBytes）同样受保护：预检不依赖显式字节上限
+    await expect(pageInput.evaluateScript(1, 'elemStore', null)).rejects.toMatchObject({
+      code: 'EVAL_RESULT_UNSERIALIZABLE',
+      details: { reason: 'circular' },
+    })
+    await expect(
+      pageInput.evaluateScript(1, 'elemStore', null, undefined, undefined, 32_768),
+    ).rejects.toMatchObject({
+      code: 'EVAL_RESULT_UNSERIALIZABLE',
+      details: { reason: 'circular' },
+    })
+  })
+
+  test('rejects deeply nested eval results as too complex rather than unserializable', async () => {
+    let deep: Record<string, unknown> = { leaf: true }
+    for (let index = 0; index < 200; index += 1) deep = { child: deep }
+    const pageInput = createPageInput(deep)
+
+    // 嵌套过深的值本身可序列化，只是超过预检深度上限，不能报成「不可序列化」
+    await expect(pageInput.evaluateScript(1, 'deep', null)).rejects.toMatchObject({
+      code: 'EVAL_RESULT_TOO_COMPLEX',
+      details: { reason: 'depth', maxDepth: 128 },
+    })
+  })
+
+  test('rejects eval results that visit more values than the traversal budget allows', async () => {
+    // 稀疏数组只占 O(1) 内存，但遍历要逐个访问 4_000_001 个值；访问预算 4_000_000 必须在这里失败
+    const pageInput = createPageInput(sparseArray(4_000_001))
+    const error = await pageInput
+      .evaluateScript(1, 'hugeArray', null)
+      .catch((caught: unknown) => caught)
+    const details = (
+      error as { details?: { reason?: string; maxVisits?: number; visited?: number } }
+    ).details
+    expect(error).toMatchObject({ code: 'EVAL_RESULT_TOO_COMPLEX' })
+    expect(details?.reason).toBe('visits')
+    // 拒绝发生在遍历预算内：预算上限被钉死，避免将来调回会卡死事件循环的量级
+    expect(details?.maxVisits).toBe(4_000_000)
+    expect(details?.maxVisits).toBeLessThanOrEqual(4_000_000)
+    expect(details?.visited).toBe(4_000_001)
+  })
+
+  test('rejects BigInt eval results with the dedicated serialization error', async () => {
+    const pageInput = createPageInput({ total: 10n })
+
+    await expect(pageInput.evaluateScript(1, 'bigintResult', null)).rejects.toMatchObject({
+      code: 'EVAL_RESULT_UNSERIALIZABLE',
+      details: { reason: 'bigint' },
+    })
+  })
+
+  test('keeps accepting normal nested results and still reports explicit byte limits', async () => {
+    const pageInput = createPageInput({ province: '江西', timepoints: 24, tags: ['a', 'b'] })
+
+    await expect(pageInput.evaluateScript(1, 'normal', null)).resolves.toEqual({
+      province: '江西',
+      timepoints: 24,
+      tags: ['a', 'b'],
+    })
+    await expect(
+      pageInput.evaluateScript(1, 'normal', null, undefined, undefined, 8),
+    ).rejects.toMatchObject({
+      code: 'EVAL_RESULT_TOO_LARGE',
+      details: { maxResultBytes: 8 },
+    })
+  })
+
+  test('accepts legal large eval results in detailed mode', async () => {
+    // 数据抓取类 eval 返回上万行对象数组是典型用法：不能因为访问预算把它们判成不可序列化
+    const rows50k = Array.from({ length: 50_000 }, (_, index) => ({ id: index }))
+    const value50k = await createPageInput(rows50k).evaluateScript(1, 'rows', null)
+    expect(value50k).toHaveLength(50_000)
+    expect(JSON.stringify(value50k).length).toBeGreaterThan(600_000)
+
+    const rows12k = Array.from({ length: 12_000 }, (_, index) => ({
+      field1: index,
+      field2: index,
+      field3: index,
+      field4: index,
+      field5: index,
+      field6: index,
+      field7: index,
+      field8: index,
+    }))
+    const value12k = await createPageInput(rows12k).evaluateScript(1, 'rows', null)
+    expect(value12k).toHaveLength(12_000)
+    expect(JSON.stringify(value12k).length).toBeGreaterThan(1_000_000)
+
+    const strings100k = Array.from({ length: 100_000 }, (_, index) => `item-${index}`)
+    const value100k = await createPageInput(strings100k).evaluateScript(1, 'items', null)
+    expect(value100k).toHaveLength(100_000)
+    expect(JSON.stringify(value100k).length).toBeGreaterThan(800_000)
+  })
+
+  test('accepts a 150_000-element sparse array under an explicit --max-result-bytes 5000000', async () => {
+    // 显式提高字节上限必须真的生效：旧实现里节点上限先于字节预算把 150_000 个 null 判死
+    const sparse = sparseArray(150_000)
+    const value = await createPageInput(sparse).evaluateScript(
+      1,
+      'sparse',
+      null,
+      undefined,
+      undefined,
+      5_000_000,
+    )
+    expect(value).toHaveLength(150_000)
+    expect(JSON.stringify(value).length).toBe(750_001)
+    // detailed 模式（不传字节上限）同样放行
+    await expect(createPageInput(sparse).evaluateScript(1, 'sparse', null)).resolves.toHaveLength(
+      150_000,
+    )
+  })
+
+  test('reports a byte budget overflow as EVAL_RESULT_TOO_LARGE, not EVAL_RESULT_TOO_COMPLEX', async () => {
+    const pageInput = createPageInput(sparseArray(150_000))
+
+    await expect(
+      pageInput.evaluateScript(1, 'sparse', null, undefined, undefined, 100_000),
+    ).rejects.toMatchObject({
+      code: 'EVAL_RESULT_TOO_LARGE',
+      details: { maxResultBytes: 100_000 },
+    })
+  })
+
+  test('reports a detailed-mode hard byte budget overflow as EVAL_RESULT_TOO_LARGE', async () => {
+    const value = 'x'.repeat(33 * 1024 * 1024)
+    const pageInput = createPageInput(value)
+
+    await expect(pageInput.evaluateScript(1, 'hugeString', null)).rejects.toMatchObject({
+      code: 'EVAL_RESULT_TOO_LARGE',
+      details: { maxResultBytes: 32 * 1024 * 1024 },
+    })
+  })
+
+  test('says at least when the byte measurement stopped early and stays exact otherwise', async () => {
+    // 最后一个键的值还没来得及计入就超预算：bytes 只是下界，措辞必须是 at least
+    const truncated = await createPageInput({ a: 1, b: 2 })
+      .evaluateScript(1, 'obj', null, undefined, undefined, 10)
+      .catch((caught: unknown) => caught)
+    expect(truncated).toMatchObject({
+      code: 'EVAL_RESULT_TOO_LARGE',
+      message: expect.stringContaining('at least 12 bytes'),
+      details: { bytes: 12, maxResultBytes: 10 },
+    })
+
+    // 完整量完才超预算：bytes 是精确值，措辞不能带 at least
+    const exact = await createPageInput({ a: 1 })
+      .evaluateScript(1, 'obj', null, undefined, undefined, 6)
+      .catch((caught: unknown) => caught)
+    expect(exact).toMatchObject({
+      code: 'EVAL_RESULT_TOO_LARGE',
+      details: { bytes: 7, maxResultBytes: 6 },
+    })
+    expect((exact as Error).message).toContain('is 7 bytes')
+    expect((exact as Error).message).not.toContain('at least')
   })
 })

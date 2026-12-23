@@ -4,9 +4,10 @@ import { createWaitFeature } from '../extension/background/page-observe-wait.js'
 import type { CommandExecutionContext } from '../extension/background/operation-types.js'
 import { stub } from './test-doubles.js'
 import { createMinimalRouter } from './fixtures/minimal-router.js'
+import { createPageInput } from './fixtures/page-input-helpers.js'
 
 describe('command router eval cancellation', () => {
-  test('applies the concise result budget and leaves detailed eval uncapped by default', async () => {
+  test('applies the concise result budget and leaves detailed eval without an explicit per-command byte cap', async () => {
     const { router, evalCalls } = createMinimalRouter()
 
     await router.handleCommand({ command: 'eval', args: { script: '1 + 1' } })
@@ -923,5 +924,96 @@ describe('command deadline authority contract', () => {
     expect(snapshotCalls).toHaveLength(0)
     const history = await listCommandHistory(router)
     expect(history.filter((entry) => entry.command === 'snapshot')).toEqual([])
+  })
+})
+
+describe('command router eval result precheck', () => {
+  test('a cyclic eval result fails the queue item and releases the tab FIFO', async () => {
+    const cyclic: Record<string, unknown> = { name: 'vue' }
+    cyclic.self = cyclic
+    const pageInput = createPageInput(cyclic)
+    const { router, snapshotCalls } = createMinimalRouter({
+      evaluateScript: async (_tabId, script) =>
+        await pageInput.evaluateScript(1, String(script), null),
+    })
+
+    const error = await router
+      .handleCommand({
+        command: 'eval',
+        id: 'eval-cyclic',
+        args: { tabId: 1, script: 'elemStore' },
+      })
+      .catch((caught: unknown) => caught)
+    expect(error).toMatchObject({
+      code: 'EVAL_RESULT_UNSERIALIZABLE',
+      details: { reason: 'circular' },
+    })
+
+    const status = (await router.handleCommand({
+      command: 'command',
+      args: { action: 'status', commandId: 'eval-cyclic' },
+    })) as { commands: Array<Record<string, unknown>> }
+    expect(status.commands).toContainEqual(
+      expect.objectContaining({ id: 'eval-cyclic', state: 'failed' }),
+    )
+
+    // 队列项已结算，同 tab 的后继命令不再被永久堵在 FIFO 里
+    const snapshot = await router.handleCommand({ command: 'snapshot', args: { tabId: 1 } })
+    expect(snapshot).toMatchObject({ snapshotId: 'snapshot-1' })
+    expect(snapshotCalls).toHaveLength(1)
+  })
+
+  test('detailed eval (no maxResultBytes) rejects cyclic results the same way', async () => {
+    const cyclic: Record<string, unknown> = { name: 'vue' }
+    cyclic.self = cyclic
+    const pageInput = createPageInput(cyclic)
+    const { router } = createMinimalRouter({
+      evaluateScript: async (_tabId, script) =>
+        await pageInput.evaluateScript(1, String(script), null),
+    })
+
+    const error = await router
+      .handleCommand({
+        command: 'eval',
+        id: 'eval-cyclic-detailed',
+        args: { tabId: 1, script: 'elemStore', responseFormat: 'detailed' },
+      })
+      .catch((caught: unknown) => caught)
+    expect(error).toMatchObject({ code: 'EVAL_RESULT_UNSERIALIZABLE' })
+  })
+
+  test('a too-complex eval result fails the queue item and releases the tab FIFO', async () => {
+    let deep: Record<string, unknown> = { leaf: true }
+    for (let index = 0; index < 200; index += 1) deep = { child: deep }
+    const pageInput = createPageInput(deep)
+    const { router, snapshotCalls } = createMinimalRouter({
+      evaluateScript: async (_tabId, script) =>
+        await pageInput.evaluateScript(1, String(script), null),
+    })
+
+    const error = await router
+      .handleCommand({
+        command: 'eval',
+        id: 'eval-too-complex',
+        args: { tabId: 1, script: 'deep' },
+      })
+      .catch((caught: unknown) => caught)
+    expect(error).toMatchObject({
+      code: 'EVAL_RESULT_TOO_COMPLEX',
+      details: { reason: 'depth', maxDepth: 128 },
+    })
+
+    const status = (await router.handleCommand({
+      command: 'command',
+      args: { action: 'status', commandId: 'eval-too-complex' },
+    })) as { commands: Array<Record<string, unknown>> }
+    expect(status.commands).toContainEqual(
+      expect.objectContaining({ id: 'eval-too-complex', state: 'failed' }),
+    )
+
+    // 预检拒绝不能留下永远 running 的队列项，同 tab 后继命令仍能继续
+    const snapshot = await router.handleCommand({ command: 'snapshot', args: { tabId: 1 } })
+    expect(snapshot).toMatchObject({ snapshotId: 'snapshot-1' })
+    expect(snapshotCalls).toHaveLength(1)
   })
 })

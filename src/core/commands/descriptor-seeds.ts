@@ -185,6 +185,7 @@ const COMMAND_DESCRIPTOR_SEEDS: readonly CommandDescriptorSeed[] = [
   { name: 'network', tab: true, budget: { kind: 'timeout', explainLimit: true } },
   {
     name: 'open',
+    tab: true,
     dialog: true,
     autoSnapshot: true,
     wsTarget: true,

@@ -212,7 +212,28 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
   },
   EVAL_RESULT_TOO_LARGE: {
     retryable: false,
-    action: "Set '--max-result-bytes', or narrow the script so it returns less data.",
+    action:
+      "Set '--max-result-bytes', or narrow the script so it returns less data (return only the fields you need, aggregate in the page, or paginate with --offset/--limit).",
+  },
+  /**
+   * eval 返回值本身可 JSON 化，但结构超过了有界预检的预算（嵌套过深或访问的值/键太多）。
+   * 与 EVAL_RESULT_UNSERIALIZABLE（循环引用 / BigInt）和 EVAL_RESULT_TOO_LARGE（字节预算）分开：
+   * 脚本已经执行过、结果已定，原样重跑只会得到同样的图，不能自动重放。
+   */
+  EVAL_RESULT_TOO_COMPLEX: {
+    retryable: false,
+    action:
+      'The eval script ran and its return value is JSON-serializable, but the value graph is too large or too deeply nested for the bounded precheck (see details.maxVisits / details.maxDepth). Return a smaller shape: pick only the fields you need, aggregate or paginate in the page with --offset/--limit, or flatten deeply nested structures; re-running the same script produces the same graph, so do not replay it unchanged.',
+  },
+  /**
+   * eval 返回值无法 JSON 化（循环引用或 BigInt）。
+   * 与 EVAL_RESULT_TOO_LARGE（字节预算）和 EVAL_RESULT_TOO_COMPLEX（结构过于复杂）分开：
+   * 脚本已经执行过，原样重跑只会得到同样的不可序列化返回值，不能自动重放。
+   */
+  EVAL_RESULT_UNSERIALIZABLE: {
+    retryable: false,
+    action:
+      'The eval script ran, but its return value cannot be serialized as JSON (circular reference or BigInt). Return only JSON-safe primitives (string, number, boolean, null) or build a JSON string in the page with JSON.stringify(...) and return that string; re-running the same script produces the same unserializable value, so do not replay it unchanged.',
   },
   EVAL_CONTEXT_DESTROYED: {
     retryable: false,
