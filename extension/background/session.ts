@@ -4,6 +4,7 @@ import { toTextValue } from '../../src/core/text.js'
 import { withFrameSelectorOptions } from './targeting.js'
 import { createCodedError } from './errors.js'
 import { PERSISTENCE_KEYS, getPersistenceTracker } from './state-persistence.js'
+import { NETWORK_ENABLE_PARAMS } from './network-enable-params.js'
 import type {
   EmulationOverrides,
   EvaluateInTabContext,
@@ -401,7 +402,7 @@ export function createSessionDomain({
             ([name, value]) => [String(name), toTextValue(value)],
           ),
         )
-    await sendDebuggerCommand(tab.id, 'Network.enable', {})
+    await sendDebuggerCommand(tab.id, 'Network.enable', NETWORK_ENABLE_PARAMS)
     await sendDebuggerCommand(tab.id, 'Network.setExtraHTTPHeaders', {
       headers: normalizedHeaders,
     })

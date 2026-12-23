@@ -25,6 +25,13 @@ import type { CommandArgs, ExtensionState, GetTargetTab, TabInput, TabSummary } 
 // 键名与版本从持久化协议清单读取
 const WORKSPACE_STORAGE_KEY = PERSISTENCE_KEYS.workspaces.key
 
+/**
+ * 单次 storage.local 写的有界上限：某次写 Promise 永不 settle 时解开 persistChain，
+ * 避免后续 persist 全部永久排队。取 5s 高于 boundedTailTask 的默认 2s 展示层上限，
+ * 正常慢写在展示层先报 warning 后有充足时间落盘，真挂死时 5s 内一定能解锁链。
+ */
+const WORKSPACE_PERSIST_WRITE_TIMEOUT_MS = 5_000
+
 /** 自动认领只需要 id/active/url；chrome.tabs.Tab 与 TabSummary 都满足 */
 interface AutoAttachTab {
   id?: number | null | undefined
@@ -48,6 +55,8 @@ interface WorkspaceManagerDependencies {
   leaseMs?: number | undefined
   /** 展示层/落盘尾部的有界等待上限；超时只记 warnings，不影响归属提交 */
   backgroundTaskTimeoutMs?: number | undefined
+  /** 单次 storage.local 写的超时上限；测试可缩短，默认取 WORKSPACE_PERSIST_WRITE_TIMEOUT_MS */
+  persistWriteTimeoutMs?: number | undefined
 }
 
 /** 浏览器自身页面无法被 debugger 附加，自动认领时必须跳过；about:blank 仍可调试 */
@@ -109,6 +118,7 @@ export function createWorkspaceManager({
   now = Date.now,
   leaseMs = DEFAULT_WORKSPACE_LEASE_MS,
   backgroundTaskTimeoutMs = 2000,
+  persistWriteTimeoutMs = WORKSPACE_PERSIST_WRITE_TIMEOUT_MS,
 }: WorkspaceManagerDependencies) {
   state.workspaces ??= createWorkspaceState()
   const persistenceTracker = getPersistenceTracker(state)
@@ -168,13 +178,27 @@ export function createWorkspaceManager({
     // 写入时再取快照：即便前面排队了多次续租，落盘的也是最新状态。
     // 内存归属可能已提交，单次写失败只记诊断、下次成功自动清除（与命令队列持久化契约一致），不卡死后续写队列。
     const write = persistChain.then(async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined
       try {
-        await storageSet({ [WORKSPACE_STORAGE_KEY]: serialize() })
+        const storageWrite = storageSet({ [WORKSPACE_STORAGE_KEY]: serialize() })
+        // 单次 storage 写挂死不 settle 时不能永久堵住串行链：有界超时后走 catch
+        // 记录 lastPersistError，再让队列里的下一次写继续。Promise.race 会为
+        // storageWrite 挂上 reject handler，超时后迟到的失败不会成为未处理拒绝。
+        const timeout = new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            reject(
+              new Error(`workspace state persistence timed out after ${persistWriteTimeoutMs}ms`),
+            )
+          }, persistWriteTimeoutMs)
+        })
+        await Promise.race([storageWrite, timeout])
         lastPersistError = null
         persistenceTracker.recordWriteSuccess(WORKSPACE_STORAGE_KEY)
       } catch (cause) {
         lastPersistError = cause instanceof Error ? cause.message : String(cause)
         persistenceTracker.recordWriteFailure(WORKSPACE_STORAGE_KEY, cause)
+      } finally {
+        if (timer !== undefined) clearTimeout(timer)
       }
     })
     persistChain = write

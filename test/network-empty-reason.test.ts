@@ -51,4 +51,29 @@ describe('network request empty diagnostics', () => {
       total: 1,
     })
   })
+
+  test('FILTERED_OUT echoes applied filters and explains literal substring matching', () => {
+    const { state, network } = createHarness()
+    state.targeting.attachedTabs.add(1)
+    upsertNetworkRequest(state, {
+      id: '1:request-one',
+      requestId: 'request-one',
+      tabId: 1,
+      pageEpoch: 1,
+      url: 'https://example.com/api',
+    })
+
+    const result = network.listRequests({ filter: 'queryUnit' }) as {
+      total: number
+      emptyReason?: string
+      appliedFilters?: Record<string, string>
+      meta?: { suggestedAction?: string }
+    }
+    expect(result.total).toBe(0)
+    expect(result.emptyReason).toBe('FILTERED_OUT')
+    expect(result.appliedFilters).toEqual({ filter: 'queryUnit' })
+    expect(result.meta?.suggestedAction).toContain('literal substring')
+    expect(result.meta?.suggestedAction).toContain('not a regex')
+    expect(result.meta?.suggestedAction).toContain('--all-epochs --all-tabs')
+  })
 })

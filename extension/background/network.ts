@@ -19,6 +19,7 @@ import {
 import { storageLocalGetOrEmpty, storageLocalSetIfAvailable } from './chrome.js'
 import { createCodedError } from './errors.js'
 import { createNetworkInterceptionController } from './network-interception.js'
+import { NETWORK_ENABLE_PARAMS } from './network-enable-params.js'
 import { createHarLifecycleController } from './network-har-lifecycle.js'
 import { resolveTabInput } from './targeting.js'
 
@@ -99,7 +100,7 @@ export function createNetworkDomain({
     options: NetworkRouteOptions = {},
   ): Promise<{ route: NetworkRoute; routes: NetworkRoute[] }> {
     const tab = await getTargetTab(tabId)
-    await sendDebuggerCommand(tab.id, 'Network.enable', {})
+    await sendDebuggerCommand(tab.id, 'Network.enable', NETWORK_ENABLE_PARAMS)
     const route: NetworkRoute = {
       id: createNetworkRouteId(),
       tabId: tab.id,

@@ -15,6 +15,7 @@ import {
 import type { HarCheckpointRecovery, createHarCaptureController } from './network-capture.js'
 import type { createBodyFetcher } from './network-body.js'
 import { evictedRequests } from './network-records.js'
+import { NETWORK_ENABLE_PARAMS } from './network-enable-params.js'
 import { createCodedError } from './errors.js'
 
 export interface HarLifecycleDependencies {
@@ -89,7 +90,7 @@ export function createHarLifecycleController({
       }
       const tab = await getTargetTab(tabId)
       bodyFetcher.resetBodyCapture()
-      await sendDebuggerCommand(tab.id, 'Network.enable', {})
+      await sendDebuggerCommand(tab.id, 'Network.enable', NETWORK_ENABLE_PARAMS)
       state.network.harRecording = true
       state.network.harStartedAt = new Date().toISOString()
       state.network.harMaxRequests =

@@ -93,6 +93,18 @@ export function parseClickArgs(rest: string[]): ClickArgs {
       continue
     }
     if (part.startsWith('--')) {
+      if (part === '--text' || part === '--name') {
+        throw new CliUsageError(
+          `click does not accept ${part}; use 'find text <text> click' or 'snapshot' to get a ref (@eN), or pass a CSS selector directly (click <selector>)`,
+          { details: { path: 'click' } },
+        )
+      }
+      if (part === '--selector') {
+        throw new CliUsageError(
+          `click does not accept ${part}; use 'click <selector>' (positional CSS selector or @eN ref)`,
+          { details: { path: 'click' } },
+        )
+      }
       throw new CliUsageError(`unexpected extra argument for click: ${part}`, {
         details: { path: 'click' },
       })

@@ -1,4 +1,5 @@
 import { createCodedError } from './errors.js'
+import { NETWORK_ENABLE_PARAMS } from './network-enable-params.js'
 
 /** attach 后必须启用的核心 CDP 域；缺失会让后续 snapshot/click/network 等命令看似可用实际失败 */
 export const REQUIRED_DEBUGGER_DOMAINS = ['Runtime', 'Console', 'Network', 'Page'] as const
@@ -15,12 +16,17 @@ interface DebuggerDomainFailure {
  */
 export async function enableDebuggerDomains(
   tabId: number,
-  send: (method: string) => Promise<unknown>,
+  send: (method: string, params?: Record<string, unknown>) => Promise<unknown>,
 ): Promise<void> {
   const results = await Promise.all(
     REQUIRED_DEBUGGER_DOMAINS.map(async (domain): Promise<DebuggerDomainFailure | null> => {
       try {
-        await send(`${domain}.enable`)
+        // 只有 Network 需要显式缓冲参数；其它域保持无 params 的原始调用形式
+        if (domain === 'Network') {
+          await send(`${domain}.enable`, NETWORK_ENABLE_PARAMS)
+        } else {
+          await send(`${domain}.enable`)
+        }
         return null
       } catch (error) {
         return {
@@ -54,7 +60,7 @@ export async function enableDebuggerDomains(
  * Fetch 开关除 takeover 让位外始终由 refreshInterceptors 独占恢复，避免双头管理 Fetch。
  */
 export function createPlaywrightDomainCoordinator(
-  send: (tabId: number, method: string) => Promise<unknown>,
+  send: (tabId: number, method: string, params?: Record<string, unknown>) => Promise<unknown>,
 ): {
   takeover(tabId: number): Promise<void>
   release(tabId: number): Promise<void>
@@ -75,7 +81,9 @@ export function createPlaywrightDomainCoordinator(
     } catch (error) {
       // 中途失败（如 Runtime.disable 已成功但 Fetch.disable 抛错）：先尽力恢复基线域，
       // 否则已停用的 Runtime 等域会一直处于 disable 状态；恢复失败不能盖住原始错误。
-      await enableDebuggerDomains(tabId, (method) => send(tabId, method)).catch(() => {})
+      await enableDebuggerDomains(tabId, (method, params) =>
+        params ? send(tabId, method, params) : send(tabId, method),
+      ).catch(() => {})
       throw error
     }
   }
@@ -83,7 +91,9 @@ export function createPlaywrightDomainCoordinator(
   async function release(tabId: number): Promise<void> {
     if (!activeTabs.has(tabId)) return
     try {
-      await enableDebuggerDomains(tabId, (method) => send(tabId, method))
+      await enableDebuggerDomains(tabId, (method, params) =>
+        params ? send(tabId, method, params) : send(tabId, method),
+      )
     } finally {
       activeTabs.delete(tabId)
     }

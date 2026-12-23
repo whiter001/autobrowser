@@ -57,6 +57,19 @@ ${getPageRoleNameHelperSource()}
         const requireUnique = ${params.requireUnique};
 
         const normalizeText = (value) => collapseWhitespace(value);
+        // antd 等组件常在两个 CJK 字符间插入空格（如“新 增”）；匹配判定忽略这类空格，
+        // 但展示给用户的 text/name 仍保留 normalizeText 的原样结果。
+        const cjkCharClass = '[\\u3040-\\u30ff\\u3400-\\u4dbf\\u4e00-\\u9fff\\uf900-\\ufaff]';
+        const normalizedCjkGap = new RegExp('(' + cjkCharClass + ') (?=' + cjkCharClass + ')', 'g');
+        const normalizeForMatch = (value) => {
+          let normalized = normalizeText(value);
+          let previous = '';
+          while (normalized !== previous) {
+            previous = normalized;
+            normalized = normalized.replace(normalizedCjkGap, '$1');
+          }
+          return normalized;
+        };
 
         const {
           readText,
@@ -73,8 +86,8 @@ ${getPageRoleNameHelperSource()}
         });
 
         const matchesText = (candidate, needle) => {
-          const normalizedCandidate = normalizeText(candidate).toLowerCase();
-          const normalizedNeedle = normalizeText(needle).toLowerCase();
+          const normalizedCandidate = normalizeForMatch(candidate).toLowerCase();
+          const normalizedNeedle = normalizeForMatch(needle).toLowerCase();
           if (!normalizedNeedle) {
             return false;
           }
@@ -315,8 +328,8 @@ ${getPageRoleNameHelperSource()}
         // 排序键：精确匹配优先于模糊，可交互优先于纯文本兜底；值越小越靠前
         const interactiveSet = new Set(interactiveCandidates);
         const isExactText = (candidate, needle) => {
-          const normalizedCandidate = normalizeText(candidate).toLowerCase();
-          const normalizedNeedle = normalizeText(needle).toLowerCase();
+          const normalizedCandidate = normalizeForMatch(candidate).toLowerCase();
+          const normalizedNeedle = normalizeForMatch(needle).toLowerCase();
           return Boolean(normalizedNeedle) && normalizedCandidate === normalizedNeedle;
         };
         const rankMatch = (candidate) =>

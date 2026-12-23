@@ -71,6 +71,12 @@ const NON_TIMEOUT_LITERAL_ALLOWLIST: ReadonlyArray<{
   reason: string
 }> = [
   {
+    file: 'extension/background/workspaces.ts',
+    pattern: /WORKSPACE_PERSIST_WRITE_TIMEOUT_MS\s*=\s*5_000/,
+    reason:
+      '扩展侧单次 workspace storage 写的超时上限（5s），依赖 chrome.storage 运行时而不在 core/timeouts 默认值契约清单内',
+  },
+  {
     file: 'src/core/command-budget.ts',
     pattern: /MAX_BATCH_NODES\s*=\s*10_000/,
     reason: 'batch 结构节点上限（命令数量），不是超时',

@@ -126,8 +126,9 @@ export function getAriaLabelledByText(
 }
 
 /**
- * 可访问名称推导：aria-label → aria-labelledby → 关联 label → alt → title →
- * placeholder → 非密码 value → 可见文本。密码不参与 value/文本兜底。
+ * 可访问名称推导：aria-label → aria-labelledby → 关联 label → alt → 可见文本 →
+ * title → placeholder → 非密码 value。密码不参与 value/文本兜底。
+ * name-from-content 元素（button/link 等）按 HTML-AAM 让内容文本优先于 title。
  */
 export function getAccessibleName(node: PageRoleNameNode, options: PageRoleNameOptions): string {
   const ariaLabel = options.normalizeAttribute(node.getAttribute('aria-label'))
@@ -138,6 +139,8 @@ export function getAccessibleName(node: PageRoleNameNode, options: PageRoleNameO
   if (associatedLabel) return associatedLabel
   const alt = options.normalizeAttribute(node.getAttribute('alt'))
   if (alt) return alt
+  const text = readText(node, options)
+  if (text) return text
   const title = options.normalizeAttribute(node.getAttribute('title'))
   if (title) return title
   const placeholder = options.normalizeAttribute(node.getAttribute('placeholder'))
@@ -147,7 +150,7 @@ export function getAccessibleName(node: PageRoleNameNode, options: PageRoleNameO
     const valueText = options.normalizeAttribute(value)
     if (valueText) return valueText
   }
-  return readText(node, options)
+  return ''
 }
 
 /**

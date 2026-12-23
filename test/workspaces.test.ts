@@ -12,6 +12,14 @@ function tabIdFromInput(input: unknown): number {
   return match ? Number(match[1]) : 1
 }
 
+async function waitUntil(condition: () => boolean, message: string): Promise<void> {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    if (condition()) return
+    await Bun.sleep(1)
+  }
+  throw new Error(`timed out waiting for ${message}`)
+}
+
 function routerWithTabs() {
   return createMinimalRouter({
     getTargetTab: async (input) => ({ id: tabIdFromInput(input) }),
@@ -770,6 +778,73 @@ describe('workspace storage persistence resilience', () => {
       persistence: { lastPersistError: string | null }
     }
     expect(afterRecovery.persistence.lastPersistError).toBeNull()
+  })
+
+  test('a storage write that never settles times out so later persists still run', async () => {
+    const storage = new Map<string, unknown>()
+    const storageKey = 'autobrowser.workspaces.v1'
+    let hangNextWrite = false
+    let hungWriteStarted = false
+    let secondWriteStarted = false
+    let rejectHungWrite: (error: Error) => void = () => {}
+    let releaseSecondWrite: () => void = () => {}
+    const secondWriteGate = new Promise<void>((resolve) => {
+      releaseSecondWrite = resolve
+    })
+    const manager = createWorkspaceManager({
+      state: createExtensionState(1),
+      getTargetTab: async (input) => stubTab(tabIdFromInput(input)),
+      storageGet: async () => ({}),
+      storageSet: async (items) => {
+        if (hangNextWrite) {
+          hangNextWrite = false
+          hungWriteStarted = true
+          await new Promise<void>((_resolve, reject) => {
+            rejectHungWrite = reject
+          })
+          return
+        }
+        if (hungWriteStarted && !secondWriteStarted) {
+          secondWriteStarted = true
+          await secondWriteGate
+        }
+        for (const [key, value] of Object.entries(items)) storage.set(key, value)
+      },
+      backgroundTaskTimeoutMs: 10,
+      persistWriteTimeoutMs: 25,
+    })
+    await manager.attach('ai-a', 1)
+    const savedBefore = storage.get(storageKey)
+
+    hangNextWrite = true
+    const hungAttach = await manager.attach('ai-a', 1)
+    expect(hungAttach).toMatchObject({
+      attached: true,
+      warnings: expect.arrayContaining(['state persistence timed out; attachment kept in memory']),
+    })
+    // 第 1 次写仍在挂起时再触发 persist：它排在挂死写之后，超时解锁链后必须能真正落盘。
+    const queuedAttach = manager.attach('ai-a', 1)
+    await waitUntil(() => secondWriteStarted, 'second storage write to start')
+
+    // 第 2 次写被 gate 卡在途时读取诊断：第 1 次超时已记录且尚未被后续成功写清除。
+    const duringFailure = (await manager.list()) as {
+      persistence: { lastPersistError: string | null }
+    }
+    expect(duringFailure.persistence.lastPersistError).toBe(
+      'workspace state persistence timed out after 25ms',
+    )
+
+    releaseSecondWrite()
+    await queuedAttach
+    await waitUntil(() => storage.get(storageKey) !== savedBefore, 'queued persist to write')
+    const afterRecovery = (await manager.list()) as {
+      persistence: { lastPersistError: string | null }
+    }
+    expect(afterRecovery.persistence.lastPersistError).toBeNull()
+
+    // 超时后迟到的失败由 Promise.race 挂上的 reject handler 吸收，不能成为未处理拒绝。
+    rejectHungWrite(new Error('late storage failure'))
+    await Bun.sleep(0)
   })
 })
 

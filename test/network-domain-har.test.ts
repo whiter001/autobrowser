@@ -5,6 +5,7 @@ import {
   HAR_CHECKPOINT_MAX_BYTES,
 } from '../extension/background/network-capture.js'
 import { createExtensionState } from '../extension/background/state.js'
+import { NETWORK_ENABLE_PARAMS } from '../extension/background/network-enable-params.js'
 import { asDebuggerCommand, stubDebuggerCommand, stubTab } from './test-doubles.js'
 
 interface HarEntryLike {
@@ -24,6 +25,25 @@ interface CheckpointRecordLike {
 }
 
 describe('network domain HAR export', () => {
+  test('startHar enables Network with buffer params before recording', async () => {
+    const calls: Array<{ method: string; params?: Record<string, unknown> }> = []
+    const network = createNetworkDomain({
+      state: createExtensionState(57978),
+      getTargetTab: async () => stubTab(1),
+      sendRawDebuggerCommand: stubDebuggerCommand({}),
+      sendDebuggerCommand: asDebuggerCommand((_tabId, method, params) => {
+        calls.push(params === undefined ? { method } : { method, params })
+        return {}
+      }),
+    })
+
+    const started = (await network.startHar(1)) as { captureId: string }
+    expect(calls.find((call) => call.method === 'Network.enable')?.params).toEqual(
+      NETWORK_ENABLE_PARAMS,
+    )
+    await network.stopHar({ captureId: started.captureId })
+  })
+
   test('recovers a checkpoint after the network domain is recreated', async () => {
     const stored: Record<string, unknown> = {}
     const storage = {

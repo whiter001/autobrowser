@@ -12,12 +12,12 @@ autobrowser 是面向 Chrome/Edge 的浏览器自动化 CLI，通过本地 relay
 - 命令失败（超时、找不到元素、弹窗、ref 过期）时按本文件恢复路径排查，**禁止**改用 Python/Selenium/Puppeteer 等其他框架脚本。
 - `command not found` / 退出码 127 只是 shell 找不到启动器：Windows 用 `autobrowser.exe`，其他平台用 `autobrowser`，修好 PATH 后继续。
 - 错误先读 `code`、`message`、`suggestedAction`（默认来自 `src/core/error-actions.ts`）；扩展给出的更具体建议优先。`retryable:true` 只表示检查状态后可重试。
-- 解析期（缺参/多参/取值非法/未知选项）与运行期错误同一 JSON 契约：stdout 为 `{ok:false,error:{...}}`、退出码 1；参数错误 `CLI_INVALID_ARGUMENT`，未知命令 `CLI_UNKNOWN_COMMAND`（含 `details.candidates`），其余 CLI 层失败为 `CLI_ERROR`。stdout 始终是 JSON，不要从 stderr 猜。
+- 解析期（缺参/多参/取值非法/未知选项）与运行期错误同一 JSON 契约：stdout 为 `{ok:false,error:{...}}`、退出码 1；参数错误 `CLI_INVALID_ARGUMENT`，未知命令 `CLI_UNKNOWN_COMMAND`（含 `details.candidates`），其余 CLI 层失败为 `CLI_ERROR`。除 `status`/`version` 默认输出人类可读摘要（脚本里用 `status --json`/`version --json`）外，stdout 始终是 JSON，不要从 stderr 猜。
 - `empty:true` 不是失败（`ok:true`、退出码 0）：按 `emptyReason` 调整查询或等待数据。详见 [diagnostics-and-waiting.md](references/diagnostics-and-waiting.md)。
 
 ## 状态与版本确认
 
-- `status` 最快确认扩展连接；`status --json` 的 `snapshot.connectionGeneration`/`snapshot.lastDisconnect` 区分重连代次并给出断开原因、心跳和 close code。`lastError` 是历史错误，结合 `lastSuccessAt` 判断是否已恢复。
+- `status` 最快确认扩展连接；`status --json` 的 `snapshot.connectionGeneration`/`snapshot.lastDisconnect` 区分重连代次并给出断开原因、心跳和 close code：`lastDisconnect.reason` 为 `"replaced"` 表示另一条同 extensionId 的扩展 socket 顶掉了旧连接（常伴随 closeCode 1000，优先排查同机是否有第二个浏览器/profile 加载了同一扩展在连同一 relay），为 `"socket-closed"` 才走断连排查。`lastError` 是历史错误，比较 `lastError.at` 与 `lastSuccessAt` 判断是否已恢复；两次 `status --json` 的 `snapshot.pageEpochs[tabId]` 跳增说明该标签发生了整页导航/刷新，长表单/抽屉弹窗随时可能被页面自身刷新冲掉。
 - `version` 给出 CLI version/commit/buildTime；relay 运行时带扩展 manifest 版本与 `versionSkew`。`consistent:false` 说明扩展未重载或 CLI 过旧：先 `bun run build:chrome` + `extension reload`（或升级 CLI）。扩展自身版本/commit 用 `extension info`（含 `diagnostics`、`keepalive`）；`capabilities` 负责能力协商，不要用版本号代替。
 - 扩展在线时 `extension reload` 加载磁盘新代码，`extension reconnect` 只重建 relay 连接；`extension reload <extension-id>` 可重载其他已启用的 development 未打包扩展（禁用→启用，不重读 manifest 变更，等待完成）。这些操作均不绑 tab、不进入页面队列，与页面 `reload` 不同，仅用于 Chromium 扩展；它们和 `server stop` 会影响所有 AI，执行前确认其他 workspace 是否在用；重载其他扩展还会短暂停用目标扩展。
 - reload/reconnect 回执（`reloading:true` 等）只表示约 50ms 后异步开始，不是恢复完成：稍等后用 `status` 确认，再 `tab list`、`snapshot` 刷新目标和 ref，不要重放原动作。离线时先修复连接；首次升级需手动在 chrome://extensions 重载。
@@ -40,9 +40,9 @@ autobrowser 是面向 Chrome/Edge 的浏览器自动化 CLI，通过本地 relay
 
 ## 常用操作路由
 
-- 观察：`snapshot`（concise 默认 50 元素/32KiB，`--limit 1..200` 只调元素上限、不提高字节预算；`--changed` 看状态变化与 `removedRefs`）。同一 document 内 ref 不复用；导航或重渲染后先刷新 snapshot。`@eN`/`@fN` 优先于脆弱 CSS。`snapshot`/`find` 返回的 `@eN` 会记录来源文档：之后省略 `--frame` 的 `click`/`fill`/`get`/`eval --element` 等按该 ref 的来源 frame 路由，而不是当前 selected frame；显式 `--frame` 仍优先。跨文档操作仍建议显式 `--frame top`/`<frame>` 或重新 snapshot，不要依赖同号 ref 巧合。
+- 观察：`snapshot`（concise 默认 50 元素/32KiB，`--limit 1..200` 只调元素上限、不提高字节预算；`--changed` 看状态变化与 `removedRefs`）。抽屉/弹窗/局部容器字段被整页导航与表格挤出截断时，用 `snapshot --target '.ant-drawer' --changed` 或 `snapshot '.ant-drawer'`（位置参数与 `--target` 等价，没有 `--selector`）定点抓取子树。同一 document 内 ref 不复用；导航或重渲染后先刷新 snapshot（`full:true` 表示首次或跨文档无基线可比，只能全量返回，不是 `--changed` 失效）。`@eN`/`@fN` 优先于脆弱 CSS。`snapshot`/`find` 返回的 `@eN` 会记录来源文档：之后省略 `--frame` 的 `click`/`fill`/`get`/`eval --element` 等按该 ref 的来源 frame 路由，而不是当前 selected frame；显式 `--frame` 仍优先。跨文档操作仍建议显式 `--frame top`/`<frame>` 或重新 snapshot，不要依赖同号 ref 巧合。
 - 定位：`find role|text|label|name`；只读 locate/text 默认 first，`find ... locate` 无匹配走 `empty:true`，写操作缺目标为 `ELEMENT_NOT_FOUND`。策略后的动作词（`locate`/`click`/`fill` 等）是位置参数，写成 `find --locate` 会被当成策略名并报 `CLI_INVALID_ARGUMENT`。`--name` 默认 substring，精确匹配用 `--exact`；没有可用 `--name` 时直接省略该参数，不要传空字符串。写操作只在多个候选都不精确时才需要处理歧义：唯一精确匹配会自动采用，dialog/document/tablist/radiogroup 等只因包含目标文本而命中的容器祖先会被剔除。仍有多匹配且未给 position 时返回 `AMBIGUOUS_TARGET`，先看 `--candidates 3`，再选 `--position first|last|nth=N`，或先 `find ... locate` 拿 ref 再 click。同名目标多时用可重复的 `--within <css|@eN>`（最多 6 层、从外到内，每层在上一层内唯一，如 `find role button click --name 删除 --within '.records' --within '#record-42'`）；容器层失败为 `WITHIN_SCOPE_NOT_FOUND`/`WITHIN_SCOPE_AMBIGUOUS`/`WITHIN_SCOPE_ESCAPE`，`details.layer`/`selector` 指明收窄哪一层，`within` 只保证容器内定位、不保证业务成功。
-- 交互：`click`/`dblclick`/`fill`/`type`/`press`/`hover`/`focus`/`select`/`check`/`uncheck`/`scroll`/`scrollintoview`/`upload`，目标用 ref 或 CSS。`click` 不支持 `--role` 这类定位选项：按 role 定位先 `find role <role> <name>` 或 `snapshot` 取 ref，再 `click <ref>`。`press` 只接受一个键名（`autobrowser press Enter`），不接受 selector：先 `click`/`focus <selector>` 聚焦目标再发送。受控 `fill` 可能回滚；DatePicker 文本录入先 `click` 后用 `type` 逐键输入并按 Enter，`fill` 回滚不等于不支持手动输入。toggle 控件先查状态，不要在 eval 里 `el.click()` 后又无条件 `click`。
+- 交互：`click`/`dblclick`/`fill`/`type`/`press`/`hover`/`focus`/`select`/`check`/`uncheck`/`scroll`/`scrollintoview`/`upload`，目标用 ref 或 CSS。`click` 不支持 `--role`/`--text`/`--name`/`--selector` 这类定位选项：按 role 定位先 `find role <role> <name>` 或 `snapshot` 取 ref，再 `click <ref>`。文本匹配忽略 CJK 之间的空格，`find text 新增 click` 可直接命中 antd 文本为 `"新 增"` 的按钮；按钮 accessible name 优先可见文本，不受长描述 `title` 抢占（aria-label 仍最优先）。`press` 只接受一个键名（`autobrowser press Enter`），不接受 selector：先 `click`/`focus <selector>` 聚焦目标再发送。受控 `fill` 可能回滚；DatePicker 文本录入先 `click` 后用 `type` 逐键输入并按 Enter，`fill` 回滚不等于不支持手动输入。toggle 控件先查状态，不要在 eval 里 `el.click()` 后又无条件 `click`。
 - 等待：`wait time 3`、`wait ms 3`、`wait 3` 都是 **3 毫秒**，等 3 秒写 `wait time 3000`。条件等待用 `wait <selector> [--state new|stable]`、`wait --fn`、`wait --text`、`wait --load networkidle`；不要固定 sleep 后断言更新完成。有持续后台请求的页面优先等具体 DOM/文本或目标请求，`networkidle` 超时不等于导航或业务失败，先查 pageEpoch、snapshot、`command status`。
 - 读取：`get`、`is`、`console`、`errors`、`search`。`search` 普通 query 按字面量，正则写 `/pattern/flags`；`truncated` 时用 `nextStartLine`/`--start-line` 续读。
 - 收藏夹：`bookmark list` / `bookmark search <keyword>` / `bookmark folders` / `bookmark get <id>` / `bookmark add <url>` / `bookmark update <id>` / `bookmark delete <id>` — 浏览器 profile 级的收藏夹管理，不依赖标签页也不进页面队列。书签 id 由浏览器分配（不是自增序号），先用 `bookmark list` 或 `bookmark folders` 查 id 再更新/删除；`--folder <id>` 既是过滤条件，也是新增位置与移动目标，但只接受文件夹 id（传书签 id 会报 is not a folder，`--folder 0` 表示整棵树）；删除文件夹必须显式 `--recursive`，否则只报错不删除；报 BOOKMARKS_UNAVAILABLE 说明扩展还没拿到 bookmarks 权限，去 chrome://extensions 重载扩展并接受新权限。
@@ -59,7 +59,7 @@ autobrowser 是面向 Chrome/Edge 的浏览器自动化 CLI，通过本地 relay
 - 列表/查询默认 `concise`，需要完整字段才 `--response-format detailed`；不要为一次拿全量而省略分页。
 - network/console/errors/actions/downloads/command 默认 20 条，`--limit` 最大 100；tab/route 默认 50。更多结果用 `pagination.nextCursor` + `--cursor`，过滤/排序不变。旧 `--page/--page-size` 仅兼容。
 - network 合法 action 只有 `route|unroute|requests|request|export|har`：列请求用 `network requests`，`network list` 不存在（会报 `CLI_INVALID_ARGUMENT`）。列表优先用 `rN` 短引用再 `network request rN`，不要首选长 CDP ID；concise 详情已去掉重复 summary/HAR，body >16KiB 会标记截断。
-- `snapshot` 32KiB、`search` 默认 10 窗口/100 行/32KiB、`eval` 默认 32KiB。截断时用 `nextCursor`、`nextStartLine`、`--target/--role`、`--changed` 续读/收窄，不要改用无界输出。
+- `snapshot` 32KiB、`search` 默认 10 窗口/100 行/32KiB、`eval` concise 默认 32KiB。截断时用 `nextCursor`、`nextStartLine`、`--target/--role`、`--changed` 续读/收窄，不要改用无界输出。`eval` 本身支持 `--offset`/`--limit` 对字符串/数组分页（返回 `{value, pagination.nextOffset}`，无需自己写 slice 游标）；整篇正文一次取全用 `eval --output out.json`（隐含 `detailed`，32MiB 预算），落盘后离线解析，不要从 stdout 肉眼誊写长文。
 
 ## 导航、断连与结果未知（核心恢复）
 
@@ -68,7 +68,7 @@ autobrowser 是面向 Chrome/Edge 的浏览器自动化 CLI，通过本地 relay
 - `partial` 先看字段：`phase:"commit"` + `committed:false` 是没提交；`phase:"settle"` + `committed:true` 是已提交但未稳定（长轮询常见，不等于失败）。先 `get url`、必要时 `eval document.readyState` 核实，**不要因为 partial 重发 `reload`**。
 - `COMMAND_DEADLINE_EXCEEDED`（`error.details.commandId`）时导航往往已发生：用 `command status <id>` 查最终状态并核对页面。`completed_late` 的 `result` 是迟到结果，不要重复执行；`failed_late` 看 `error` 再检查页面。Playwright 脚本桥自身的域内超时（等待在途命令收尾 / 脚本执行超时）是 `PLAYWRIGHT_SCRIPT_TIMEOUT`，同样先用 `command status <id>` 核对现场，不要重放有副作用的脚本。
 - `COMMAND_EXECUTION_UNKNOWN` 时 relay 会先在剩余预算内等重连，并按原 commandId 查询历史；若已有保留结果的 `completed_late`，会直接恢复原结果。仍返回 unknown 时再手工查 `command status` 和页面。只有 `snapshot/get/tab.list/status` 等白名单只读命令会在恢复失败后按剩余预算自动重试一次，点击/填写/导航等副作用绝不重放。batch 的 `retries` 不是幂等保证，提交/付款/删除不要仅因报错重放。
-- `pageEpoch` 在重连/重载后从 1 重计，旧 `@eN#pX`/`@fN#pX` 会过期：先 `snapshot` 再操作。页面卡死时用 `command list`、`tab list`、`target clear`、`tab close <tN>` 恢复；页面仍可响应时再运行 `snapshot`，不要连续重试堆积命令。
+- `pageEpoch` 在整页导航/重载或 service worker 重建后重计（普通 WebSocket 断连重连不清内存 epoch，但 service worker 重建会从 1 重计并清空内存 network 历史），旧 `@eN#pX`/`@fN#pX` 会过期：先 `snapshot` 再操作，断连后不复用旧 `rN`/`@eN`。页面卡死时用 `command list`、`tab list`、`target clear`、`tab close <tN>` 恢复；页面仍可响应时再运行 `snapshot`，不要连续重试堆积命令。
 - 请求预算默认 100 秒，显式超时加 5 秒传输余量；完整预算、feed/batch 上限见 [diagnostics-and-waiting.md](references/diagnostics-and-waiting.md)。
 
 ## 按需参考文档

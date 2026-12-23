@@ -131,6 +131,8 @@ interface WaitRealm {
   history: WaitHistory
   observers: FakeObserver[]
   timers: Map<object, number>
+  /** 本 realm 创建过的全部 setTimeout 延迟（timer 触发/清理后仍保留），用于观察调度预算。 */
+  scheduledDelays: number[]
   events: EventHub
   mutate: (action: () => void) => void
   suspendTimers: () => void
@@ -184,6 +186,7 @@ function createEventHub(): EventHub {
 function createRealm(document: WaitDocument, url: string): WaitRealm {
   const observers: FakeObserver[] = []
   const timers = new Map<object, number>()
+  const scheduledDelays: number[] = []
   let timersSuspended = false
   const events = createEventHub()
   const notifyActiveObservers = (): void => {
@@ -262,6 +265,7 @@ function createRealm(document: WaitDocument, url: string): WaitRealm {
       }, ms)
     }
     timers.set(holder, ms)
+    scheduledDelays.push(ms)
     return holder
   }
   const trackedClearTimeout = (holder: object): void => {
@@ -288,6 +292,7 @@ function createRealm(document: WaitDocument, url: string): WaitRealm {
     history,
     observers,
     timers,
+    scheduledDelays,
     events,
     mutate: (action) => {
       action()
@@ -802,15 +807,20 @@ describe('单文档 wait 条件状态机', () => {
 
     const timeoutHarness = createWaitHarness()
     timeoutHarness.prepareNavigation()
-    const startedAt = Date.now()
     const timeoutWait = timeoutHarness.domain.waitForText(1, 'never', 120, null)
+    // 等首个检查就绪期间若已超时，先挂上处理器避免未处理拒绝；后面仍按 rejects 断言。
+    void timeoutWait.catch(() => {})
     await waitFor(
       () => timeoutHarness.conditionAttempts === 1 && timeoutHarness.realm.observers.length > 0,
     )
-    await Bun.sleep(60)
+    // 固定等 30ms 保证导航前至少消耗约 30ms：剩余预算只会更小（<=约 90ms），
+    // 不会随机器快慢反弹；若预算被重置为完整 120ms，延迟会落在 ~119-120ms。
+    await Bun.sleep(30)
     timeoutHarness.navigate(new WaitDocument(), 'https://new.test/')
     await expect(timeoutWait).rejects.toMatchObject({ code: 'WAIT_NOT_CONFIRMED' })
-    expect(Date.now() - startedAt).toBeLessThan(300)
+    const scheduledDelays = timeoutHarness.realm.scheduledDelays
+    expect(scheduledDelays.length).toBeGreaterThan(0)
+    expect(Math.max(...scheduledDelays)).toBeLessThan(110)
     expect(timeoutHarness.conditionAttempts).toBe(2)
     expect(timeoutHarness.realm.timers.size).toBe(0)
   })

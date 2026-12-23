@@ -26,6 +26,7 @@ import { createCommandRouter } from './command-router.js'
 import { createConnectionRuntime } from './connection.js'
 import { createDebuggerCommandSender } from './debugger-command.js'
 import { enableDebuggerDomains } from './debugger-domains.js'
+import { NETWORK_ENABLE_PARAMS } from './network-enable-params.js'
 import { createExtensionControl } from './extension-control.js'
 import { readExtensionBuildInfo } from './build-info.js'
 import { createBookmarksDomain } from './bookmarks.js'
@@ -195,7 +196,9 @@ export function createBackgroundRuntime({ state }: { state: ExtensionState }) {
       onAttached: async (tabId) => {
         // 核心 CDP 域或 init script 重放失败必须抛错：ensureAttached 会回滚 attachedTabs 并释放调试器，
         // 不能留下看似就绪、实际无法工作的半初始化会话。
-        await enableDebuggerDomains(tabId, (method) => sendRawDebuggerCommand(tabId, method, {}))
+        await enableDebuggerDomains(tabId, (method, params) =>
+          sendRawDebuggerCommand(tabId, method, params ?? {}),
+        )
         // attach 已成功，route 刷新失败不反向判 attach 失败；显式 route 命令会自己感知并回滚
         await network()
           .refreshInterceptors(tabId)
@@ -221,7 +224,7 @@ export function createBackgroundRuntime({ state }: { state: ExtensionState }) {
       await tabSessions().ensureAttached(tabId)
     },
     enableNetwork: async (tabId) => {
-      await sendRawDebuggerCommand(tabId, 'Network.enable', {})
+      await sendRawDebuggerCommand(tabId, 'Network.enable', NETWORK_ENABLE_PARAMS)
     },
   })
 

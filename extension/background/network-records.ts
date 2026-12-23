@@ -160,6 +160,8 @@ export function summarizeNetworkRequest(
     responseBodyTruncated: Boolean(record.responseBodyTruncated),
     responseBodyBytes: record.responseBodyBytes ?? null,
     responseMimeType: record.responseMimeType ?? null,
+    // 仅在 getResponseBody 失败时透出原因，正常请求保持原体积与形状
+    ...(record.responseBodyError ? { responseBodyError: record.responseBodyError } : {}),
   }
   if (includeDetails) {
     summary.requestHeaders = record.requestHeaders ?? null
@@ -321,11 +323,17 @@ export function buildNetworkRequestList(
           : state.network.requests.length === 0
             ? 'NO_DATA'
             : 'FILTERED_OUT'
+  const appliedFilters: Record<string, string> = {}
+  for (const key of ['filter', 'type', 'method', 'status'] as const) {
+    const value = toTextValue(filters[key] ?? '')
+    if (value.trim()) appliedFilters[key] = value
+  }
   const result: Record<string, unknown> = {
     total: requests.length,
     requests: items,
     empty: items.length === 0,
     ...(emptyReason ? { emptyReason } : {}),
+    ...(Object.keys(appliedFilters).length > 0 ? { appliedFilters } : {}),
     pagination,
   }
   const unscopedFilters = { ...filters }
@@ -366,6 +374,16 @@ export function buildNetworkRequestList(
         (crossTabScope
           ? ' Results are aggregated across tabs; filter requests[].tabId or pass --tab <tN> to narrow.'
           : ''),
+    }
+  }
+  if (emptyReason === 'FILTERED_OUT') {
+    // 调用方无法从 total:0 判断 filter 是否送达以及匹配语义，明确回显字面子串规则与不可补回的历史
+    const filterHint =
+      '--filter matches url, id, requestId, method, resourceType, statusText and errorText as a case-insensitive literal substring, not a regex (/foo/ slashes are matched literally). Requests captured before the debugger attached or already cleared cannot be recovered; run network requests --all-epochs --all-tabs or inspect a HAR capture to verify.'
+    const existing = (result.meta as { suggestedAction?: string } | undefined)?.suggestedAction
+    result.meta = {
+      ...(result.meta as Record<string, unknown> | undefined),
+      suggestedAction: existing ? `${existing} ${filterHint}` : filterHint,
     }
   }
   return result

@@ -4,17 +4,26 @@ import {
   enableDebuggerDomains,
   REQUIRED_DEBUGGER_DOMAINS,
 } from '../extension/background/debugger-domains.js'
+import { NETWORK_ENABLE_PARAMS } from '../extension/background/network-enable-params.js'
 
 describe('debugger domain bootstrap', () => {
-  test('enables every required domain and resolves when all succeed', async () => {
-    const methods: string[] = []
+  test('enables every required domain, passing buffer params only to Network.enable', async () => {
+    const calls: Array<{ method: string; params?: Record<string, unknown> }> = []
     await expect(
-      enableDebuggerDomains(7, async (method) => {
-        methods.push(method)
+      enableDebuggerDomains(7, async (method, params) => {
+        calls.push(params === undefined ? { method } : { method, params })
         return {}
       }),
     ).resolves.toBeUndefined()
-    expect(methods).toEqual(REQUIRED_DEBUGGER_DOMAINS.map((domain) => `${domain}.enable`))
+    expect(calls.map((call) => call.method)).toEqual(
+      REQUIRED_DEBUGGER_DOMAINS.map((domain) => `${domain}.enable`),
+    )
+    expect(calls.find((call) => call.method === 'Network.enable')?.params).toEqual(
+      NETWORK_ENABLE_PARAMS,
+    )
+    for (const domain of REQUIRED_DEBUGGER_DOMAINS.filter((name) => name !== 'Network')) {
+      expect(calls.find((call) => call.method === `${domain}.enable`)).not.toHaveProperty('params')
+    }
   })
 
   test('waits for late failures before throwing DEBUGGER_DOMAIN_INIT_FAILED', async () => {
@@ -68,6 +77,25 @@ describe('debugger domain bootstrap', () => {
 })
 
 describe('Playwright domain coordinator', () => {
+  test('release forwards Network buffer params through the coordinator send callback', async () => {
+    const calls: Array<{ tabId: number; method: string; params?: Record<string, unknown> }> = []
+    const coordinator = createPlaywrightDomainCoordinator(async (tabId, method, params) => {
+      calls.push(params === undefined ? { tabId, method } : { tabId, method, params })
+      return {}
+    })
+
+    await coordinator.takeover(7)
+    calls.length = 0
+    await coordinator.release(7)
+
+    expect(calls.find((call) => call.method === 'Network.enable')?.params).toEqual(
+      NETWORK_ENABLE_PARAMS,
+    )
+    for (const domain of REQUIRED_DEBUGGER_DOMAINS.filter((name) => name !== 'Network')) {
+      expect(calls.find((call) => call.method === `${domain}.enable`)).not.toHaveProperty('params')
+    }
+  })
+
   test('takeover disables Runtime then Fetch and release re-enables baseline domains', async () => {
     const calls: Array<{ tabId: number; method: string }> = []
     const coordinator = createPlaywrightDomainCoordinator(async (tabId, method) => {

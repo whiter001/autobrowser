@@ -197,6 +197,15 @@ describe('cli network/session command forwarding', () => {
     })
   })
 
+  test('forwards network requests --filter to the paginated extension query', async () => {
+    const result = await runCli(['network', 'requests', '--filter', 'queryUnit'])
+    expect(result.exitCode).toBe(0)
+    expect(result.fetchCalls[0]!.body).toEqual({
+      command: 'network',
+      args: { action: 'requests', filter: 'queryUnit' },
+    })
+  })
+
   test('forwards console level filtering to the paginated extension query', async () => {
     const payload = {
       ok: true,

@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { createNetworkDomain } from '../extension/background/network.js'
-import { upsertNetworkRequest } from '../extension/background/network-records.js'
+import {
+  summarizeNetworkRequest,
+  upsertNetworkRequest,
+} from '../extension/background/network-records.js'
+import { NETWORK_ENABLE_PARAMS } from '../extension/background/network-enable-params.js'
 import { createExtensionState } from '../extension/background/state.js'
 import type { SendDebuggerCommand } from '../extension/background/types.js'
 import { stub, stubDebuggerCommand, stubTab } from './test-doubles.js'
@@ -65,6 +69,15 @@ describe('network domain routes', () => {
 
     return { state, network, sendCalls }
   }
+
+  test('routeRequest 启用 Network 域时带上缓冲上限参数，避免响应体被默认缓冲丢弃', async () => {
+    const { network, cdpCalls } = createScopedRouteHarness()
+
+    await network.routeRequest(1, '/api/user', { abort: true })
+
+    const enable = cdpCalls.find((call) => call.method === 'Network.enable')
+    expect(enable?.params).toEqual(NETWORK_ENABLE_PARAMS)
+  })
 
   test('routeRequest 存储自定义 mock 参数，listRoutes 原样返回', async () => {
     const { network } = createRouteHarness()
@@ -1087,6 +1100,44 @@ describe('network domain request list pagination', () => {
       currentPage: 0,
       totalPages: 1,
       invalidPage: false,
+    })
+  })
+
+  test('appliedFilters 回显生效的 filter/type/method/status，未传过滤时不出现', () => {
+    const { network } = createListHarness()
+
+    const unfiltered = network.listRequests({})
+    expect(unfiltered).not.toHaveProperty('appliedFilters')
+
+    const filtered = network.listRequests({
+      filter: 'api',
+      type: 'xhr',
+      method: 'get',
+      status: '200',
+    }) as { appliedFilters?: Record<string, string> }
+    expect(filtered.appliedFilters).toEqual({
+      filter: 'api',
+      type: 'xhr',
+      method: 'get',
+      status: '200',
+    })
+
+    const onlyType = network.listRequests({ type: 'xhr' }) as {
+      appliedFilters?: Record<string, string>
+    }
+    expect(onlyType.appliedFilters).toEqual({ type: 'xhr' })
+  })
+
+  test('summarizeNetworkRequest 仅在 responseBodyError 存在时透出该键', () => {
+    const ok = summarizeNetworkRequest({ id: '1:a', responseBody: 'body' })
+    expect(ok).not.toHaveProperty('responseBodyError')
+
+    const failed = summarizeNetworkRequest({
+      id: '1:b',
+      responseBodyError: 'Network.getResponseBody failed: No resource with given identifier found',
+    })
+    expect(failed).toMatchObject({
+      responseBodyError: 'Network.getResponseBody failed: No resource with given identifier found',
     })
   })
 

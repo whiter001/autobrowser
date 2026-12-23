@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { isRecord } from '../client.js'
@@ -384,6 +384,22 @@ async function handleEval(rest: string[], context: CommandContext): Promise<numb
   const { scriptRest, timeoutMs, element, maxResultBytes, outputPath, evalArgs, offset, limit } =
     parseOrThrow(() => extractEvalOptions(rest))
   const script = await context.resolveEvalScript(scriptRest)
+  // `eval --file` 读到的文件可能不是用户刚写入的版本（写盘被拒绝时会静默跑旧文件）。
+  // 贴近读取时机记录路径、mtime 与字节数回显到 result.meta，方便核对实际执行的脚本。
+  let scriptFile: { path: string; mtime: string; size: number } | null = null
+  const fileFlag = context.flags.file
+  if (typeof fileFlag === 'string' && fileFlag.length > 0) {
+    try {
+      const fileStat = await stat(fileFlag)
+      scriptFile = {
+        path: path.resolve(fileFlag),
+        mtime: fileStat.mtime.toISOString(),
+        size: fileStat.size,
+      }
+    } catch {
+      // stat 失败不影响已经读取并执行的脚本，只是不回显文件信息。
+    }
+  }
   const args: Record<string, unknown> = { script }
   if (timeoutMs !== undefined) {
     args.timeoutMs = timeoutMs
@@ -404,6 +420,14 @@ async function handleEval(rest: string[], context: CommandContext): Promise<numb
   // --output 是客户端侧落盘选项，不发给 relay/扩展；解析也在发送前完成。
   const resolvedOutputPath = outputPath !== undefined ? resolveEvalOutputPath(outputPath) : null
   const payload = await context.requestCommand(context.flags.server, 'eval', args)
+  if (scriptFile && payload.ok === true && isRecord(payload.result)) {
+    // 只改对象结果：原始值 result 保持类型不变，避免把标量包装成对象破坏调用方预期。
+    const existingMeta = isRecord(payload.result.meta) ? payload.result.meta : {}
+    payload.result = {
+      ...payload.result,
+      meta: { ...existingMeta, scriptFile },
+    }
+  }
   if (resolvedOutputPath === null) {
     context.writeResult(payload)
     return 0
