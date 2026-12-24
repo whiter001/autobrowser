@@ -16,16 +16,27 @@ const installedExtensions = stubArray<chrome.management.ExtensionInfo>([
     name: 'autobrowser bridge',
     version: '0.1.3',
     enabled: true,
-    mayDisable: true,
+    installType: 'development',
     type: 'extension',
+    description: 'browser bridge for AI agents',
+    homepageUrl: 'https://example.com/autobrowser',
+    mayDisable: true,
+    isApp: false,
+    permissions: ['storage', 'tabs'],
+    hostPermissions: ['<all_urls>'],
   },
   {
     id: 'disabled-extension',
     name: 'disabled sample',
     version: '2.0.0',
     enabled: false,
-    mayDisable: true,
+    installType: 'normal',
     type: 'extension',
+    description: 'disabled sample extension',
+    mayDisable: true,
+    isApp: false,
+    permissions: [],
+    hostPermissions: [],
   },
 ])
 const info = async () => extensionInfo
@@ -49,6 +60,108 @@ describe('extension control', () => {
       },
     })
     expect(await control.info()).toEqual(extensionInfo)
+  })
+
+  test('info with an installed id returns the picked management fields', async () => {
+    const control = createExtensionControl({
+      info,
+      list,
+      reload: () => {
+        throw new Error('unexpected reload')
+      },
+      reconnect: () => {
+        throw new Error('unexpected reconnect')
+      },
+      selfId: 'test-extension',
+      setEnabled: async () => {},
+      schedule: () => {
+        throw new Error('unexpected schedule')
+      },
+    })
+    expect(await control.info('test-extension')).toEqual({
+      id: 'test-extension',
+      name: 'autobrowser bridge',
+      version: '0.1.3',
+      enabled: true,
+      installType: 'development',
+      type: 'extension',
+      description: 'browser bridge for AI agents',
+      homepageUrl: 'https://example.com/autobrowser',
+      mayDisable: true,
+      isApp: false,
+      permissions: ['storage', 'tabs'],
+      hostPermissions: ['<all_urls>'],
+    })
+  })
+
+  test('info omits homepageUrl when the installed extension has none', async () => {
+    const control = createExtensionControl({
+      info,
+      list,
+      reload: () => {},
+      reconnect: () => {},
+      selfId: 'test-extension',
+      setEnabled: async () => {},
+    })
+    const result = await control.info('disabled-extension')
+    expect(result).toEqual({
+      id: 'disabled-extension',
+      name: 'disabled sample',
+      version: '2.0.0',
+      enabled: false,
+      installType: 'normal',
+      type: 'extension',
+      description: 'disabled sample extension',
+      mayDisable: true,
+      isApp: false,
+      permissions: [],
+      hostPermissions: [],
+    })
+    expect(result).not.toHaveProperty('homepageUrl')
+  })
+
+  test('info tolerates missing or non-array permissions fields from external API data', async () => {
+    const partialList = async () =>
+      stubArray<chrome.management.ExtensionInfo>([
+        {
+          id: 'partial-extension',
+          name: 'partial',
+          version: '1.0.0',
+          enabled: true,
+          installType: 'normal',
+          type: 'extension',
+          description: 'partial extension',
+          mayDisable: true,
+          isApp: false,
+          hostPermissions: 'storage' as unknown as string[],
+        },
+      ])
+    const control = createExtensionControl({
+      info,
+      list: partialList,
+      reload: () => {},
+      reconnect: () => {},
+      selfId: 'test-extension',
+      setEnabled: async () => {},
+    })
+    const result = await control.info('partial-extension')
+    expect(result).toMatchObject({ id: 'partial-extension', permissions: [], hostPermissions: [] })
+  })
+
+  test('info with an unknown id reports EXTENSION_NOT_FOUND and points to extension list', async () => {
+    const control = createExtensionControl({
+      info,
+      list,
+      reload: () => {},
+      reconnect: () => {},
+      selfId: 'test-extension',
+      setEnabled: async () => {},
+    })
+    await expect(control.info('missing-extension')).rejects.toMatchObject({
+      code: 'EXTENSION_NOT_FOUND',
+      message: 'extension not found: missing-extension',
+      suggestedAction: "Run 'autobrowser extension list' to get an installed extension id.",
+    })
   })
 
   test('list awaits the injected result without scheduling a reload or reconnect', async () => {

@@ -48,7 +48,9 @@ async function runExtension(args: string[]) {
               action === 'list'
                 ? installedExtensions
                 : action === 'info'
-                  ? extensionInfo
+                  ? request.args.extensionId
+                    ? { id: request.args.extensionId, name: 'sample extension', version: '2.0.0' }
+                    : extensionInfo
                   : action === 'enable' || action === 'disable'
                     ? { id: request.args.extensionId, enabled: action === 'enable' }
                     : action === 'reload' && request.args.extensionId
@@ -150,12 +152,42 @@ describe('cli extension command', () => {
     expect(printHelp(['extension'])).toContain('能力协商')
   })
 
+  test('forwards info with an extension id and writes the management result', async () => {
+    const result = await runExtension(['info', 'other-extension'])
+    expect(result.code).toBe(0)
+    expect(result.requests).toEqual([
+      { command: 'extension', args: { action: 'info', extensionId: 'other-extension' } },
+    ])
+    expect(JSON.parse(result.stdout)).toEqual({
+      ok: true,
+      result: { id: 'other-extension', name: 'sample extension', version: '2.0.0' },
+    })
+  })
+
+  test('rejects info with an empty extension id without forwarding', async () => {
+    const result = await runExtension(['info', ''])
+    expect(result.code).toBe(1)
+    expect(result.requests).toEqual([])
+    expect(result.stdout + result.stderr).toContain('missing extension id for extension info')
+  })
+
+  test('does not treat --help after the -- separator as a help request for info', async () => {
+    // 与 enable/reload 一致：-- 之后是字面量，不再当帮助请求；-- 本身也计入位置参数，因此多出的 --help 报 unexpected argument。
+    const result = await runExtension(['info', '--', '--help'])
+    expect(result.code).toBe(1)
+    expect(result.requests).toEqual([])
+    expect(result.stdout + result.stderr).toContain(
+      'unexpected argument for extension info: --help',
+    )
+    expect(result.stdout + result.stderr).not.toContain('用法：')
+  })
+
   for (const args of [
     [],
     ['restart'],
     ['list', 'extra'],
     ['reload', 'other-extension', 'extra'],
-    ['info', 'extra'],
+    ['info', 'other-extension', 'extra'],
     ['enable', 'other-extension', 'extra'],
     ['disable', 'other-extension', 'extra'],
   ]) {

@@ -14,6 +14,7 @@ import {
   readObjectOrArrayField,
   touchArgField,
 } from './helpers.js'
+import { parseNetworkFilterSpec } from '../network-filter.js'
 
 const NETWORK_COMMANDS: ReadonlySet<string> = new Set(['network'])
 
@@ -69,7 +70,19 @@ export function validateNetworkArgs(
           }
         }
       } else if (action === 'requests') {
-        readStringField(normalizedArgs, 'filter', command, { required: false })
+        const filter = readStringField(normalizedArgs, 'filter', command, { required: false })
+        if (filter !== undefined) {
+          try {
+            parseNetworkFilterSpec(filter)
+          } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error)
+            throw createCommandArgsValidationError(
+              command,
+              `filter must be a valid /pattern/flags regex when using slash form: ${reason}`,
+              { field: 'filter', value: filter },
+            )
+          }
+        }
         readStringField(normalizedArgs, 'type', command, { required: false })
         readStringField(normalizedArgs, 'method', command, { required: false })
         readStringField(normalizedArgs, 'status', command, { required: false })

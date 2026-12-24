@@ -1,5 +1,5 @@
 /**
- * extension 命令组：reload/reconnect 可选 extensionId，enable/disable 必填 extensionId。
+ * extension 命令组：reload/info 可选 extensionId，enable/disable 必填 extensionId，其余 action 不带 extensionId。
  */
 
 import { COMMAND_ACTIONS } from '../commands/schema.js'
@@ -27,7 +27,7 @@ export function validateExtensionArgs(
         readStringField(normalizedArgs, 'extensionId', command)
         return
       }
-      if (action === 'reload') {
+      if (action === 'reload' || action === 'info') {
         readStringField(normalizedArgs, 'extensionId', command, { required: false })
         return
       }

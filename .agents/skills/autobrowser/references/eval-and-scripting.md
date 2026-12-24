@@ -32,6 +32,8 @@ return links.slice(0, 10)
 - 结果确实要一次拿全（整篇正文、成批明细）就用 `--output <path>` 落盘：完整结果写成 2 空格缩进的 JSON（末尾换行），stdout 只回 `{ path, format: "json", bytes }` 这个小型摘要（保留 meta），正文不再进终端。输出始终是 JSON，与文件扩展名无关，推荐统一使用 `.json`，不要按 `.txt` 等扩展名猜测内容格式。相对路径按当前目录解析，同名文件直接覆盖，写文件失败按普通 CLI 错误返回。指定 `--output` 且未显式写 `--response-format` 时按 `detailed` 执行，所以一次 67KiB 的正文只加 `--output` 即可；显式 `concise` 仍保留 32KiB 上限，显式 `--max-result-bytes` 始终优先。落盘后再用本地文件工具解析，不要为了看内容把文件整个 cat 回上下文。
 - 含多轮点击、每步 `await sleep(...)` 的长循环不要塞进一个 eval：即使 `--timeout-ms 90000`，显式 eval 也会在超时后报 `EVALUATION_TIMEOUT`（该路径会发送 `Runtime.terminateExecution`），且超时前可能已经点击、写入或发请求；先核对页面和 command 历史，不要原样重放。内部探测只返回超时，不会终止页面脚本。拆成多条独立 autobrowser 命令，每步核验结果后再发下一步；外部节奏优先 `wait time <ms>`（例如 `wait time 2500`），它比把 sleep 写进脚本更容易定位是哪一步慢。
 - 复杂交互优先拆成更小的 autobrowser 命令或脚本步骤，保留原任务目标逐步推进。页面里的 `setTimeout` 属于文档定时器：后台/隐藏标签会被 Chrome 节流（最小 1s，密集节流可达 1 分钟），页面整页刷新或文档销毁时 Promise 还会永久悬挂直到 `EVALUATION_TIMEOUT`；因此不要在 eval 里 `await new Promise(r => setTimeout(r, ...))` 做等待，改为纯同步动作 + 下一条 `wait time <ms>` / `wait <selector>` 命令。
+- 在 eval 里 `fetch` 接口时给请求加超时（如 `fetch(url, { signal: AbortSignal.timeout(15000) })`）：同一接口可能在某个域名/标签下挂起，不加超时会一直等到 `EVALUATION_TIMEOUT` 才报超时而看不出是接口未返回；超时后用页面 DOM 状态或后续请求结果交叉核对是否已生效。
+- ant-select 虚拟下拉项 `find text` 报 `not_rendered` 时，可直接用 `click '.ant-select-item-option[title="..."]'`（CSS 选择器会穿透 open shadow root）。
 - `eval --file <path>` 的对象结果会带 `meta.scriptFile`（`{ path, mtime, size }`，`--output` 摘要的 `result.meta` 同样保留；标量/数组结果不附加）：执行前先确认 `size`/`mtime` 是刚写的脚本，防止文件覆盖失败时静默执行旧脚本得到假阳性结果。此外脚本返回对象里自写的 `meta` 键会被命令级 `meta` 覆盖，想自带业务元信息请换键名（如 `info`）。
 - eval 结果按 JSON 编码输出：半角双引号显示为 `\"`，全角引号（如 `“”`）原样输出，肉眼只看 stdout 容易把全角/半角或近形字誊错。需要逐字整理长正文时不要人工誊写：用 `eval --output out.json` 落盘后用脚本抽取/转换，再与源文本程序化 diff（长度 + 首个差异位置）。
 - 针对单个元素执行函数脚本时用 `eval --element <selector|@eN> 'el => el.textContent'`，保留 stale/frame 检查。`locator <selector>` 会生成并验证唯一 locator；`highlight <selector> [--style <outline>]` 做不改布局的高亮，单元素恢复用 `highlight <selector> --hide`，全部恢复用 `highlight --hide`。
@@ -49,7 +51,7 @@ return links.slice(0, 10)
 
 ## CDP 使用边界
 
-- `cdp <Domain.method> [json]` 用于现有命令无法覆盖的 tab 级 CDP 场景，例如 `cdp Runtime.evaluate '{"expression":"6 * 7","returnByValue":true}'`；复杂参数也可使用 `--params '<json>'`。
+- `cdp <Domain.method> [json]` 用于现有命令无法覆盖的 tab 级 CDP 场景，例如 `cdp Runtime.evaluate '{"expression":"6 * 7","returnByValue":true}'`；复杂参数也可使用 `--params '<json>'`。`Browser/Target/SystemInfo` 与 `Debugger.disable` 始终拒绝；`Runtime/Network/Page/Console` 的 `disable` 默认拒绝（避免关掉 autobrowser 依赖的基线域导致后续命令异常），确有意关闭时才加 `--allow-domain-disable`（协议参数 `allowDomainDisable:true`）放行，用完自行重新 `enable`。
 - Windows 上传复杂 JSON 时不要让 PowerShell 拼引号：用 argv 数组直接传（如 Node/Bun `spawnSync(cmd, ['cdp', 'Runtime.evaluate', json])`，把调用写进脚本或调用方代码里，而不是在命令行里拼引号）。`--base64` 只是 `eval` 的传输编码，不是 JSON 参数：把 base64 传给 `--params` 或位置参数会按 JSON 解析失败，不要试图用编码绕开引号问题。
 - CDP 仅允许 tab 级方法，拒绝 `Browser/Target/SystemInfo` 和 `Debugger.disable`。它可能产生页面副作用，断连后的未知结果不能盲目重放；优先使用语义明确的普通命令，不要把 CDP 当成默认操作方式。
 

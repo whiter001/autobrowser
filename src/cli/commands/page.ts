@@ -481,20 +481,41 @@ async function handleRun(rest: string[], context: CommandContext): Promise<numbe
 
 async function handleCdp(rest: string[], context: CommandContext): Promise<number | void> {
   if (helpRequested(rest[0], context, ['cdp'])) return 0
-  const method = rest[0]
+  // --allow-domain-disable 是 cdp 专用 opt-out，不进全局 flag 元数据；在首个 `--` 之前识别并剔除，
+  // `--` 及之后的 token 保留原地当字面量传给 method/params，维持原有 `--` 字面量约定。
+  let allowDomainDisable = false
+  const tokens: string[] = []
+  for (let index = 0; index < rest.length; index += 1) {
+    const token = rest[index]!
+    if (token === '--') {
+      tokens.push(...rest.slice(index))
+      break
+    }
+    if (token === '--allow-domain-disable') {
+      allowDomainDisable = true
+      continue
+    }
+    tokens.push(token)
+  }
+  const method = tokens[0]
   if (!method) return throwCommandError('missing CDP method')
   let paramsText = '{}'
-  if (rest[1] === '--params') {
-    if (!rest[2]) return throwCommandError('missing value for --params')
-    if (rest.length > 3) return throwCommandError(`unexpected extra argument for cdp: ${rest[3]}`)
-    paramsText = rest[2]
+  if (tokens[1] === '--params') {
+    if (!tokens[2]) return throwCommandError('missing value for --params')
+    if (tokens.length > 3)
+      return throwCommandError(`unexpected extra argument for cdp: ${tokens[3]}`)
+    paramsText = tokens[2]
   } else {
-    paramsText = rest.slice(1).join(' ') || '{}'
+    paramsText = tokens.slice(1).join(' ') || '{}'
   }
   const params = parseOrThrow(() => JSON.parse(paramsText) as unknown)
   if (!isRecord(params) || Array.isArray(params))
     return throwCommandError('CDP params must be a JSON object')
-  await requestAndWrite(context, 'cdp', { method, params })
+  await requestAndWrite(context, 'cdp', {
+    method,
+    params,
+    ...(allowDomainDisable ? { allowDomainDisable: true } : {}),
+  })
   return 0
 }
 

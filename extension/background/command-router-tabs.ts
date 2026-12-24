@@ -184,7 +184,10 @@ export function createTabsCommandHandler({
       }
       case 'extension':
         if (action === 'list') return await extensionControl().list()
-        if (action === 'info') return await extensionControl().info()
+        if (action === 'info') {
+          const extensionId = readOptionalStringArg(args, 'extensionId')?.trim()
+          return await extensionControl().info(extensionId ? extensionId : undefined)
+        }
         if (action === 'reload') {
           return await extensionControl().reload(readOptionalStringArg(args, 'extensionId'))
         }

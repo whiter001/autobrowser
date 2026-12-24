@@ -11,6 +11,43 @@ export interface ExtensionInfo {
   diagnostics?: DiagnosticsState | null
 }
 
+/**
+ * extension info <extension-id> 返回的已安装扩展管理信息：只挑对 AI/用户有用的字段，
+ * 去掉 icons 等展示细节，保持纯 JSON 且体积可控。
+ */
+export interface ExtensionManagementInfo {
+  id: string
+  name: string
+  version: string
+  enabled: boolean
+  installType: chrome.management.ExtensionInfo['installType']
+  type: chrome.management.ExtensionInfo['type']
+  description: string
+  homepageUrl?: string
+  mayDisable: boolean
+  isApp: boolean
+  permissions: string[]
+  hostPermissions: string[]
+}
+
+function toManagementInfo(extension: chrome.management.ExtensionInfo): ExtensionManagementInfo {
+  return {
+    id: extension.id,
+    name: extension.name,
+    version: extension.version,
+    enabled: extension.enabled,
+    installType: extension.installType,
+    type: extension.type,
+    description: extension.description,
+    ...(extension.homepageUrl !== undefined ? { homepageUrl: extension.homepageUrl } : {}),
+    mayDisable: extension.mayDisable,
+    isApp: extension.isApp,
+    // 管理 API 的外部运行时数据字段不保证恒为数组，防御非数组输入导致展开抛 TypeError
+    permissions: Array.isArray(extension.permissions) ? [...extension.permissions] : [],
+    hostPermissions: Array.isArray(extension.hostPermissions) ? [...extension.hostPermissions] : [],
+  }
+}
+
 /** 启用/禁用已安装扩展的结果；路由层会照旧附加 meta。 */
 interface ExtensionEnabledResult {
   id: string
@@ -34,7 +71,8 @@ interface ExtensionControlDependencies {
 }
 
 export interface ExtensionControlDomain {
-  info: () => Promise<ExtensionInfo>
+  /** 不带 id 返回 autobrowser 自身构建信息；带 id 返回该已安装扩展的管理信息，未安装抛 EXTENSION_NOT_FOUND */
+  info: (extensionId?: string) => Promise<ExtensionInfo | ExtensionManagementInfo>
   list: () => Promise<chrome.management.ExtensionInfo[]>
   /** 不带 id 或 id 为自身时异步重载自身；其他 id 需为已启用的 development 未打包扩展 */
   reload: (extensionId?: string) => ExtensionReloadResult | Promise<ExtensionReloadResult>
@@ -121,8 +159,16 @@ export function createExtensionControl({
   }
 
   return {
-    async info() {
-      return await info()
+    async info(extensionId) {
+      if (!extensionId) return await info()
+      // 复用 list() 而不新增 chrome.management.get 依赖：信息量一致，注入面不变。
+      const installed = (await list()).find((extension) => extension.id === extensionId)
+      if (!installed) {
+        throw createToolError('EXTENSION_NOT_FOUND', `extension not found: ${extensionId}`, {
+          suggestedAction: "Run 'autobrowser extension list' to get an installed extension id.",
+        })
+      }
+      return toManagementInfo(installed)
     },
     async list() {
       return await list()

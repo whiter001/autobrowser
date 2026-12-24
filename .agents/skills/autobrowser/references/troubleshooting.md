@@ -13,7 +13,7 @@
 
 ## extension info 字段
 
-- 重载后先用 `status` 确认恢复，再用 `extension info` 确认实际加载的版本/构建；返回 `extensionId`、`version`、`buildTime`、`commit`、`userAgent`，以及 `diagnostics`（连接状态、心跳、`keepalive.alarmFires`/`lastAlarmAt`）。版本来自 manifest，构建版本与 `package.json` 同步，buildTime/commit 构建时生成；旧构建缺文件、读取失败或字段非法时对应构建字段为 `null`。`capabilities` 继续负责功能兼容协商，不用版本号代替能力判断。info 同样不绑定 tab、不进入页面队列。
+- 重载后先用 `status` 确认恢复，再用 `extension info` 确认实际加载的版本/构建；返回 `extensionId`、`version`、`buildTime`、`commit`、`userAgent`，以及 `diagnostics`（连接状态、心跳、`keepalive.alarmFires`/`lastAlarmAt`）。版本来自 manifest，构建版本与 `package.json` 同步，buildTime/commit 构建时生成；旧构建缺文件、读取失败或字段非法时对应构建字段为 `null`。`capabilities` 继续负责功能兼容协商，不用版本号代替能力判断。info 同样不绑定 tab、不进入页面队列。`extension info <extension-id>` 则返回该已安装扩展的管理信息（`id`/`name`/`version`/`enabled`/`installType`/`permissions`/`hostPermissions` 等），未安装报 `EXTENSION_NOT_FOUND`；查看其它插件列表也可用 `extension list` 过滤。
 
 ## extension reload 目标与错误
 
@@ -27,7 +27,7 @@
 - `tab attach <tN>` 报 `COMMAND_DEADLINE_EXCEEDED` 时不要先重试：先按 `error.details.commandId` 执行 `command status <id>`（`completed_late` 说明迟到但已执行），再用 `status` 和 `tab list` 核对 active/target 以及目标是否已经 attach；目标已经指向该标签就按已完成继续。注意 `attach` 只写归属/目标、不改 active，真正切换活动标签的是 `tab select`/`target set`；重复 attach 会重复占用/续租并影响共用浏览器的其他 AI，重复 select 才会造成重复切换。控制面超时后提示也会要求先核对，不要重复 attach/select。
 - attach 之后若抛出 `DEBUGGER_DOMAIN_INIT_FAILED` 或 `INIT_SCRIPT_REPLAY_FAILED`（均为 `retryable: true`），表示必需 CDP 域（Runtime/Console/Network/Page）启用或 init script 重放失败；扩展已回滚该 tab 的就绪标记并发起释放调试器（detach 异步发出，重试会自动重新 attach），可直接重试一次命令；反复失败再执行 `tab detach` 后 `tab attach`，或换一个 tab/重开页面建立干净会话。
 - 导航命令用 `open`/`goto`，`navigate` 是 `goto` 的等价别名：`autobrowser navigate <url>` 与 `autobrowser goto <url>` 行为一致（需要时加 `--wait-until commit`）。
-- 页面命令超时或结果未知时，先读 `error.details.commandId`。断连后 relay 会在剩余预算内自动等待重连并查询该 id；已有保留结果的 `completed_late` 会直接恢复原命令结果，不会重放原命令。仍返回 unknown 时再执行 `command status <id>`：`completed_late`/`failed_late` 能直接说明命令最终是否执行、结果或错误是什么；确认后再看 `status`、`command list` 和页面。标签页控制走独立控制面，可继续用 `tab list`、`target clear`、`tab close <tN>` 恢复；不要连续重试并堆积命令。运行中的 `eval` 被取消或超时后会定向执行 `Runtime.terminateExecution`，其他 CDP 操作仍可能继续在浏览器侧完成。`status.lastError` 保留历史最后错误，可结合 `lastSuccessAt` 判断它是否早于最近成功。
+- 页面命令超时或结果未知时，先读 `error.details.commandId`。断连后 relay 会在剩余预算内自动等待重连并查询该 id；已有保留结果的 `completed_late` 会直接恢复原命令结果，不会重放原命令。仍返回 unknown 时再执行 `command status <id>`：`completed_late`/`failed_late` 能直接说明命令最终是否执行、结果或错误是什么；确认后再看 `status`、`command list` 和页面。标签页控制走独立控制面，可继续用 `tab list`、`target clear`、`tab close <tN>` 恢复；不要连续重试并堆积命令。运行中的 `eval` 被取消或超时后会定向执行 `Runtime.terminateExecution`，其他 CDP 操作仍可能继续在浏览器侧完成。`status.lastError` 保留历史最后错误，可结合 `lastSuccessAt` 判断它是否早于最近成功。反复出现 `socket-closed`（closeCode 1000/1001）时，除 `lastDisconnect.reason` 外，可用 `diagnose` 报告 `correlation.bootId` 是否变化区分 MV3 service worker 重建（bootId 变化，伴随内存 network 历史清空、`pageEpoch` 重计）与同一次 service worker 内的 socket 断开（bootId 不变）。
 
 ## 哈希路由、截图与幂等复核
 

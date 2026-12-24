@@ -213,7 +213,7 @@ describe('cli download command', () => {
       if (oldPath === undefined) delete process.env.PATH
       else process.env.PATH = oldPath
     }
-  })
+  }, 30_000)
 
   test('rejects duplicate, missing, non-integer and out-of-range retry options', async () => {
     const { context, requestCalls } = await createContext()

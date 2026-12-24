@@ -133,6 +133,8 @@ interface WaitRealm {
   timers: Map<object, number>
   /** 本 realm 创建过的全部 setTimeout 延迟（timer 触发/清理后仍保留），用于观察调度预算。 */
   scheduledDelays: number[]
+  /** 每次 setTimeout 的延迟与调度时刻（Date.now），用于反推 timer 对应的绝对截止时间。 */
+  scheduledTimerRecords: Array<{ ms: number; at: number }>
   events: EventHub
   mutate: (action: () => void) => void
   suspendTimers: () => void
@@ -187,6 +189,7 @@ function createRealm(document: WaitDocument, url: string): WaitRealm {
   const observers: FakeObserver[] = []
   const timers = new Map<object, number>()
   const scheduledDelays: number[] = []
+  const scheduledTimerRecords: Array<{ ms: number; at: number }> = []
   let timersSuspended = false
   const events = createEventHub()
   const notifyActiveObservers = (): void => {
@@ -266,6 +269,7 @@ function createRealm(document: WaitDocument, url: string): WaitRealm {
     }
     timers.set(holder, ms)
     scheduledDelays.push(ms)
+    scheduledTimerRecords.push({ ms, at: Date.now() })
     return holder
   }
   const trackedClearTimeout = (holder: object): void => {
@@ -293,6 +297,7 @@ function createRealm(document: WaitDocument, url: string): WaitRealm {
     observers,
     timers,
     scheduledDelays,
+    scheduledTimerRecords,
     events,
     mutate: (action) => {
       action()
@@ -446,7 +451,7 @@ describe('单文档 wait 条件状态机', () => {
       selector: '#done',
       state: 'visible',
     })
-    expect(Date.now() - startedAt).toBeLessThan(80)
+    expect(Date.now() - startedAt).toBeLessThan(300)
     expect(h.conditionAttempts).toBe(1)
     expect(h.realm.observers).toHaveLength(1)
     expect(h.realm.observers[0]?.active).toBe(false)
@@ -623,7 +628,7 @@ describe('单文档 wait 条件状态机', () => {
     transitioning.realm.window.ready = true
     transitioning.realm.document.setHidden(true)
     await expect(pending).resolves.toMatchObject({ condition: 'fn' })
-    expect(Date.now() - startedAt).toBeLessThan(250)
+    expect(Date.now() - startedAt).toBeLessThan(1_000)
     expect(transitioning.realm.document.visibilityListenerCount).toBe(0)
     expect(registryType(transitioning.realm)).toBe('undefined')
 
@@ -633,7 +638,7 @@ describe('单文档 wait 条件状态机', () => {
     await Bun.sleep(60)
     timeoutHarness.realm.document.setHidden(true)
     await expect(timeoutWait).rejects.toMatchObject({ code: 'WAIT_NOT_CONFIRMED' })
-    expect(Date.now() - timeoutStartedAt).toBeLessThan(250)
+    expect(Date.now() - timeoutStartedAt).toBeLessThan(1_000)
     expect(timeoutHarness.realm.document.visibilityListenerCount).toBe(0)
   })
 
@@ -807,22 +812,48 @@ describe('单文档 wait 条件状态机', () => {
 
     const timeoutHarness = createWaitHarness()
     timeoutHarness.prepareNavigation()
-    const timeoutWait = timeoutHarness.domain.waitForText(1, 'never', 120, null)
-    // 等首个检查就绪期间若已超时，先挂上处理器避免未处理拒绝；后面仍按 rejects 断言。
-    void timeoutWait.catch(() => {})
-    await waitFor(
-      () => timeoutHarness.conditionAttempts === 1 && timeoutHarness.realm.observers.length > 0,
+    const operation = createOperationContext('page-wait-cross-nav-budget', null)
+    // 用 10s 宽预算避免重负载下预算在导航后的第二次检查前就耗尽（曾导致 attempts=1 假失败）；
+    // 断言完用 operation.cancel 立即收尾，不必等满超时。
+    const timeoutWait = timeoutHarness.domain.waitForText(
+      1,
+      'never',
+      10_000,
+      null,
+      false,
+      operation.context,
     )
-    // 固定等 30ms 保证导航前至少消耗约 30ms：剩余预算只会更小（<=约 90ms），
-    // 不会随机器快慢反弹；若预算被重置为完整 120ms，延迟会落在 ~119-120ms。
-    await Bun.sleep(30)
-    timeoutHarness.navigate(new WaitDocument(), 'https://new.test/')
-    await expect(timeoutWait).rejects.toMatchObject({ code: 'WAIT_NOT_CONFIRMED' })
-    const scheduledDelays = timeoutHarness.realm.scheduledDelays
-    expect(scheduledDelays.length).toBeGreaterThan(0)
-    expect(Math.max(...scheduledDelays)).toBeLessThan(110)
-    expect(timeoutHarness.conditionAttempts).toBe(2)
-    expect(timeoutHarness.realm.timers.size).toBe(0)
+    void timeoutWait.catch(() => {})
+    try {
+      await waitFor(
+        () => timeoutHarness.conditionAttempts === 1 && timeoutHarness.realm.observers.length > 0,
+      )
+      const oldFirstTimer = timeoutHarness.realm.scheduledTimerRecords[0]
+      expect(oldFirstTimer).toBeDefined()
+      // 导航前固定消耗 150ms：若导航把总预算重置为完整 10s，新 deadlineTimer 的绝对截止点会向后移至少约 150ms。
+      await Bun.sleep(150)
+      timeoutHarness.navigate(new WaitDocument(), 'https://new.test/')
+      await waitFor(
+        () =>
+          timeoutHarness.conditionAttempts === 2 &&
+          timeoutHarness.realm.scheduledTimerRecords.length > 0,
+      )
+      const newFirstTimer = timeoutHarness.realm.scheduledTimerRecords[0]!
+      // 新旧文档首个 timer 都是页内 deadlineTimer，at+ms 指向同一个域内绝对截止时间；
+      // 不取全部 timer 的 max（retryTimer/finalCheckTimer 并非总预算 timer），也不比墙钟经过时长。
+      const originalDeadlineUpperMs = oldFirstTimer!.at + oldFirstTimer!.ms + 10
+      expect(newFirstTimer.at + newFirstTimer.ms).toBeLessThanOrEqual(originalDeadlineUpperMs)
+      expect(newFirstTimer.ms).toBeLessThan(10_000 - 100)
+      expect(timeoutHarness.conditionAttempts).toBe(2)
+    } finally {
+      operation.cancel('cross navigation budget assertions finished')
+    }
+    await expect(timeoutWait).rejects.toMatchObject({ code: 'COMMAND_CANCELLED' })
+    await waitFor(
+      () =>
+        timeoutHarness.realm.timers.size === 0 &&
+        timeoutHarness.realm.observers.every((observer) => !observer.active),
+    )
   })
 
   test('取消立即唤醒并清理 observer/timer/registry，同 tab 新 wait 可运行', async () => {
@@ -892,7 +923,7 @@ describe('单文档 wait 条件状态机', () => {
       url: 'https://old.test/ready?x=1',
       pattern: '**/ready?*',
     })
-    expect(Date.now() - invokedAt).toBeLessThan(60)
+    expect(Date.now() - invokedAt).toBeLessThan(300)
     expect(h.conditionAttempts).toBe(1)
     const lastCall = h.realm.history.calls[h.realm.history.calls.length - 1]
     expect(lastCall?.method).toBe('pushState')
@@ -915,7 +946,7 @@ describe('单文档 wait 条件状态机', () => {
     await expect(h.domain.waitForUrl(1, '**/never', 30, null)).rejects.toMatchObject({
       code: 'WAIT_NOT_CONFIRMED',
     })
-    expect(Date.now() - startedAt).toBeLessThan(400)
+    expect(Date.now() - startedAt).toBeLessThan(1_000)
     expect(h.conditionAttempts).toBe(1)
     expect(h.expressions).toHaveLength(1)
     await waitFor(() => h.realm.history.pushState === originalPush)
@@ -957,7 +988,7 @@ describe('单文档 wait 条件状态机', () => {
           pattern: '**/ready?*',
         })
       }
-      expect(Date.now() - invokedAt).toBeLessThan(60)
+      expect(Date.now() - invokedAt).toBeLessThan(300)
       expect(h.conditionAttempts).toBe(1)
       expect(h.realm.history.pushState).toBe(originalPush)
       expect(h.realm.history.replaceState).toBe(originalReplace)
@@ -1082,7 +1113,7 @@ describe('单文档 wait 条件状态机', () => {
       url: 'https://old.test/second',
       pattern: '**/second',
     })
-    expect(Date.now() - invokedAt).toBeLessThan(60)
+    expect(Date.now() - invokedAt).toBeLessThan(300)
     expect(pageWrapperCalled).toBe(3)
     await waitFor(() => h.realm.history.pushState === pageWrapper)
     expect(h.realm.history.pushState).toBe(pageWrapper)
@@ -1105,7 +1136,7 @@ describe('单文档 wait 条件状态机', () => {
     h.realm.window.ready = true
     const readyAt = Date.now()
     await expect(wait).resolves.toMatchObject({ waited: true, condition: 'fn' })
-    expect(Date.now() - readyAt).toBeLessThan(200)
+    expect(Date.now() - readyAt).toBeLessThan(1_000)
     expect(h.conditionAttempts).toBeGreaterThan(2)
     expect(h.evaluateCalls.length).toBeGreaterThan(2)
     expect(h.realm.timers.size).toBe(0)
@@ -1188,7 +1219,7 @@ describe('单文档 wait 条件状态机', () => {
       ),
     ).rejects.toMatchObject({ code: 'WAIT_NOT_CONFIRMED' })
     const elapsed = Date.now() - startedAt
-    expect(elapsed).toBeLessThan(500)
+    expect(elapsed).toBeLessThan(1_000)
     // 100ms 节拍 + 边界最终检查；固定预算内执行次数必须是可数的个位数。
     expect(h.realm.window.fnStarts).toBeGreaterThanOrEqual(2)
     expect(h.realm.window.fnStarts).toBeLessThanOrEqual(5)

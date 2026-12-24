@@ -1,6 +1,12 @@
 import type { ExtensionState, NetworkRequestRecord } from './types.js'
 import { paginateList } from './pagination.js'
+import { createCodedError } from './errors.js'
 import { toTextValue } from '../../src/core/text.js'
+import {
+  networkFilterMatches,
+  parseNetworkFilterSpec,
+  type NetworkFilterSpec,
+} from '../../src/core/network-filter.js'
 
 /** 全局请求列表的绝对上限，与 HAR 配置无关，防止长时间运行时内存无界增长 */
 const GLOBAL_REQUEST_HARD_CAP = 10_000
@@ -202,20 +208,40 @@ function parseNetworkStatusFilter(
   }
 }
 
+/** 拆分逗号分隔的资源类型过滤值并统一小写；type 与 resourceType 取并集。 */
+function parseTypeTokens(value: unknown): string[] {
+  return toTextValue(value || '')
+    .split(',')
+    .map((token) => token.trim().toLowerCase())
+    .filter(Boolean)
+}
+
+/** 编译一次 filter 文本；非法正则转成稳定的 INVALID_COMMAND_ARGS，避免裸 RegExp 异常。 */
+function compileNetworkFilter(filter: unknown): NetworkFilterSpec | null {
+  const filterText = toTextValue(filter || '').trim()
+  if (!filterText) return null
+  try {
+    return parseNetworkFilterSpec(filterText)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    throw createCodedError(message, 'INVALID_COMMAND_ARGS', {
+      retryable: false,
+      details: { field: 'filter', value: filterText },
+    })
+  }
+}
+
 /**
  * 按文本、资源类型等过滤条件判断请求是否命中，供 list 与 HAR 导出复用。
+ * filterSpec 可由 buildNetworkRequestList 预先编译一次传入；纯函数直调遇到非法正则返回 false。
  */
 export function matchesNetworkRequestFilters(
   record: NetworkRequestRecord,
   filters: Record<string, unknown>,
+  filterSpec?: NetworkFilterSpec | null,
 ): boolean {
-  const filterText = toTextValue(filters.filter || '')
-    .trim()
-    .toLowerCase()
-  const typeFilter = toTextValue(filters.type || '')
-    .split(',')
-    .map((value) => value.trim().toLowerCase())
-    .filter(Boolean)
+  const filterText = toTextValue(filters.filter || '').trim()
+  const typeFilter = [...parseTypeTokens(filters.type), ...parseTypeTokens(filters.resourceType)]
   const methodFilter = toTextValue(filters.method || '')
     .trim()
     .toUpperCase()
@@ -231,7 +257,22 @@ export function matchesNetworkRequestFilters(
     if (typeof currentEpoch === 'number' && record.pageEpoch !== currentEpoch) return false
   }
 
-  if (filterText) {
+  let resolvedFilterSpec: NetworkFilterSpec | null
+  if (filterSpec !== undefined) {
+    resolvedFilterSpec = filterSpec
+  } else if (filterText) {
+    try {
+      resolvedFilterSpec = parseNetworkFilterSpec(filterText)
+    } catch {
+      // 谓词直调不能因为非法正则把异常抛给逐条过滤流程
+      return false
+    }
+  } else {
+    resolvedFilterSpec = null
+  }
+
+  if (resolvedFilterSpec) {
+    // 保留原始大小写：字面量已带 i，用户正则未写 i 时按 search 约定区分大小写
     const haystack = [
       record.id,
       record.requestId,
@@ -241,10 +282,10 @@ export function matchesNetworkRequestFilters(
       record.statusText,
       record.errorText,
     ]
-      .map((value) => String(value || '').toLowerCase())
+      .map((value) => String(value || ''))
       .join(' ')
 
-    if (!haystack.includes(filterText)) {
+    if (!networkFilterMatches(resolvedFilterSpec, haystack)) {
       return false
     }
   }
@@ -269,6 +310,12 @@ export function matchesNetworkRequestFilters(
   return true
 }
 
+const PERFORMANCE_FALLBACK_HINT =
+  "XHR/fetch requests issued before the debugger attached or evicted from the buffer cannot be recovered; run eval with performance.getEntriesByType('resource').map(e=>e.name) to confirm resource URLs already issued by the current document (URLs and timing only; no headers or response bodies)."
+
+const FILTER_SYNTAX_HINT =
+  '--filter matches url, id, requestId, method, resourceType, statusText and errorText. Plain text is a case-insensitive literal substring; /pattern/flags is a JavaScript regex (for example /common-trade/i; add i for case-insensitive matching). Requests captured before the debugger attached or already evicted cannot be recovered; run network requests --all-epochs --all-tabs or inspect a HAR capture to verify.'
+
 /**
  * 根据过滤条件生成请求列表结果（分页、空态原因与范围提示）。
  */
@@ -276,8 +323,10 @@ export function buildNetworkRequestList(
   state: ExtensionState,
   filters: Record<string, unknown> = {},
 ): Record<string, unknown> {
+  // 正则只编译一次，后续逐条过滤与范围诊断复用同一规格，避免每条记录 new RegExp
+  const filterSpec = compileNetworkFilter(filters.filter)
   const filtered = state.network.requests.filter((record) =>
-    matchesNetworkRequestFilters(record, filters),
+    matchesNetworkRequestFilters(record, filters, filterSpec),
   )
   // newest 只在过滤之后反转，未排序时保持记录写入顺序（oldest）；不改动源数组
   const requests = filters.sort === 'newest' ? [...filtered].reverse() : filtered
@@ -300,31 +349,38 @@ export function buildNetworkRequestList(
   const scopedTabId = typeof filters.tabId === 'number' ? filters.tabId : null
   const hasTabHistory =
     scopedTabId !== null && state.network.requests.some((record) => record.tabId === scopedTabId)
-  const hasEpochHistory =
-    scopedTabId !== null &&
-    (typeof filters.pageEpoch === 'number' || filters.currentEpochs !== undefined) &&
+  const unscopedFilters = { ...filters }
+  delete unscopedFilters.tabId
+  delete unscopedFilters.pageEpoch
+  delete unscopedFilters.currentEpochs
+  const filtersWithoutEpoch = { ...filters }
+  delete filtersWithoutEpoch.pageEpoch
+  delete filtersWithoutEpoch.currentEpochs
+  const unscopedMatches = state.network.requests.filter((record) =>
+    matchesNetworkRequestFilters(record, unscopedFilters, filterSpec),
+  )
+  const epochScoped = typeof filters.pageEpoch === 'number' || filters.currentEpochs !== undefined
+  const epochExcluded =
+    epochScoped &&
     state.network.requests.some(
       (record) =>
-        record.tabId === scopedTabId &&
-        !matchesNetworkRequestFilters(record, filters) &&
-        matchesNetworkRequestFilters(record, {
-          ...filters,
-          pageEpoch: undefined,
-          currentEpochs: undefined,
-        }),
+        matchesNetworkRequestFilters(record, filtersWithoutEpoch, filterSpec) &&
+        !matchesNetworkRequestFilters(record, filters, filterSpec),
     )
   const emptyReason =
     items.length > 0
       ? null
       : scopedTabId !== null && !hasTabHistory && !state.targeting.attachedTabs.has(scopedTabId)
         ? 'NOT_ATTACHED'
-        : hasEpochHistory
-          ? 'EPOCH_FILTERED'
-          : state.network.requests.length === 0
-            ? 'NO_DATA'
-            : 'FILTERED_OUT'
+        : state.network.requests.length === 0
+          ? 'NO_DATA'
+          : epochExcluded
+            ? 'EPOCH_FILTERED'
+            : unscopedMatches.length === 0
+              ? 'FILTERED_OUT'
+              : 'EPOCH_FILTERED'
   const appliedFilters: Record<string, string> = {}
-  for (const key of ['filter', 'type', 'method', 'status'] as const) {
+  for (const key of ['filter', 'type', 'resourceType', 'method', 'status'] as const) {
     const value = toTextValue(filters[key] ?? '')
     if (value.trim()) appliedFilters[key] = value
   }
@@ -336,27 +392,29 @@ export function buildNetworkRequestList(
     ...(Object.keys(appliedFilters).length > 0 ? { appliedFilters } : {}),
     pagination,
   }
-  const unscopedFilters = { ...filters }
-  delete unscopedFilters.tabId
-  delete unscopedFilters.pageEpoch
-  delete unscopedFilters.currentEpochs
   // 保留文本、类型等过滤条件，只有确因 tab/epoch 范围而隐藏记录时才提示扩范围。
-  const hasRequestsOutsideScope = state.network.requests.some(
-    (record) =>
-      !matchesNetworkRequestFilters(record, filters) &&
-      matchesNetworkRequestFilters(record, unscopedFilters),
+  const hasRequestsOutsideScope = unscopedMatches.some(
+    (record) => !matchesNetworkRequestFilters(record, filters, filterSpec),
   )
+  let suggestedAction = ''
   if (emptyReason === 'NOT_ATTACHED') {
-    result.meta = {
-      suggestedAction:
-        'The tab was not attached when requests occurred; missed requests cannot be recovered. Create managed tabs with tab new, or start HAR capture before triggering the action.',
-    }
+    suggestedAction =
+      'The tab was not attached when requests occurred; missed requests cannot be recovered. Create managed tabs with tab new, or start HAR capture before triggering the action.'
   } else if (emptyReason === 'EPOCH_FILTERED') {
-    result.meta = {
-      suggestedAction:
-        'Requests exist in another page epoch. Run network requests --all-epochs to inspect them.',
+    const hasCrossTabMatches =
+      scopedTabId !== null && unscopedMatches.some((record) => record.tabId !== scopedTabId)
+    if (epochExcluded && hasCrossTabMatches) {
+      suggestedAction =
+        'Matching requests exist in another page epoch and in other tabs. Run network requests --all-tabs --all-epochs to inspect them.'
+    } else if (epochExcluded) {
+      suggestedAction =
+        'Requests exist in another page epoch. Run network requests --all-epochs to inspect them.'
+    } else {
+      suggestedAction =
+        'Matching requests exist outside the current tab scope. Run network requests --all-tabs --all-epochs to inspect them.'
     }
   } else if (
+    emptyReason !== 'FILTERED_OUT' &&
     (requests.length === 0 || hasRequestsOutsideScope) &&
     filters.allTabs !== true &&
     filters.allEpochs !== true
@@ -368,23 +426,24 @@ export function buildNetworkRequestList(
           ? 'No requests matched across all tabs/page epochs.'
           : 'No requests matched the current tab/current page epoch.'
         : 'Additional requests matching the filters exist outside the current tab/current page epoch.'
-    result.meta = {
-      suggestedAction:
-        `${scopeMessage} Run network requests --all-tabs --all-epochs to inspect historical or cross-tab requests.` +
-        (crossTabScope
-          ? ' Results are aggregated across tabs; filter requests[].tabId or pass --tab <tN> to narrow.'
-          : ''),
-    }
+    suggestedAction =
+      `${scopeMessage} Run network requests --all-tabs --all-epochs to inspect historical or cross-tab requests.` +
+      (crossTabScope
+        ? ' Results are aggregated across tabs; filter requests[].tabId or pass --tab <tN> to narrow.'
+        : '')
   }
   if (emptyReason === 'FILTERED_OUT') {
-    // 调用方无法从 total:0 判断 filter 是否送达以及匹配语义，明确回显字面子串规则与不可补回的历史
-    const filterHint =
-      '--filter matches url, id, requestId, method, resourceType, statusText and errorText as a case-insensitive literal substring, not a regex (/foo/ slashes are matched literally). Requests captured before the debugger attached or already cleared cannot be recovered; run network requests --all-epochs --all-tabs or inspect a HAR capture to verify.'
-    const existing = (result.meta as { suggestedAction?: string } | undefined)?.suggestedAction
-    result.meta = {
-      ...(result.meta as Record<string, unknown> | undefined),
-      suggestedAction: existing ? `${existing} ${filterHint}` : filterHint,
+    // 调用方无法从 total:0 判断 filter 是否送达以及匹配语义，明确回显字面量与正则规则
+    suggestedAction = FILTER_SYNTAX_HINT
+  }
+  if (suggestedAction) {
+    if (emptyReason === 'NO_DATA' || emptyReason === 'FILTERED_OUT') {
+      suggestedAction = `${suggestedAction} ${PERFORMANCE_FALLBACK_HINT}`
     }
+    result.meta = { suggestedAction }
+  } else if (emptyReason === 'NO_DATA' || emptyReason === 'FILTERED_OUT') {
+    // 保持 allTabs 空结果无 meta 的既有契约，用独立 hint 字段透出兜底指引
+    result.hint = PERFORMANCE_FALLBACK_HINT
   }
   return result
 }

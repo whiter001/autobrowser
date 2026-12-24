@@ -8,7 +8,7 @@
 - `status`
 - `version` / `--version`
 - `connect`
-- `extension list` / `extension info` / `extension reload` / `extension reconnect`
+- `extension list` / `extension info [extension-id]`（不带 id 查 bridge 构建信息，带 id 查指定已安装扩展的管理信息）/ `extension reload` / `extension reconnect`
 - `extension reload <extension-id>` — 仅支持已启用的 development 未打包扩展：禁用→启用触发重读代码（等待完成，不重读 manifest 变更，期间短暂停用）；不带 id 重载 autobrowser 自身
 - `extension enable <extension-id>` / `extension disable <extension-id>` — 用 `extension list` 获取 id；浏览器可能显示原生确认 UI；不能禁用 autobrowser 自身
 - `open <url>` / `goto <url>` / `navigate <url>`（`navigate` 是 `goto` 的等价别名；均可加 `--wait-for url <pattern>|selector <css>`）

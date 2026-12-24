@@ -4,6 +4,7 @@
 
 import {
   createCommandArgsValidationError,
+  readBooleanField,
   readStringField,
   readOptionalNonNegativeIntegerField,
   readOptionalNonNegativeNumberField,
@@ -13,6 +14,15 @@ import {
 import { isRecord } from '../record.js'
 
 const EVALUATION_COMMANDS: ReadonlySet<string> = new Set(['eval', 'run', 'cdp'])
+
+// 与 extension/background/debugger-domains.ts 的 REQUIRED_DEBUGGER_DOMAINS 对齐：src/core 不反向依赖 extension，
+// 这里手写同名域；这些 disable 会拆掉扩展基线域，默认拦截。
+const DOMAIN_DISABLE_BLOCKED_METHODS: ReadonlySet<string> = new Set([
+  'Runtime.disable',
+  'Network.disable',
+  'Page.disable',
+  'Console.disable',
+])
 
 export function validateEvaluationArgs(
   command: string,
@@ -65,6 +75,14 @@ export function validateEvaluationArgs(
         method === 'Debugger.disable'
       )
         throw createCommandArgsValidationError(command, 'method must be a tab-scoped CDP method')
+      const allowDomainDisable = readBooleanField(normalizedArgs, 'allowDomainDisable', command)
+      // 只对关闭扩展基线域的 disable 提供显式 opt-out；Debugger.disable 会拆调试会话，上面已无条件拒绝
+      if (allowDomainDisable !== true && DOMAIN_DISABLE_BLOCKED_METHODS.has(method as string))
+        throw createCommandArgsValidationError(
+          command,
+          `cdp method ${method as string} is blocked because autobrowser relies on this debugger domain; pass allowDomainDisable: true (or --allow-domain-disable) only if you intend to disable it`,
+          { field: 'method', value: method },
+        )
       if (normalizedArgs.params !== undefined && !isRecord(normalizedArgs.params))
         throw createCommandArgsValidationError(command, 'params must be an object', {
           field: 'params',

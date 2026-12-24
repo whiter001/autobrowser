@@ -118,14 +118,19 @@ describe('command specs', () => {
     for (const action of ['list', 'info', 'reload', 'reconnect']) {
       expect(() => validateCommandArgs('extension', { action })).not.toThrow()
     }
-    expect(() =>
-      validateCommandArgs('extension', { action: 'reload', extensionId: 'other-extension' }),
-    ).not.toThrow()
-    for (const extensionId of ['', '   ', 123]) {
-      expect(() => validateCommandArgs('extension', { action: 'reload', extensionId })).toThrow(
-        'invalid command arguments for extension:',
-      )
+    for (const action of ['reload', 'info']) {
+      expect(() =>
+        validateCommandArgs('extension', { action, extensionId: 'other-extension' }),
+      ).not.toThrow()
+      for (const extensionId of ['', '   ', 123]) {
+        expect(() => validateCommandArgs('extension', { action, extensionId })).toThrow(
+          'invalid command arguments for extension:',
+        )
+      }
     }
+    expect(() => validateCommandArgs('extension', { action: 'info', extensionId: 123 })).toThrow(
+      'extensionId must be a string',
+    )
     for (const action of ['enable', 'disable']) {
       expect(() =>
         validateCommandArgs('extension', { action, extensionId: 'other-extension' }),
@@ -851,6 +856,42 @@ describe('command specs', () => {
     expect(() => validateCommandArgs('cdp', { method: 'Runtime.evaluate', params: [] })).toThrow(
       'invalid command arguments for cdp: params must be an object',
     )
+  })
+
+  test('blocks debugger-domain disable methods unless allowDomainDisable is true', () => {
+    for (const method of [
+      'Runtime.disable',
+      'Network.disable',
+      'Page.disable',
+      'Console.disable',
+    ]) {
+      const error = captureValidationError('cdp', { method })
+      expect(error.code).toBe('INVALID_COMMAND_ARGS')
+      expect(error.message).toContain(method)
+      expect(error.message).toContain('allowDomainDisable')
+      expect(() => validateCommandArgs('cdp', { method, allowDomainDisable: true })).not.toThrow()
+    }
+    for (const method of [
+      'Debugger.disable',
+      'Browser.close',
+      'Target.createTarget',
+      'SystemInfo.getInfo',
+    ]) {
+      expect(() => validateCommandArgs('cdp', { method, allowDomainDisable: true })).toThrow(
+        'invalid command arguments for cdp: method must be a tab-scoped CDP method',
+      )
+    }
+    for (const method of [
+      'Runtime.evaluate',
+      'Page.enable',
+      'Emulation.setFocusEmulationEnabled',
+      'Page.setWebLifecycleState',
+    ]) {
+      expect(() => validateCommandArgs('cdp', { method })).not.toThrow()
+    }
+    expect(() =>
+      validateCommandArgs('cdp', { method: 'Runtime.evaluate', allowDomainDisable: 'true' }),
+    ).toThrow('invalid command arguments for cdp: allowDomainDisable must be a boolean')
   })
 
   test('validates WebMCP actions and object arguments', () => {

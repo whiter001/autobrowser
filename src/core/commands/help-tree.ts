@@ -131,8 +131,8 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     'autobrowser extension list',
   ],
   'extension.info': [
-    '显示 extensionId、version、buildTime、commit 和 userAgent。缺失或无效的构建元数据为 null；version 始终取自 manifest。`autobrowser version` 在版本一致时会用 info 比较 commit。',
-    'autobrowser extension info',
+    '不带 id 时显示 autobrowser 自身的 extensionId、version、buildTime、commit 和 userAgent（缺失或无效的构建元数据为 null；version 取自 manifest，`autobrowser version` 在版本一致时会用 info 比较 commit）。带 <extension-id> 时返回该已安装扩展的管理信息（id、name、version、enabled、installType、type、description、homepageUrl、mayDisable、isApp、permissions、hostPermissions），未安装报 EXTENSION_NOT_FOUND。',
+    'autobrowser extension info [extension-id]',
   ],
   'extension.reload': [
     '不带 id 时构建完成后从磁盘重新加载 autobrowser 自身代码（含 manifest），在收到确认后异步执行；用 status 确认重连，再用 extension info 确认版本/构建。带 extension-id 时重载其他已启用的 development 未打包扩展（禁用→启用，等待完成；不重读 manifest 变更；目标需 enabled 且可禁用）。',
@@ -369,9 +369,10 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
   ],
   cdp: [
     '在标签页范围内执行 Chrome DevTools Protocol 方法，参数为 JSON。',
-    'autobrowser cdp <Domain.method> [json|--params <json>]',
+    'autobrowser cdp <Domain.method> [json|--params <json>] [--allow-domain-disable]',
     [
       'Browser/Target/SystemInfo 类方法以及 Debugger.disable 会被拒绝，以保留标签页的调试会话。',
+      'Runtime/Network/Page/Console 的 disable 默认拒绝（会关掉扩展依赖的基线域）；确有需要时显式加 --allow-domain-disable（协议参数 allowDomainDisable:true）放行，用完自行重新 enable。',
       'CDP 命令可能有副作用；断线导致结果未知时遵循常规的未知结果策略，不会自动重放。',
     ],
   ],
@@ -987,7 +988,7 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     '列出已捕获的请求。',
     'autobrowser network requests [--filter <text>] [--type <xhr,fetch>] [--method <POST>] [--status <2xx>] [--sort oldest|newest] [--limit <n>] [--cursor <token>] [--all-tabs] [--all-epochs] [--include-details]',
     [
-      '--filter <text>  对 url/id/requestId/method/resourceType/statusText/errorText 做不区分大小写的字面子串匹配（不是正则，/api/ 的斜杠按字面匹配）；优先于 --include-pattern（后者不属于本命令）。指定过滤条件时结果带 appliedFilters 回显实际生效的条件，便于核对 filter 是否送达',
+      '--filter <text>  匹配 url/id/requestId/method/resourceType/statusText/errorText：普通文本做不区分大小写的字面子串匹配；形如 /pattern/flags 且尾部是合法正则 flags 时按 JavaScript 正则匹配（g 会剥离，不写 i 时区分大小写，如 /queryUnit/i）；/api/items 这类多段路径按普通字面文本匹配；非法正则报 INVALID_COMMAND_ARGS。优先于 --include-pattern（后者不属于本命令）。指定过滤条件时结果带 appliedFilters 回显实际生效的条件，便于核对 filter 是否送达',
       '--type <xhr,fetch>',
       '--method <POST>',
       '--status <2xx>',
@@ -1000,8 +1001,8 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
       '--all-epochs  默认只列当前 tab 的当前 pageEpoch（页面刷新后早期 XHR 在旧 epoch 里会被隐藏）；加上后列出全部已捕获 epoch。列表 result.scope 说明本次实际过滤的 tab 范围',
       '--include-pattern 仅属于 network har start；列表请用 --filter <text>，否则 data: 字体/图片资源会把结果撑大。',
       '示例：autobrowser network requests --filter centralized/policy --type xhr,fetch --sort newest',
-      '示例：autobrowser network requests --filter /api/ --type xhr,fetch --limit 30 --sort newest',
-      '空结果会区分 NOT_ATTACHED（错过的请求无法恢复）、EPOCH_FILTERED（可尝试 --all-epochs）、NO_DATA 与 FILTERED_OUT。',
+      '示例：autobrowser network requests --filter "/api/" --type xhr,fetch --limit 30 --sort newest',
+      '空结果会区分 NOT_ATTACHED（错过的请求无法恢复）、EPOCH_FILTERED（匹配项被 epoch 或 tab 范围排除，按 suggestedAction 尝试 --all-epochs 或 --all-tabs --all-epochs）、NO_DATA 与 FILTERED_OUT（忽略 tab/epoch 后仍无匹配 filter 的记录）。NO_DATA/FILTERED_OUT 会附 performance.getEntriesByType("resource") 兜底核对提示（只有当前文档已发出资源的 URL/时序，无响应体）。',
       '--include-details  detailed 模式不做 concise 字段投影',
     ],
   ],
