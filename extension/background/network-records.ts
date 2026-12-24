@@ -313,6 +313,11 @@ export function matchesNetworkRequestFilters(
 const PERFORMANCE_FALLBACK_HINT =
   "XHR/fetch requests issued before the debugger attached or evicted from the buffer cannot be recovered; run eval with performance.getEntriesByType('resource').map(e=>e.name) to confirm resource URLs already issued by the current document (URLs and timing only; no headers or response bodies)."
 
+const MSYS_PATH_CONVERTED_FILTER_PATTERN =
+  /^[A-Za-z]:[\\/](?:Program Files(?: \(x86\))?[\\/]Git|msys64|mingw64|cygwin64)[\\/]/i
+const MSYS_PATH_CONVERSION_HINT =
+  'The filter value looks like a Git Bash/MSYS path-converted argument (a leading /path was rewritten to a C:/.../Git/... path before reaching CLI). Prefix the command with MSYS_NO_PATHCONV=1 (or MSYS2_ARG_CONV_EXCL="*") so leading-slash filters are passed verbatim.'
+
 const FILTER_SYNTAX_HINT =
   '--filter matches url, id, requestId, method, resourceType, statusText and errorText. Plain text is a case-insensitive literal substring; /pattern/flags is a JavaScript regex (for example /common-trade/i; add i for case-insensitive matching). Requests captured before the debugger attached or already evicted cannot be recovered; run network requests --all-epochs --all-tabs or inspect a HAR capture to verify.'
 
@@ -435,6 +440,12 @@ export function buildNetworkRequestList(
   if (emptyReason === 'FILTERED_OUT') {
     // 调用方无法从 total:0 判断 filter 是否送达以及匹配语义，明确回显字面量与正则规则
     suggestedAction = FILTER_SYNTAX_HINT
+    if (
+      filterSpec !== null &&
+      MSYS_PATH_CONVERTED_FILTER_PATTERN.test(toTextValue(filters.filter ?? '').trim())
+    ) {
+      suggestedAction = `${MSYS_PATH_CONVERSION_HINT} ${suggestedAction}`
+    }
   }
   if (suggestedAction) {
     if (emptyReason === 'NO_DATA' || emptyReason === 'FILTERED_OUT') {

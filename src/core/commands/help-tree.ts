@@ -988,7 +988,7 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     '列出已捕获的请求。',
     'autobrowser network requests [--filter <text>] [--type <xhr,fetch>] [--method <POST>] [--status <2xx>] [--sort oldest|newest] [--limit <n>] [--cursor <token>] [--all-tabs] [--all-epochs] [--include-details]',
     [
-      '--filter <text>  匹配 url/id/requestId/method/resourceType/statusText/errorText：普通文本做不区分大小写的字面子串匹配；形如 /pattern/flags 且尾部是合法正则 flags 时按 JavaScript 正则匹配（g 会剥离，不写 i 时区分大小写，如 /queryUnit/i）；/api/items 这类多段路径按普通字面文本匹配；非法正则报 INVALID_COMMAND_ARGS。优先于 --include-pattern（后者不属于本命令）。指定过滤条件时结果带 appliedFilters 回显实际生效的条件，便于核对 filter 是否送达',
+      '--filter <text>  匹配 url/id/requestId/method/resourceType/statusText/errorText：普通文本做不区分大小写的字面子串匹配；形如 /pattern/flags 且尾部是合法正则 flags 时按 JavaScript 正则匹配（g 会剥离，不写 i 时区分大小写，如 /queryUnit/i）；/api/items 这类多段路径按普通字面文本匹配；非法正则报 INVALID_COMMAND_ARGS。优先于 --include-pattern（后者不属于本命令）。指定过滤条件时结果带 appliedFilters 回显实际生效的条件，便于核对 filter 是否送达。Windows Git Bash 下以 / 开头的参数会被 MSYS 改写成 C:/Program Files/Git/...，此时前置 MSYS_NO_PATHCONV=1 运行',
       '--type <xhr,fetch>',
       '--method <POST>',
       '--status <2xx>',

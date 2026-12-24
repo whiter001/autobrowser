@@ -341,6 +341,14 @@ describe('network request empty diagnostics and fallback hints', () => {
     }) as { emptyReason?: string; meta?: { suggestedAction?: string } }
     expect(filteredOut.emptyReason).toBe('FILTERED_OUT')
     expect(filteredOut.meta?.suggestedAction).not.toContain('Matching requests exist')
+
+    const msysMangled = network.listRequests({
+      tabId: 1,
+      pageEpoch: 2,
+      filter: 'C:/Program Files/Git/api/policy',
+    }) as { emptyReason?: string; meta?: { suggestedAction?: string } }
+    expect(msysMangled.emptyReason).toBe('FILTERED_OUT')
+    expect(msysMangled.meta?.suggestedAction).toContain('MSYS_NO_PATHCONV=1')
   })
 
   test('includes performance.getEntriesByType fallback guidance for NO_DATA and FILTERED_OUT', () => {
