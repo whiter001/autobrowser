@@ -447,14 +447,15 @@ export function buildNetworkRequestList(
       suggestedAction = `${MSYS_PATH_CONVERSION_HINT} ${suggestedAction}`
     }
   }
+  if (emptyReason === 'NO_DATA' || emptyReason === 'FILTERED_OUT') {
+    suggestedAction = suggestedAction
+      ? `${suggestedAction} ${PERFORMANCE_FALLBACK_HINT}`
+      : PERFORMANCE_FALLBACK_HINT
+  }
   if (suggestedAction) {
-    if (emptyReason === 'NO_DATA' || emptyReason === 'FILTERED_OUT') {
-      suggestedAction = `${suggestedAction} ${PERFORMANCE_FALLBACK_HINT}`
-    }
-    result.meta = { suggestedAction }
-  } else if (emptyReason === 'NO_DATA' || emptyReason === 'FILTERED_OUT') {
-    // 保持 allTabs 空结果无 meta 的既有契约，用独立 hint 字段透出兜底指引
-    result.hint = PERFORMANCE_FALLBACK_HINT
+    // 放结果顶层而非 result.meta：路由末尾 attachCommandMeta 会整体覆盖 result.meta，
+    // 放 meta 内的提示在真实命令链路会被吞掉；顶层字段也不影响 allTabs 无 meta 的契约。
+    result.suggestedAction = suggestedAction
   }
   return result
 }

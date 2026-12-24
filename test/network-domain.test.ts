@@ -1202,12 +1202,12 @@ describe('network domain request list pagination', () => {
 
     const result = network.listRequests({}) as {
       total: number
-      meta?: { suggestedAction?: string }
+      suggestedAction?: string
     }
 
     expect(result.total).toBe(0)
     expect(result).toMatchObject({ empty: true, emptyReason: 'NO_DATA' })
-    expect(result.meta?.suggestedAction).toContain('--all-tabs --all-epochs')
+    expect(result.suggestedAction).toContain('--all-tabs --all-epochs')
     expect(network.listRequests({ allTabs: true })).not.toHaveProperty('meta')
   })
 
@@ -1239,11 +1239,11 @@ describe('network domain request list pagination', () => {
 
     const result = network.listRequests({ tabId: 1, pageEpoch: 2 }) as {
       total: number
-      meta?: { suggestedAction?: string }
+      suggestedAction?: string
     }
     expect(result.total).toBe(1)
-    expect(result.meta?.suggestedAction).toContain('Additional requests')
-    expect(result.meta?.suggestedAction).toContain('--all-tabs --all-epochs')
+    expect(result.suggestedAction).toContain('Additional requests')
+    expect(result.suggestedAction).toContain('--all-tabs --all-epochs')
 
     const typeFiltered = network.listRequests({ tabId: 1, pageEpoch: 2, type: 'xhr' })
     expect(typeFiltered).not.toHaveProperty('meta')

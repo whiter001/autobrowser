@@ -22,7 +22,7 @@ describe('network request empty diagnostics', () => {
 
     expect(network.listRequests({ tabId: 1, pageEpoch: 1 })).toMatchObject({
       emptyReason: 'NOT_ATTACHED',
-      meta: { suggestedAction: expect.stringContaining('cannot be recovered') },
+      suggestedAction: expect.stringContaining('cannot be recovered'),
     })
 
     state.targeting.attachedTabs.add(1)
@@ -44,7 +44,7 @@ describe('network request empty diagnostics', () => {
 
     expect(network.listRequests({ tabId: 1, pageEpoch: 2 })).toMatchObject({
       emptyReason: 'EPOCH_FILTERED',
-      meta: { suggestedAction: expect.stringContaining('--all-epochs') },
+      suggestedAction: expect.stringContaining('--all-epochs'),
     })
     expect(network.listRequests({ tabId: 1, pageEpoch: 1 })).toMatchObject({
       empty: false,
@@ -67,14 +67,14 @@ describe('network request empty diagnostics', () => {
       total: number
       emptyReason?: string
       appliedFilters?: Record<string, string>
-      meta?: { suggestedAction?: string }
+      suggestedAction?: string
     }
     expect(result.total).toBe(0)
     expect(result.emptyReason).toBe('FILTERED_OUT')
     expect(result.appliedFilters).toEqual({ filter: 'queryUnit' })
-    expect(result.meta?.suggestedAction).toContain('literal substring')
-    expect(result.meta?.suggestedAction).toContain('/pattern/flags')
-    expect(result.meta?.suggestedAction).toContain('--all-epochs --all-tabs')
-    expect(result.meta?.suggestedAction).toContain("performance.getEntriesByType('resource')")
+    expect(result.suggestedAction).toContain('literal substring')
+    expect(result.suggestedAction).toContain('/pattern/flags')
+    expect(result.suggestedAction).toContain('--all-epochs --all-tabs')
+    expect(result.suggestedAction).toContain("performance.getEntriesByType('resource')")
   })
 })

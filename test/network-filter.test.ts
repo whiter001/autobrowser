@@ -1,4 +1,8 @@
 import { describe, expect, test } from 'bun:test'
+import { createNetworkCommandHandler } from '../extension/background/command-router-network.js'
+import { createCommandMetaBuilder } from '../extension/background/command-meta.js'
+import type { CommandRunScope } from '../extension/background/command-router-context.js'
+import { stub } from './test-doubles.js'
 import { validateCommandArgs } from '../src/core/command-spec.js'
 import { parseNetworkFilterSpec } from '../src/core/network-filter.js'
 import { createNetworkDomain } from '../extension/background/network.js'
@@ -299,18 +303,18 @@ describe('network request empty diagnostics and fallback hints', () => {
       tabId: 1,
       pageEpoch: 2,
       filter: 'policy',
-    }) as { emptyReason?: string; meta?: { suggestedAction?: string } }
+    }) as { emptyReason?: string; suggestedAction?: string }
     expect(epochHidden.emptyReason).toBe('EPOCH_FILTERED')
-    expect(epochHidden.meta?.suggestedAction).toContain('--all-epochs')
+    expect(epochHidden.suggestedAction).toContain('--all-epochs')
 
     const crossTabHidden = network.listRequests({
       tabId: 1,
       pageEpoch: 2,
       filter: 'crossonly',
-    }) as { emptyReason?: string; meta?: { suggestedAction?: string } }
+    }) as { emptyReason?: string; suggestedAction?: string }
     expect(crossTabHidden.emptyReason).toBe('EPOCH_FILTERED')
-    expect(crossTabHidden.meta?.suggestedAction).toContain('outside the current tab scope')
-    expect(crossTabHidden.meta?.suggestedAction).toContain('--all-tabs --all-epochs')
+    expect(crossTabHidden.suggestedAction).toContain('outside the current tab scope')
+    expect(crossTabHidden.suggestedAction).toContain('--all-tabs --all-epochs')
 
     // 当前 tab 有旧 epoch 匹配项；再补一条其它 tab 同 filter 匹配项后同时提示两个扩范围维度
     seed(state, [
@@ -327,41 +331,39 @@ describe('network request empty diagnostics and fallback hints', () => {
       tabId: 1,
       pageEpoch: 2,
       filter: 'policy',
-    }) as { emptyReason?: string; meta?: { suggestedAction?: string } }
+    }) as { emptyReason?: string; suggestedAction?: string }
     expect(epochAndTabHidden.emptyReason).toBe('EPOCH_FILTERED')
-    expect(epochAndTabHidden.meta?.suggestedAction).toContain(
-      'another page epoch and in other tabs',
-    )
-    expect(epochAndTabHidden.meta?.suggestedAction).toContain('--all-tabs --all-epochs')
+    expect(epochAndTabHidden.suggestedAction).toContain('another page epoch and in other tabs')
+    expect(epochAndTabHidden.suggestedAction).toContain('--all-tabs --all-epochs')
 
     const filteredOut = network.listRequests({
       tabId: 1,
       pageEpoch: 2,
       filter: 'no-such-text',
-    }) as { emptyReason?: string; meta?: { suggestedAction?: string } }
+    }) as { emptyReason?: string; suggestedAction?: string }
     expect(filteredOut.emptyReason).toBe('FILTERED_OUT')
-    expect(filteredOut.meta?.suggestedAction).not.toContain('Matching requests exist')
+    expect(filteredOut.suggestedAction).not.toContain('Matching requests exist')
 
     const msysMangled = network.listRequests({
       tabId: 1,
       pageEpoch: 2,
       filter: 'C:/Program Files/Git/api/policy',
-    }) as { emptyReason?: string; meta?: { suggestedAction?: string } }
+    }) as { emptyReason?: string; suggestedAction?: string }
     expect(msysMangled.emptyReason).toBe('FILTERED_OUT')
-    expect(msysMangled.meta?.suggestedAction).toContain('MSYS_NO_PATHCONV=1')
+    expect(msysMangled.suggestedAction).toContain('MSYS_NO_PATHCONV=1')
   })
 
   test('includes performance.getEntriesByType fallback guidance for NO_DATA and FILTERED_OUT', () => {
     const { state, network } = createListHarness()
     const noData = network.listRequests({ tabId: 1, pageEpoch: 2 }) as {
       emptyReason?: string
-      meta?: { suggestedAction?: string }
+      suggestedAction?: string
     }
     expect(noData.emptyReason).toBe('NO_DATA')
-    expect(noData.meta?.suggestedAction).toContain("performance.getEntriesByType('resource')")
-    expect(noData.meta?.suggestedAction).toContain('.map(e=>e.name)')
-    expect(noData.meta?.suggestedAction).toContain('no headers or response bodies')
-    expect(noData.meta?.suggestedAction).toContain('current document')
+    expect(noData.suggestedAction).toContain("performance.getEntriesByType('resource')")
+    expect(noData.suggestedAction).toContain('.map(e=>e.name)')
+    expect(noData.suggestedAction).toContain('no headers or response bodies')
+    expect(noData.suggestedAction).toContain('current document')
 
     seed(state, [
       {
@@ -375,13 +377,13 @@ describe('network request empty diagnostics and fallback hints', () => {
     ])
     const filtered = network.listRequests({ filter: 'queryUnit' }) as {
       emptyReason?: string
-      meta?: { suggestedAction?: string }
+      suggestedAction?: string
     }
     expect(filtered.emptyReason).toBe('FILTERED_OUT')
-    expect(filtered.meta?.suggestedAction).toContain('literal substring')
-    expect(filtered.meta?.suggestedAction).toContain('/pattern/flags')
-    expect(filtered.meta?.suggestedAction).toContain('--all-epochs --all-tabs')
-    expect(filtered.meta?.suggestedAction).toContain("performance.getEntriesByType('resource')")
+    expect(filtered.suggestedAction).toContain('literal substring')
+    expect(filtered.suggestedAction).toContain('/pattern/flags')
+    expect(filtered.suggestedAction).toContain('--all-epochs --all-tabs')
+    expect(filtered.suggestedAction).toContain("performance.getEntriesByType('resource')")
 
     const emptyState = createExtensionState(57978)
     const emptyNetwork = createNetworkDomain({
@@ -391,11 +393,11 @@ describe('network request empty diagnostics and fallback hints', () => {
       sendDebuggerCommand: stubDebuggerCommand({}),
     })
     const allTabsNoData = emptyNetwork.listRequests({ allTabs: true }) as {
-      hint?: string
+      suggestedAction?: string
       meta?: unknown
     }
     expect(allTabsNoData).not.toHaveProperty('meta')
-    expect(allTabsNoData.hint).toContain("performance.getEntriesByType('resource')")
+    expect(allTabsNoData.suggestedAction).toContain("performance.getEntriesByType('resource')")
   })
 })
 
@@ -423,5 +425,44 @@ describe('network request detail pending body', () => {
     expect(detail.request.responseBody).toBeUndefined()
     expect(detail.request.responseBodyError).toContain('not finished')
     expect(detail.summary.responseBodyError).toContain('not finished')
+  })
+})
+
+describe('network requests routed result meta integration', () => {
+  test('suggestedAction survives command meta attachment on the router path', async () => {
+    const { state, network } = createListHarness()
+    seed(state, [
+      {
+        id: '1:policy',
+        requestId: 'policy',
+        tabId: 1,
+        pageEpoch: 1,
+        url: 'https://example.com/api/policy',
+        resourceType: 'xhr',
+      },
+    ])
+    const { handleNetworkCommand } = createNetworkCommandHandler({ state, network })
+    const routed = await handleNetworkCommand(
+      stub<CommandRunScope>({
+        command: 'network',
+        action: 'requests',
+        subaction: '',
+        args: { action: 'requests', filter: 'C:/Program Files/Git/api/policy' },
+        tabId: 1,
+        queryTargetTabId: 1,
+      }),
+    )
+    const metaBuilder = createCommandMetaBuilder({
+      state,
+      getTargetTab: async () => stubTab(1),
+    })
+    const finalResult = metaBuilder.attachCommandMeta(
+      routed,
+      metaBuilder.emptyCommandMeta(),
+    ) as Record<string, unknown>
+    expect(typeof finalResult.suggestedAction).toBe('string')
+    expect(finalResult.suggestedAction as string).toContain('MSYS_NO_PATHCONV=1')
+    expect(finalResult.meta).not.toHaveProperty('suggestedAction')
+    expect(finalResult).toHaveProperty('meta')
   })
 })

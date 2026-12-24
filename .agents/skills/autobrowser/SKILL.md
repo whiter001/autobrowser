@@ -58,7 +58,7 @@ autobrowser 是面向 Chrome/Edge 的浏览器自动化 CLI，通过本地 relay
 
 - 列表/查询默认 `concise`，需要完整字段才 `--response-format detailed`；不要为一次拿全量而省略分页。
 - network/console/errors/actions/downloads/command 默认 20 条，`--limit` 最大 100；tab/route 默认 50。更多结果用 `pagination.nextCursor` + `--cursor`，过滤/排序不变。旧 `--page/--page-size` 仅兼容。
-- network 合法 action 只有 `route|unroute|requests|request|export|har`：列请求用 `network requests`，`network list` 不存在（会报 `CLI_INVALID_ARGUMENT`）。列表优先用 `rN` 短引用再 `network request rN`，不要首选长 CDP ID；concise 详情已去掉重复 summary/HAR，body >16KiB 会标记截断。`network requests --filter` 普通文本是不区分大小写的字面子串，`/pattern/flags` 按正则匹配（默认区分大小写，需忽略大小写写 `/pattern/i`）；无结果时看 `emptyReason`/`meta.suggestedAction`（跨 epoch/tab 被排除会提示 `--all-epochs`/`--all-tabs`）。
+- network 合法 action 只有 `route|unroute|requests|request|export|har`：列请求用 `network requests`，`network list` 不存在（会报 `CLI_INVALID_ARGUMENT`）。列表优先用 `rN` 短引用再 `network request rN`，不要首选长 CDP ID；concise 详情已去掉重复 summary/HAR，body >16KiB 会标记截断。`network requests --filter` 普通文本是不区分大小写的字面子串，`/pattern/flags` 按正则匹配（默认区分大小写，需忽略大小写写 `/pattern/i`）；无结果时看 `emptyReason` 与结果顶层 `suggestedAction`（跨 epoch/tab 被排除会提示 `--all-epochs`/`--all-tabs`；在 Git Bash 下 `/` 开头被改写成 `C:/Program Files/Git/...` 时会提示加 `MSYS_NO_PATHCONV=1`）。
 - `snapshot` 32KiB、`search` 默认 10 窗口/100 行/32KiB、`eval` concise 默认 32KiB。截断时用 `nextCursor`、`nextStartLine`、`--target/--role`、`--changed` 续读/收窄，不要改用无界输出。`eval` 本身支持 `--offset`/`--limit` 对字符串/数组分页（返回 `{value, pagination.nextOffset}`，无需自己写 slice 游标）；整篇正文一次取全用 `eval --output out.json`（隐含 `detailed`，32MiB 预算），落盘后离线解析，不要从 stdout 肉眼誊写长文。
 
 ## 导航、断连与结果未知（核心恢复）
