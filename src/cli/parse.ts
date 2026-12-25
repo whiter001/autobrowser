@@ -22,12 +22,17 @@ const NETWORK_REQUEST_OPTIONS = [
   '--all-tabs',
   '--all-epochs',
   '--cursor',
+  '--filter',
   '--include-details',
   '--limit',
+  '--method',
   '--page',
   '--page-idx',
   '--page-size',
   '--sort',
+  '--status',
+  '--type',
+  '--url-contains',
 ] as const
 const CONSOLE_OPTIONS = [
   '--level',
@@ -255,15 +260,21 @@ function parsePaginationOption(
 
 export function parseNetworkRequestsArgs(rest: string[]): Record<string, unknown> {
   const result: Record<string, unknown> & PaginationFields = {}
+  // --url-contains 是 --filter 的别名，两者写入同一个 filter 字段；同时出现或重复都直接报错
+  let filterSet = false
   for (let index = 0; index < rest.length; index += 1) {
     const value = rest[index]!
-    if (value === '--filter') {
+    if (value === '--filter' || value === '--url-contains') {
       const filterValue = rest[index + 1]
       if (filterValue === undefined) {
-        throw new Error('missing value for --filter')
+        throw new Error(`missing value for ${value}`)
+      }
+      if (filterSet) {
+        throw new Error('duplicate network filter option: --filter/--url-contains')
       }
 
       result.filter = filterValue
+      filterSet = true
       index += 1
       continue
     }

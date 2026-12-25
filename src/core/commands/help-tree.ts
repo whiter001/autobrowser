@@ -291,20 +291,24 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
   ],
   open: [
     '导航到指定 URL。',
-    'autobrowser open <url> [--wait-until <mode>] [--settle-timeout <ms>] [--dom-quiet-ms <ms>] [--wait-for url <pattern>|selector <sel>] [--timeout-ms <ms>]',
+    'autobrowser open <url|--url <url>> [--wait-until <mode>] [--settle-timeout <ms>] [--dom-quiet-ms <ms>] [--wait-for url <pattern>|selector <sel>] [--timeout-ms <ms>]',
     [
       '仅 hash 变化属于同文档导航，不会重新加载页面；针对目标 SPA 路由请使用 --wait-for selector，或在应用要求时执行 reload。',
       '--timeout 可作为 --timeout-ms 的别名（单位为毫秒，发送时为 timeoutMs）；两者同时使用或重复使用都会报错。',
+      '--url <url> 与位置 URL 等价；二者同时出现或重复 --url 会在导航前报错。',
+      '带 SSE/长轮询或持续 DOM 更新的页面若默认 domquiet 等不到稳定，可改用 --wait-until domcontentloaded：仍会等待导航 commit 与 readyState interactive，只跳过 domquiet 的静默判定。',
     ],
   ],
   goto: [
     '导航到指定 URL（别名：navigate）。',
-    'autobrowser goto <url> [--wait-until <mode>] [--settle-timeout <ms>] [--dom-quiet-ms <ms>] [--wait-for url <pattern>|selector <sel>] [--timeout-ms <ms>]',
+    'autobrowser goto <url|--url <url>> [--wait-until <mode>] [--settle-timeout <ms>] [--dom-quiet-ms <ms>] [--wait-for url <pattern>|selector <sel>] [--timeout-ms <ms>]',
     [
       '仅 hash 变化在提交后返回 navigationType=same-document 且 documentReloaded=false；针对目标 SPA 路由请使用 --wait-for selector，或在应用要求时执行 reload。',
       'navigate 与 goto 完全等价，例如 "autobrowser navigate <url>"。',
       '导航作用于整个标签页，不支持 --frame；显式传 --frame 或协议 frame 会在执行前报错。要在子 frame 内等待条件，请先导航，再用 wait/find 并指定 --frame。',
       '--timeout 可作为 --timeout-ms 的别名（单位为毫秒，发送时为 timeoutMs）；两者同时使用或重复使用都会报错。',
+      '--url <url> 与位置 URL 等价；二者同时出现或重复 --url 会在导航前报错。',
+      '带 SSE/长轮询或持续 DOM 更新的页面若默认 domquiet 等不到稳定，可改用 --wait-until domcontentloaded：仍会等待导航 commit 与 readyState interactive，只跳过 domquiet 的静默判定。',
     ],
   ],
   close: [
@@ -986,9 +990,10 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
   ],
   'network.requests': [
     '列出已捕获的请求。',
-    'autobrowser network requests [--filter <text>] [--type <xhr,fetch>] [--method <POST>] [--status <2xx>] [--sort oldest|newest] [--limit <n>] [--cursor <token>] [--all-tabs] [--all-epochs] [--include-details]',
+    'autobrowser network requests [--filter <text>|--url-contains <text>] [--type <xhr,fetch>] [--method <POST>] [--status <2xx>] [--sort oldest|newest] [--limit <n>] [--cursor <token>] [--all-tabs] [--all-epochs] [--include-details]',
     [
       '--filter <text>  匹配 url/id/requestId/method/resourceType/statusText/errorText：普通文本做不区分大小写的字面子串匹配；形如 /pattern/flags 且尾部是合法正则 flags 时按 JavaScript 正则匹配（g 会剥离，不写 i 时区分大小写，如 /queryUnit/i）；/api/items 这类多段路径按普通字面文本匹配；非法正则报 INVALID_COMMAND_ARGS。优先于 --include-pattern（后者不属于本命令）。指定过滤条件时结果带 appliedFilters 回显实际生效的条件，便于核对 filter 是否送达。Windows Git Bash 下以 / 开头的参数会被 MSYS 改写成 C:/Program Files/Git/...，此时前置 MSYS_NO_PATHCONV=1 运行',
+      '--url-contains <text>  --filter 的别名：同样按 --filter 的规则匹配 url 等字段，两者不要同时使用（同时出现或重复使用都会报错）。',
       '--type <xhr,fetch>',
       '--method <POST>',
       '--status <2xx>',

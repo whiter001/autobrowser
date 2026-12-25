@@ -518,45 +518,18 @@ async function createTabAndWait(
 }
 
 /**
- * tab new 的 URL 既可以写成位置参数，也可以写成 --url。
- * 先把 --url 摘出来再交给 parseGotoArgs，这样重复 --url 或位置/选项同时出现都能在创建标签前报错，
- * 而不是让后出现的值静默覆盖先出现的值。
+ * tab new 与 goto/open/navigate 共用 URL 解析：--url 与位置 URL 等价，但二者同时出现或重复 --url
+ * 都会在创建标签或导航前报错，而不是让后出现的值静默覆盖先出现的值。
  */
 function parseTabNewArgs(rest: string[]): GotoArgs {
-  let urlOption: string | undefined
-  const remaining: string[] = []
-
-  for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]!
-    if (value !== '--url') {
-      remaining.push(value)
-      continue
-    }
-
-    const rawUrl = rest[index + 1]
-    // 后续选项不是 URL 值，按缺值处理，避免把 --wait-until 之类当成 URL
-    if (rawUrl === undefined || rawUrl.startsWith('--')) {
-      throw new Error('missing value for --url')
-    }
-    if (urlOption !== undefined) {
-      throw new Error('duplicate tab new option: --url')
-    }
-    urlOption = rawUrl
-    index += 1
-  }
-
-  const options = parseGotoArgs(remaining)
-  if (urlOption !== undefined) {
-    if (options.url !== undefined) {
-      throw new Error('tab new accepts either a positional URL or --url, not both')
-    }
-    options.url = urlOption
-  }
-  return options
+  return parseGotoArgs(rest, { label: 'tab new' })
 }
 
-function parseGotoArgs(rest: string[]): GotoArgs {
+function parseGotoArgs(rest: string[], options: { label?: string } = {}): GotoArgs {
+  const label = options.label ?? 'goto'
   const parsed: GotoArgs = {}
+  // --url 与位置 URL 走同一字段；用独立标记区分来源，才能报出"重复 --url"还是"混用"
+  let urlFromOption = false
 
   for (let index = 0; index < rest.length; index += 1) {
     const value = rest[index]!
@@ -620,8 +593,30 @@ function parseGotoArgs(rest: string[]): GotoArgs {
       continue
     }
 
+    if (value === '--url') {
+      const urlValue = rest[index + 1]
+      // 后续选项不是 URL 值，按缺值处理，避免把 --wait-until 之类当成 URL
+      if (urlValue === undefined || urlValue.startsWith('--')) {
+        throw new Error('missing value for --url')
+      }
+      if (urlFromOption) {
+        throw new Error(`duplicate ${label} option: --url`)
+      }
+      if (parsed.url !== undefined) {
+        throw new Error(`${label} accepts either a positional URL or --url, not both`)
+      }
+      parsed.url = urlValue
+      urlFromOption = true
+      index += 1
+      continue
+    }
+
     if (value.startsWith('--')) {
       throw new Error(`unsupported goto option: ${value}`)
+    }
+
+    if (urlFromOption) {
+      throw new Error(`${label} accepts either a positional URL or --url, not both`)
     }
 
     if (parsed.url === undefined) {

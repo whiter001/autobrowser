@@ -492,3 +492,81 @@ describe('tab new navigation wait options', () => {
     }
   })
 })
+
+describe('goto/open/navigate --url option', () => {
+  test('accepts --url as the positional URL equivalent and keeps other options', async () => {
+    for (const argv of [
+      ['goto', '--url', 'https://example.com'],
+      ['open', '--url', 'https://example.com'],
+      ['navigate', '--url', 'https://example.com'],
+    ]) {
+      const result = await runCli(argv)
+
+      expect(result.exitCode).toBe(0)
+      expect(result.fetchCalls.map((call) => call.body)).toEqual([
+        { command: 'goto', args: { url: 'https://example.com' } },
+      ])
+    }
+
+    const withOptions = await runCli([
+      'goto',
+      '--url',
+      'https://example.com',
+      '--wait-until',
+      'load',
+      '--timeout',
+      '7000',
+    ])
+    expect(withOptions.exitCode).toBe(0)
+    expect(withOptions.fetchCalls[0]!.body).toEqual({
+      command: 'goto',
+      args: { url: 'https://example.com', waitUntil: 'load', timeoutMs: 7000 },
+    })
+  })
+
+  test('open with an explicit workspace still sends command open', async () => {
+    const result = await runCli(['--workspace', 'ws1', 'open', '--url', 'https://example.com'])
+
+    expect(result.exitCode).toBe(0)
+    expect(result.fetchCalls).toHaveLength(1)
+    expect(result.fetchCalls[0]!.body).toMatchObject({
+      command: 'open',
+      args: { url: 'https://example.com', workspace: 'ws1' },
+    })
+  })
+
+  test('rejects duplicate or conflicting --url before navigation', async () => {
+    for (const argv of [
+      ['goto', 'https://a.example', '--url', 'https://b.example'],
+      ['goto', '--url', 'https://b.example', 'https://a.example'],
+      ['goto', '--url', 'https://a.example', '--url', 'https://b.example'],
+      ['open', 'https://a.example', '--url', 'https://b.example'],
+      ['navigate', '--url', 'https://a.example', '--url', 'https://b.example'],
+    ]) {
+      const result = await runCli(argv)
+
+      expect(result.exitCode).toBe(1)
+      expect(result.fetchCalls).toHaveLength(0)
+      const error = cliErrorPayload(result.stdout).error
+      expect(error.code).toBe('CLI_INVALID_ARGUMENT')
+      expect(error.message).toMatch(/duplicate goto option: --url|either a positional URL or --url/)
+    }
+  })
+
+  test('rejects a missing --url value before navigation', async () => {
+    for (const argv of [
+      ['goto', '--url'],
+      ['goto', '--url', '--wait-until', 'load'],
+      ['open', '--url'],
+      ['navigate', '--url', '--wait-until', 'load'],
+    ]) {
+      const result = await runCli(argv)
+
+      expect(result.exitCode).toBe(1)
+      expect(result.fetchCalls).toHaveLength(0)
+      const error = cliErrorPayload(result.stdout).error
+      expect(error.code).toBe('CLI_INVALID_ARGUMENT')
+      expect(error.message).toContain('missing value for --url')
+    }
+  })
+})

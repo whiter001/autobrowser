@@ -105,6 +105,7 @@ export function buildMutationQuietExpression(action: 'install' | 'read' | 'clean
       };
     }
     try { current?.observer?.disconnect(); } catch {}
+    if (!document.documentElement) return { available: false, count: 0 };
     const next = { count: 0, observer: null };
     try {
       next.observer = new MutationObserver(() => { next.count += 1; });

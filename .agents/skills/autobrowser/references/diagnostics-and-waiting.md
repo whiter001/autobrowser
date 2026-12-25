@@ -26,7 +26,8 @@
 - 这些字段**按需写入**，没给定的可选字段不会出现在回执里。`goto`/`open` 的 `--wait false`（等价 `--wait-until none`）只发导航就返回，只有 `outcome:"dispatched"`/`phase:"dispatch"`；`--wait-until commit` 成功时 `committed` 不写、只有 `settled:true`。`reload` 的 CLI 只认 `--wait-until`/`--timeout`/`--wait-for`（没有 `--wait`），回执带 `reloaded`（分发前预算不足时是 `reloaded:false`），`--wait-until commit` 成功时写 `committed:true`、`settled:true`。两者结构不同，别按同一模板解析。
 - `committed:false` 配 `settleReason:"navigation never committed"` 表示**这次没观察到新的文档提交**（页面 epoch 没有推进），不等于"页面没导航成功"。常见原因：响应被浏览器转成下载（`Content-Disposition: attachment`，导航永不提交，文件要走 `download`）、导航被浏览器或扩展拦下、提交等待超时。同一地址再次导航仍会产生新提交（epoch 推进）；只有 hash 变化才是同文档导航，这时回执带 `navigationType:"same-document"` + `documentReloaded:false`，SPA 路由没渲染时等路由专属 selector 或显式 `reload`。
 - `committed:false` 但 `observedUrl` 已经是目标地址时，按"已经在页面上"处理：用 `get url` / `snapshot` 核对实际落地页，再决定要不要继续等元素，不要凭 `committed` 重放 `goto`。
-- `outcome:"partial"` 且 `committed:true`、`settled:false` 是"提交了但没等到稳定"：`observedUrl` 已是目标地址就继续等业务元素（`wait <selector>` / `wait --text`），别盲目 `reload`。
+- `outcome:"partial"` 且 `committed:true`、`settled:false` 是"提交了但没等到稳定"：`observedUrl` 已是目标地址就继续等业务元素（`wait <selector>` / `wait --text`），别盲目 `reload`。observer 瞬断（如 SPA 二次跳转替换 document）扩展会在剩余预算内自动重装重试；带 SSE/长轮询的页面若只是等不到 DOM 静默，可改用 `--wait-until domcontentloaded`。
+- 未显式传 `--tab` 时，`goto`/`open` 作用于兜底解析出的目标标签：回执里的 `tabHandle`（及 `meta.tabHandle`）就是实际执行导航的标签，后续用 `--tab <handle>` 继续操作它是确定的。`targetFallback` 是未显式指定目标时的历史固定提示文案（不代表一定落到非活动标签，也不一定操作错页），不要仅凭它就重发 `open`。
 - `tab new <url>` 默认**不等导航完成**就返回，回执里 `tab.status` 通常是 `loading`、`tab.url` 可能还是请求地址或空。要等落地页就带 `--wait` / `--wait-until` / `--wait-for url <pattern>` / `--wait-for selector <sel>`（`--no-wait` 显式跳过导航等待，即使同时给了 `--wait-until` 也不等待）；不加等待选项时先 `tab list` 或 `get url` 核对真实落地地址，尤其是带重定向的域名。
 
 ## 搜索、引用与歧义恢复

@@ -24,6 +24,8 @@ function createNavigateHarness(
     mutationCounts?: number[]
     mutationAlwaysChange?: boolean
     observerAvailable?: boolean
+    // 按 install/read 调用顺序返回可用性，越界取最后一个；不传时沿用 observerAvailable
+    observerAvailability?: boolean[]
   } = {},
 ) {
   const state = createExtensionState(9222)
@@ -77,11 +79,15 @@ function createNavigateHarness(
           : (options.mutationCounts?.[
               Math.min(mutationReadIndex, Math.max(0, options.mutationCounts.length - 1))
             ] ?? 0)
+        const observerAvailable =
+          options.observerAvailability?.[
+            Math.min(mutationReadIndex, Math.max(0, options.observerAvailability.length - 1))
+          ] ?? options.observerAvailable !== false
         if (mutationAction && mutationAction !== 'cleanup') mutationReadIndex += 1
         const value = expression.includes('document.readyState')
           ? ('complete' as TValue)
           : mutationAction
-            ? ({ available: options.observerAvailable !== false, count: mutationCount } as TValue)
+            ? ({ available: observerAvailable, count: mutationCount } as TValue)
             : ({ settled: true, reason: null } as TValue)
         return {
           tab: stubTab(1, { url: 'https://new.example.com' }),
@@ -481,6 +487,54 @@ describe('committed navigation keeps an independent settle budget', () => {
     expect(result).toMatchObject({ outcome: 'partial', phase: 'settle', settled: false })
     expect(result.settleReason).toBe('network did not become idle within 50ms')
   })
+})
+
+describe('domquiet retries when the observer disappears', () => {
+  test('reinstalls the observer after the document is replaced and then settles', async () => {
+    const { pageInput, mutationActions } = createNavigateHarness({
+      observerAvailability: [false, false, true],
+      mutationCounts: [0, 0, 0, 0],
+    })
+
+    const result = await pageInput.navigateTo(1, 'https://new.example.com', {
+      timeoutMs: 5000,
+      domQuietMs: 10,
+    })
+
+    expect(result).toMatchObject({
+      outcome: 'completed',
+      phase: 'settle',
+      committed: true,
+      settled: true,
+    })
+    expect(mutationActions.filter((action) => action === 'install').length).toBeGreaterThanOrEqual(
+      2,
+    )
+    expect(mutationActions.at(-1)).toBe('cleanup')
+  })
+
+  test('reports observer-unavailable after retrying through the settle budget', async () => {
+    const { pageInput, mutationActions } = createNavigateHarness({
+      observerAvailability: [false],
+    })
+    const startedAt = Date.now()
+
+    const result = await pageInput.navigateTo(1, 'https://new.example.com', {
+      timeoutMs: 500,
+      settleTimeoutMs: 250,
+      domQuietMs: 20,
+    })
+
+    expect(result).toMatchObject({
+      outcome: 'partial',
+      phase: 'settle',
+      committed: true,
+      settled: false,
+      settleReason: 'observer-unavailable',
+    })
+    expect(mutationActions.filter((action) => action === 'install').length).toBeGreaterThan(1)
+    expect(Date.now() - startedAt).toBeLessThan(2000)
+  }, 10_000)
 })
 
 describe('history navigation invalidation', () => {

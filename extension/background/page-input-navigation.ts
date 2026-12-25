@@ -66,6 +66,8 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     const domQuietMs = options.domQuietMs ?? 100
     const startedAt = Date.now()
     const remaining = () => timeoutMs - (Date.now() - startedAt)
+    // 最后一次 settle 失败若是 observer 不可用，外层预算耗尽时保留该原因
+    let lastObserverUnavailable = false
 
     while (remaining() > 0) {
       options.commandContext?.throwIfCancelled()
@@ -131,6 +133,7 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       // 阶段二：扩展侧每隔 domQuietMs 比较一次 mutation 计数，相同才算稳定。
       // 页面再次导航（上下文销毁）时沿用外层循环重新做 readyState 探测。
       let observerStarted = false
+      let observerUnavailable = false
       try {
         const readObserver = async (action: 'install' | 'read') =>
           await abortAware(
@@ -150,28 +153,37 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         observerStarted = true
         const initial = await readObserver('install')
         if (!initial.value?.available) {
-          return { settled: false, settleReason: 'observer-unavailable' }
-        }
-        let previousCount = initial.value.count
-        while (remaining() > 0) {
-          options.commandContext?.throwIfCancelled()
-          await waitForDelay(Math.min(domQuietMs, remaining()), options.commandContext)
-          const current = await readObserver('read')
-          if (!current.value?.available) {
-            return { settled: false, settleReason: 'observer-unavailable' }
+          observerUnavailable = true
+        } else {
+          let previousCount = initial.value.count
+          while (remaining() > 0) {
+            options.commandContext?.throwIfCancelled()
+            await waitForDelay(Math.min(domQuietMs, remaining()), options.commandContext)
+            const current = await readObserver('read')
+            if (!current.value?.available) {
+              observerUnavailable = true
+              break
+            }
+            if (current.value.count === previousCount) {
+              return { settled: true, settledInMs: Date.now() - startedAt }
+            }
+            previousCount = current.value.count
           }
-          if (current.value.count === previousCount) {
-            return { settled: true, settledInMs: Date.now() - startedAt }
+          if (!observerUnavailable) {
+            return { settled: false, settleReason: 'still-changing' }
           }
-          previousCount = current.value.count
         }
-        return { settled: false, settleReason: 'still-changing' }
       } catch (error) {
         options.commandContext?.throwIfCancelled()
         const message = error instanceof Error ? error.message : String(error)
-        if (!/context was destroyed|cannot find context/i.test(message)) {
+        // 导航会销毁执行上下文，与 observer 丢失一样按可恢复处理，交给外层重试
+        const contextDestroyed =
+          (error as { code?: unknown } | null)?.code === 'EVAL_CONTEXT_DESTROYED' ||
+          /context was destroyed|cannot find context|inspected target navigated/i.test(message)
+        if (!contextDestroyed) {
           return { settled: false, settleReason: message }
         }
+        lastObserverUnavailable = false
       } finally {
         if (observerStarted) {
           // 取消后仍要尝试断开页面 observer；清理有独立的小预算，且不能覆盖原结果。
@@ -184,9 +196,17 @@ export function createNavigationCommands(pageContext: PageInputContext) {
           }
         }
       }
+      // observer 不可用多半是页面又发生了一次文档级跳转：旧 document 上的 observer 随文档消失，
+      // 立即放弃会让剩余预算白费，清理后短暂退避，由外层循环在新 document 上重新 install
+      if (observerUnavailable) {
+        lastObserverUnavailable = true
+        await waitForDelay(100, options.commandContext)
+      }
     }
 
-    return { settled: false, settleReason: `timeout after ${timeoutMs}ms` }
+    return lastObserverUnavailable
+      ? { settled: false, settleReason: 'observer-unavailable' }
+      : { settled: false, settleReason: `timeout after ${timeoutMs}ms` }
   }
 
   // 等导航实际发生（pageEpoch 递增）。导航命令发出后旧 document 可能仍存活且

@@ -91,4 +91,33 @@ describe('cli network route and console argument parsing', () => {
       )
     }
   })
+
+  test('accepts --url-contains as an alias for --filter', () => {
+    expect(parseNetworkRequestsArgs(['--url-contains', '/api/timesheet'])).toEqual({
+      filter: '/api/timesheet',
+    })
+  })
+
+  test('rejects combining or repeating --filter and --url-contains', () => {
+    for (const args of [
+      ['--filter', 'api', '--url-contains', 'timesheet'],
+      ['--url-contains', 'timesheet', '--filter', 'api'],
+      ['--filter', 'api', '--filter', 'timesheet'],
+      ['--url-contains', 'api', '--url-contains', 'timesheet'],
+    ]) {
+      expect(() => parseNetworkRequestsArgs(args)).toThrow(
+        'duplicate network filter option: --filter/--url-contains',
+      )
+    }
+  })
+
+  test('rejects a missing --url-contains value and hints at it on typos', () => {
+    expect(() => parseNetworkRequestsArgs(['--url-contains'])).toThrow(
+      'missing value for --url-contains',
+    )
+    expect(() => parseNetworkRequestsArgs(['--filter'])).toThrow('missing value for --filter')
+    expect(() => parseNetworkRequestsArgs(['--url-contain', 'x'])).toThrow(
+      'unsupported network option: --url-contain (did you mean --url-contains?)',
+    )
+  })
 })
