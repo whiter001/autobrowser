@@ -8,7 +8,7 @@ async (page) => {
   assert(await page.locator('.ai-summary').count() === 2, '测试页应包含两份摘要节点')
   assert(await visibleSummaries.count() === 1, '可见摘要去重失败')
   const summary = (await visibleSummaries.textContent()).trim()
-  assert(summary === '可见的知乎 AI 摘要', '可见摘要内容不正确')
+  assert(summary === '可见的页面摘要', '可见摘要内容不正确')
 
   const answerHref = await page.locator('[data-target-answer]').getAttribute('href')
   assert(answerHref, '目标回答链接不存在')

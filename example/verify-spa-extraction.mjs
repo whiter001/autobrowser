@@ -33,7 +33,7 @@ const server = createServer((request, response) => {
               root.replaceChildren()
               const summary = document.createElement('div')
               summary.className = 'ai-summary'
-              summary.textContent = '可见的知乎 AI 摘要'
+              summary.textContent = '可见的页面摘要'
               root.append(summary)
               const link = document.createElement('a')
               link.dataset.targetAnswer = ''
@@ -57,7 +57,7 @@ const server = createServer((request, response) => {
   if (url.pathname === '/question/1/answer/target') {
     response.end(`<!doctype html>
       <html lang="zh-CN">
-        <head><title>(35 封私信) 目标回答 - 知乎</title></head>
+        <head><title>目标回答 - 示例站点</title></head>
         <body>
           <article id="answer-other">
             <div class="author">其他作者</div>
