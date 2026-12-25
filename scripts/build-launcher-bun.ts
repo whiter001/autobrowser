@@ -25,6 +25,12 @@ type BunLauncherBuildOptions = {
   distEntry?: string
 }
 
+type BunStandaloneBuildOptions = {
+  entrypoint: string
+  outfile: string
+  target?: string
+}
+
 export function bunLauncherTargets(
   args: string[],
   platform: string = process.platform,
@@ -67,6 +73,23 @@ export function bunLauncherBuildArgs(options: BunLauncherBuildOptions): string[]
   if (options.distEntry) {
     args.push('--define', `AUTOBROWSER_DEFAULT_DIST_ENTRY=${JSON.stringify(options.distEntry)}`)
   }
+  return args
+}
+
+export function bunStandaloneBuildArgs(options: BunStandaloneBuildOptions): string[] {
+  const args = bunLauncherBuildArgs({
+    entrypoint: options.entrypoint,
+    outfile: options.outfile,
+    ...(options.target ? { target: options.target } : {}),
+  })
+  args.push(
+    '--define',
+    'AUTOBROWSER_STANDALONE=true',
+    '--asset',
+    'dist/build-info.json',
+    '--asset',
+    '.agents/skills/autobrowser',
+  )
   return args
 }
 

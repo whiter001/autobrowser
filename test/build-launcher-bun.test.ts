@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { bunLauncherBuildArgs, bunLauncherTargets } from '../scripts/build-launcher-bun'
+import {
+  bunLauncherBuildArgs,
+  bunLauncherTargets,
+  bunStandaloneBuildArgs,
+} from '../scripts/build-launcher-bun'
 
 describe('Bun AOT launcher build', () => {
   test('builds the six release targets by default', () => {
@@ -61,5 +65,29 @@ describe('Bun AOT launcher build', () => {
     expect(args).toContain(`AUTOBROWSER_DEFAULT_BUN_PATH=${JSON.stringify(bunPath)}`)
     expect(args).toContain(`AUTOBROWSER_DEFAULT_DIST_ENTRY=${JSON.stringify(distEntry)}`)
     expect(args).not.toContain('--target')
+  })
+
+  test('builds a standalone CLI with build info and skill assets', () => {
+    const args = bunStandaloneBuildArgs({
+      entrypoint: '/repo/dist/autobrowser.js',
+      outfile: '/tmp/autobrowser',
+    })
+    expect(args).toEqual([
+      'build',
+      '/repo/dist/autobrowser.js',
+      '--compile',
+      '--aot',
+      '--no-compile-autoload-dotenv',
+      '--no-compile-autoload-bunfig',
+      '--outfile',
+      '/tmp/autobrowser',
+      '--define',
+      'AUTOBROWSER_STANDALONE=true',
+      '--asset',
+      'dist/build-info.json',
+      '--asset',
+      '.agents/skills/autobrowser',
+    ])
+    expect(args.some((arg) => arg.startsWith('AUTOBROWSER_DEFAULT_'))).toBe(false)
   })
 })

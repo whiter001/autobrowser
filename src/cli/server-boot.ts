@@ -4,6 +4,7 @@ import {
   buildServerLaunchArgs,
   isServerSnapshotOnPorts,
   killDetachedProcess,
+  resolveServerExecutable,
   waitForServerStatus,
   type DetachedProcessHandle,
   type ServerSnapshotStatus,
@@ -49,7 +50,7 @@ export async function startBackgroundServer(
 
   try {
     backgroundProcess = await options.spawnCommand(
-      'bun',
+      resolveServerExecutable(),
       buildServerLaunchArgs(
         {
           relayPort: options.relayPort,

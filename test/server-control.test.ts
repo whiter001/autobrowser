@@ -4,6 +4,7 @@ import { createServer as createTcpServer } from 'node:net'
 import { getStatus } from '../src/cli/client.js'
 import {
   buildServerLaunchArgs,
+  resolveServerExecutable,
   waitForPortsToClose,
   waitForServerStatus,
 } from '../src/cli/server-control.js'
@@ -196,6 +197,30 @@ describe('background server launch arguments', () => {
     const args = buildServerLaunchArgs({ relayPort: 57978, ipcPort: 57979 }, 'extension-id')
     expect(args).not.toContain('--session')
     expect(args.indexOf('server')).toBeGreaterThan(args.indexOf('--extension-id'))
+    expect(resolveServerExecutable(false)).toBe('bun')
+  })
+
+  test('launches standalone binaries through process.execPath without argv[1]', () => {
+    const args = buildServerLaunchArgs(
+      { relayPort: 58000, ipcPort: 58001 },
+      'extension-id',
+      'work',
+      true,
+    )
+    expect(args).toEqual([
+      '--session',
+      'work',
+      '--relay-port',
+      '58000',
+      '--ipc-port',
+      '58001',
+      '--extension-id',
+      'extension-id',
+      'server',
+      '--serve',
+    ])
+    expect(args).not.toContain(process.argv[1]!)
+    expect(resolveServerExecutable(true)).toBe(process.execPath)
   })
 })
 

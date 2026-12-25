@@ -111,7 +111,7 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     '显示本 CLI 的构建信息（version/commit/buildTime）以及已加载扩展的构建信息（version/commit/buildTime；仅当 extension info 不可用时退回 manifest 版本）。`--version` 是本命令的简写。',
     'autobrowser version [--json]  |  autobrowser --version',
     [
-      '读取已安装 CLI 同目录下的 dist/build-info.json；开发模式运行（bun src/cli.ts）时相关字段为 null。',
+      '普通 dist/npm 安装读取 CLI 同目录下旁置的 build-info.json，standalone AOT 读取可执行文件内嵌的 build-info 资产；开发模式运行（bun src/cli.ts）缺少该文件时相关字段为 null。',
       '比较 version 与 commit：版本不一致，或同一版本由不同 commit 构建，都说明有一方已过期；在依赖特定版本的行为之前，请重新构建/重载扩展或升级 CLI。',
       'buildTime 仅作参考，不用于判断两次构建是否一致。',
     ],

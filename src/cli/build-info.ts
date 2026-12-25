@@ -17,7 +17,7 @@ interface VersionSkew {
   hint: string | null
 }
 
-/** 构建时写进 dist/ 的信息；`bun src/cli.ts` 这种开发直跑没有该文件，字段全部为 null */
+/** 普通 dist/npm 安装在 CLI 同目录放置 build-info.json，standalone AOT 使用可执行文件内嵌资产；`bun src/cli.ts` 开发直跑缺失时字段全部为 null */
 const BUILD_INFO_PATH = path.join(import.meta.dir, 'build-info.json')
 
 const EMPTY_BUILD_INFO: CliBuildInfo = { version: null, commit: null, buildTime: null }
@@ -46,7 +46,8 @@ export function normalizeBuildInfo(raw: unknown): CliBuildInfo {
 }
 
 /**
- * 读取随 dist 一起安装的构建信息。只用于诊断（版本错配、"扩展是不是没重载"），
+ * 读取构建信息：普通 dist/npm 安装读取 CLI 同目录的 build-info.json，standalone AOT
+ * 读取可执行文件内嵌资产。只用于诊断（版本错配、"扩展是不是没重载"），
  * 不参与能力协商；读取失败一律退化为 null，不能因为诊断信息缺失让命令失败。
  */
 export async function readCliBuildInfo(): Promise<CliBuildInfo> {

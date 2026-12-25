@@ -75,9 +75,9 @@ bun run build:chrome
 bun run link:bun
 ```
 
-`link:bun` 会把原生启动器放到全局 PATH 可访问的位置，并链接当前仓库的 `dist/autobrowser.js`；Windows 任意目录使用 `autobrowser.exe`，其他平台使用 `autobrowser`。安装或升级后用 `autobrowser extension reload` 重载扩展（`build:chrome` 只重建磁盘上的 `chrome/` 目录，浏览器里已加载的扩展不会自动更新；回执 `reloading:true` 只代表异步开始，稍后用 `autobrowser status` 确认 `extension: connected`），再用 `autobrowser version` 与 `autobrowser extension info` 核对 CLI、扩展和仓库 HEAD 的 commit 一致（`extension` 是命令组，必须带上子命令，否则会被当成扩展端命令而报 unsupported command）。
+`link:bun` 默认在 macOS/Linux 等 POSIX 平台安装指向仓库 `dist/autobrowser.js` 的可执行 symlink（Bun + JS，无原生 autobrowser CDHash），`bun run build:cli` 后自动使用新 JS；Windows 默认安装 Bun + JS native launcher（内嵌 Bun 与 dist 路径，保留 Windows 参数/引号语义），放到全局 PATH 可访问的位置（Bun 旁边）。Windows 任意目录使用 `autobrowser.exe`，其他平台使用 `autobrowser`。需要完整单文件时显式运行 `bun run link:bun -- --aot`（所有平台把完整 CLI、build-info、`.agents/skills/autobrowser` 资产与 Playwright 编译成单文件 Bun AOT，日常运行不需要另一个 Bun）；`bun run link:bun -- --go` 保留 Go fallback。Windows 上升级时，正在运行的 `autobrowser.exe`（例如 `--aot` 安装后的 standalone relay，或仍在执行的 CLI 命令）会锁住目标文件，导致 `link:bun` 无法替换；遇到这种失败先运行 `autobrowser server stop`（会停止本机默认/相关 autobrowser relay，影响正在使用它的 workspace），等待进程退出后重新执行 `bun run link:bun`，安装完成后再用原命令恢复 relay。安装或升级后用 `autobrowser extension reload` 重载扩展（`build:chrome` 只重建磁盘上的 `chrome/` 目录，浏览器里已加载的扩展不会自动更新；回执 `reloading:true` 只代表异步开始，稍后用 `autobrowser status` 确认 `extension: connected`），再用 `autobrowser version` 与 `autobrowser extension info` 核对 CLI、扩展和仓库 HEAD 的 commit 一致（`extension` 是命令组，必须带上子命令，否则会被当成扩展端命令而报 unsupported command）。
 
-`link:bun` 与 `build:launcher` 的原生启动器走 `bun build --compile --aot`，**需要 Bun >= 1.5**（仓库 `engines.bun` 钉 `>=1.5.0 <1.6.0`）。Bun 1.4.x 不认识 `--aot` 却不会报错，只会静默忽略并产出没有 AOT 的启动器，所以两个脚本都会先校验 Bun 版本并明确报错。Bun 1.5.0 已发正式版，本机按下面「升级本机 bun」装或升到 1.5.x；仍停留在 1.5 之前的机器可用 Go 备选：`bun run link:bun -- --go`。npm 发布包自带预编译的原生启动器，运行时只要求 PATH 里有 Bun >= 1.4.4，不需要 1.5。
+`link:bun -- --aot`、Windows 默认 native launcher 与 `build:launcher` 的原生启动器走 `bun build --compile --aot`，**需要 Bun >= 1.5**（仓库 `engines.bun` 钉 `>=1.5.0 <1.6.0`）。Bun 1.4.x 不认识 `--aot` 却不会报错，只会静默忽略并产出没有 AOT 的启动器，所以这些构建都会先校验 Bun 版本并明确报错；POSIX 默认 JS symlink 不经过 AOT。Bun 1.5.0 已发正式版，本机按下面「升级本机 bun」装或升到 1.5.x；仍停留在 1.5 之前的机器可用 Go 备选：`bun run link:bun -- --go`（仍走旧方式：Go 启动器调用 Bun 运行当前仓库 `dist/autobrowser.js`，嵌入 Bun 与 dist 路径）。npm 发布包自带预编译的原生启动器，行为不变，运行时只要求 PATH 里有 Bun >= 1.4.4，不需要 1.5。
 
 ### 升级本机 bun
 

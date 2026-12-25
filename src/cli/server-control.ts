@@ -12,6 +12,8 @@ import { SERVER_CONTROL_DEFAULT_TIMEOUT_MS } from '../core/timeouts.js'
 
 const execFileAsync = promisify(execFile)
 
+declare const AUTOBROWSER_STANDALONE: boolean
+
 export interface DetachedProcessHandle {
   pid?: number | undefined
   unref(): void
@@ -391,6 +393,14 @@ export async function stopBackgroundServer(
   }
 }
 
+export function isStandaloneBinary(): boolean {
+  return typeof AUTOBROWSER_STANDALONE === 'boolean' && AUTOBROWSER_STANDALONE
+}
+
+export function resolveServerExecutable(standalone: boolean = isStandaloneBinary()): string {
+  return standalone ? process.execPath : 'bun'
+}
+
 export function buildServerLaunchArgs(
   ports: {
     relayPort: number
@@ -398,10 +408,11 @@ export function buildServerLaunchArgs(
   },
   extensionId: string,
   session = '',
+  standalone: boolean = isStandaloneBinary(),
 ): string[] {
   return [
-    // 启动器进程自身总有入口脚本路径
-    process.argv[1]!,
+    // 普通模式由 Bun 执行入口脚本；standalone 自带 CLI，再传脚本路径会被当成额外参数。
+    ...(standalone ? [] : [process.argv[1]!]),
     ...(session ? ['--session', session] : []),
     '--relay-port',
     String(ports.relayPort),
