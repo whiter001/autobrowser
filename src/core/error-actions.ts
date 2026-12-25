@@ -338,6 +338,11 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     action:
       'Reduce the result size (limit, page size, or narrower output) instead of retrying unchanged.',
   },
+  SCRIPT_FILE_STALE: {
+    retryable: false,
+    action:
+      'The --file script on disk did not match --file-mtime or --file-max-age-ms (a previous write may have been rejected or the file is old). Re-write/read the script file to confirm its contents, then pass the fresh mtime or relax the age budget; do not retry unchanged.',
+  },
   SESSION_DATA_LOCKED: {
     retryable: true,
     action: 'Close the browser using that profile, then retry; do not force-delete the directory.',
@@ -439,7 +444,7 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
   WAIT_NOT_CONFIRMED: {
     retryable: true,
     action:
-      'The condition may still become true: check the page, then retry with a longer timeout only if it is genuinely slow.',
+      'The condition may still become true: check the page, then retry with a longer timeout only if it is genuinely slow. If this came from goto/open --wait-for, the navigation may already have completed (see error.details.navigationCommitted / observedUrl); check the page before repeating goto/reload and consider another wait condition such as text.',
   },
   WEBMCP_AMBIGUOUS_TOOL: {
     retryable: false,

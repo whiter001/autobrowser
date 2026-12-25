@@ -740,6 +740,47 @@ export function parseCommandListArgs(rest: string[]): CommandListArgs {
   return result
 }
 
+const WAIT_DURATION_UNIT_PATTERN = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(ms|s)$/
+
+/**
+ * 解析带单位后缀的 wait 时长（`3s` / `1.5s` / `500ms`），无单位后缀时返回 null 交给调用方按原有规则处理。
+ * `s` 允许小数并四舍五入到整数毫秒；`ms` 必须是非负整数，避免 `1.5ms` 这类值被悄悄截断。
+ */
+function parseWaitDurationWithUnit(value: string): number | null {
+  const match = WAIT_DURATION_UNIT_PATTERN.exec(value)
+  if (!match) return null
+
+  // 正则命中即保证两个捕获组存在
+  const amount = match[1]!
+  const unit = match[2]!
+  const numeric = Number(amount)
+
+  if (unit === 'ms') {
+    if (!Number.isInteger(numeric) || numeric < 0) {
+      throw new Error(
+        `invalid wait time ${JSON.stringify(value)}: expected a non-negative integer for the "ms" unit`,
+      )
+    }
+    return numeric
+  }
+
+  if (!Number.isFinite(numeric) || numeric < 0) {
+    throw new Error(
+      `invalid wait time ${JSON.stringify(value)}: expected a non-negative number for the "s" unit`,
+    )
+  }
+  return Math.round(numeric * 1000)
+}
+
+/** `wait time <duration>` / `wait ms <duration>` 的显式时长：无后缀按毫秒整数，带后缀按单位换算。 */
+function parseExplicitWaitDuration(value: string | undefined): number {
+  if (value !== undefined) {
+    const suffixed = parseWaitDurationWithUnit(value)
+    if (suffixed !== null) return suffixed
+  }
+  return parseNumberArg(value, 'wait time', { min: 0, integer: true })
+}
+
 export function parseWaitArgs(rest: string[]): WaitArgs {
   const waitArgs: WaitArgs = {
     timeout: DEFAULT_WAIT_TIMEOUT_MS,
@@ -870,6 +911,8 @@ export function parseWaitArgs(rest: string[]): WaitArgs {
   if (!waitArgs.type && positionals.length > 0) {
     const first = positionals[0]!
     const second = positionals[1]
+    // 只有单个位置参数才按时长解释（`wait 3s`），多个位置参数仍按选择器处理，与裸数字的既有规则一致。
+    const suffixedDuration = positionals.length === 1 ? parseWaitDurationWithUnit(first) : null
 
     if (first === 'selector') {
       waitArgs.type = 'selector'
@@ -882,11 +925,15 @@ export function parseWaitArgs(rest: string[]): WaitArgs {
       waitArgs.text = second || ''
     } else if (first === 'time' || first === 'ms') {
       waitArgs.type = 'time'
-      waitArgs.ms = parseNumberArg(second, 'wait time', { min: 0, integer: true })
+      waitArgs.ms = parseExplicitWaitDuration(second)
     } else if (first === 'load') {
       waitArgs.type = second === DEFAULT_WAIT_TYPE ? DEFAULT_WAIT_TYPE : 'load'
     } else if (first === DEFAULT_WAIT_TYPE) {
       waitArgs.type = DEFAULT_WAIT_TYPE
+    } else if (suffixedDuration !== null) {
+      // `wait 3s` / `wait 500ms` 已显式带单位，不再有秒/毫秒歧义，不需要 bareDuration 提示。
+      waitArgs.type = 'time'
+      waitArgs.ms = suffixedDuration
     } else if (!isNaN(Number(first)) && positionals.length === 1) {
       waitArgs.type = 'time'
       waitArgs.ms = parseNumberArg(first, 'wait time', { min: 0, integer: true })

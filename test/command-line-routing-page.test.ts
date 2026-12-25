@@ -96,7 +96,7 @@ describe('cli command routing', () => {
     expect(payload.result.warnings?.[0]).toContain('wait time 99000')
   })
 
-  test('does not warn for a bare wait duration at or above the threshold', async () => {
+  test('warns for bare wait durations at or above 100 milliseconds too', async () => {
     for (const ms of ['100', '300']) {
       const result = await runCli(['wait', ms], {
         ok: true,
@@ -105,7 +105,14 @@ describe('cli command routing', () => {
 
       expect(result.exitCode).toBe(0)
       const payload = JSON.parse(result.stdout) as { result: { warnings?: string[] } }
-      expect(payload.result.warnings).toBeUndefined()
+      expect(payload.result.warnings?.length).toBe(1)
+      expect(payload.result.warnings?.[0]).toContain(
+        `wait ${ms} is in milliseconds (${ms}ms), not ${ms} seconds`,
+      )
+      expect(payload.result.warnings?.[0]).toContain(`wait time ${Number(ms) * 1000}`)
+      expect(payload.result.warnings?.[0]).toContain(
+        `or use an explicit unit suffix like "${ms}ms"`,
+      )
     }
   })
 

@@ -12,8 +12,10 @@ export interface CliFlags {
   server: string
   session: string
   workspace: string | null
-  /** 用户是否通过 --workspace 或 AUTOBROWSER_WORKSPACE 显式指定 workspace；默认 auto 不算 */
+  /** 用户是否通过 --workspace、--caller-id 或 AUTOBROWSER_WORKSPACE 显式指定 workspace；默认 auto 不算 */
   workspaceExplicitlySet: boolean
+  /** --caller-id <id>：按固定调用方 ID 派生 workspace（替代进程树推导，仅命令名前有效） */
+  callerId: string | null
   /** --no-workspace：退回无 workspace 的共享目标模式，优先级高于 AUTOBROWSER_WORKSPACE */
   noWorkspace: boolean
   /** workspace 模式下是否允许自动认领已有标签页；--no-auto-attach 关闭 */

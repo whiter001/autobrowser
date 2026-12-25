@@ -211,6 +211,7 @@ export function createTabsCommandHandler({
         let tabs = await workspaceManager.decorateTabs(
           await listTabs(),
           args.responseFormat === 'detailed',
+          workspace,
         )
         const filter = readStringArg(args, 'filter').toLowerCase()
         if (args.active === true) tabs = tabs.filter((tab) => tab.active)

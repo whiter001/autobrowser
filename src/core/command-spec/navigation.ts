@@ -61,8 +61,14 @@ export function validateNavigationArgs(
         const waitSelector = readStringField(normalizedArgs, 'selector', command, {
           required: false,
         })
-        if (waitFor !== undefined && waitFor !== 'url' && waitFor !== 'selector') {
-          throw createCommandArgsValidationError(command, 'waitFor must be url or selector')
+        const waitText = readStringField(normalizedArgs, 'text', command, { required: false })
+        if (
+          waitFor !== undefined &&
+          waitFor !== 'url' &&
+          waitFor !== 'selector' &&
+          waitFor !== 'text'
+        ) {
+          throw createCommandArgsValidationError(command, 'waitFor must be url, selector or text')
         }
         if (waitFor === 'url' && !waitUrl) {
           throw createCommandArgsValidationError(
@@ -76,6 +82,13 @@ export function validateNavigationArgs(
             command,
             'selector must be a non-empty string when waitFor is selector',
             { field: 'selector' },
+          )
+        }
+        if (waitFor === 'text' && !waitText) {
+          throw createCommandArgsValidationError(
+            command,
+            'text must be a non-empty string when waitFor is text',
+            { field: 'text' },
           )
         }
       }

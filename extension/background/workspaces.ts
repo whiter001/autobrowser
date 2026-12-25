@@ -804,19 +804,40 @@ export function createWorkspaceManager({
     return { tab: (attached.tab as Record<string, unknown>) || toWorkspaceTabSummary(state, tab) }
   }
 
-  async function decorateTabs(tabs: TabSummary[], detailed = false): Promise<TabSummary[]> {
+  async function decorateTabs(
+    tabs: TabSummary[],
+    detailed = false,
+    callerWorkspace?: string | null,
+  ): Promise<TabSummary[]> {
     await ensureLoaded()
     await pruneExpired()
     return tabs.map((tab) => {
       const attachment =
         typeof tab.id === 'number' ? state.workspaces.attachments.get(tab.id) : null
+      const attachable = !attachment && isAutoAttachableTab(tab)
+      // attachable 只表示“未归属、可自动认领的空闲候选”，不是“当前调用方能否使用”：
+      // 本 workspace 已拥有的标签 attachable 仍为 false，靠 ownedByYou:true 告知可直接带 --tab 使用。
+      const ownedByYou = Boolean(
+        attachment && callerWorkspace && attachment.workspaceId === callerWorkspace,
+      )
+      // 仅 attachable:false 的 tab 带 attachNote，让 "workspace 非空 = 被别的 workspace 占用" 一眼可见；
+      // 自有标签改带使用方式提示，attachable:true 时不输出，保持既有 concise 回执字段集合不变。
+      const attachNote = attachment
+        ? ownedByYou
+          ? `Owned by your current workspace (${attachment.workspaceId}); pass --tab <handle> on page commands directly or run tab attach to set it as default target. Other workspaces get TAB_BUSY.`
+          : `Attached to workspace ${attachment.workspaceId}; other workspaces cannot attach (TAB_BUSY). Use tab new or pick an attachable:true tab, or ask the owner to run workspace release.`
+        : !attachable
+          ? 'Not an auto-attachable page (restricted URL such as chrome://); use tab new with an http(s) URL.'
+          : undefined
       return {
         ...tab,
         workspace: attachment?.workspaceId ?? null,
         attachment: attachment?.mode ?? null,
         origin: attachment?.origin ?? null,
         keep: attachment?.keep ?? null,
-        attachable: !attachment && isAutoAttachableTab(tab),
+        attachable,
+        ...(ownedByYou ? { ownedByYou: true } : {}),
+        ...(attachNote !== undefined ? { attachNote } : {}),
         ...(detailed && attachment
           ? { lastActiveAt: attachment.lastActiveAt, leaseExpiresAt: attachment.leaseExpiresAt }
           : {}),

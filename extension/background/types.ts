@@ -388,6 +388,10 @@ export interface TabSummary {
   /** 交付/交接标记；finish 只关闭 origin=created 且没有标记的普通临时页 */
   keep?: 'deliverable' | 'handoff' | null
   attachable?: boolean
+  /** 仅 tab.list 传入调用方 workspace 且该 tab 已属于该 workspace 时输出 true */
+  ownedByYou?: boolean
+  /** attachable:false 时的人类可读原因；attachable:true 的 tab 不输出该字段。自有标签也会带，说明可直接使用的方式 */
+  attachNote?: string
   lastActiveAt?: string
   leaseExpiresAt?: string
 }

@@ -28,6 +28,7 @@ export const CLI_FLAG_SPECS: readonly CliFlagSpec[] = [
   { name: '--server', takesValue: true, onlyBeforeCommand: false },
   { name: '--session', takesValue: true, onlyBeforeCommand: true },
   { name: '--workspace', takesValue: true, onlyBeforeCommand: true },
+  { name: '--caller-id', takesValue: true, onlyBeforeCommand: true },
   { name: '--no-workspace', takesValue: false, onlyBeforeCommand: false },
   { name: '--no-auto-attach', takesValue: false, onlyBeforeCommand: false },
   { name: '--engine', takesValue: true, onlyBeforeCommand: true },

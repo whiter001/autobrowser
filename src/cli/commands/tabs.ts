@@ -353,9 +353,10 @@ interface GotoArgs {
   waitUntil?: string
   settleTimeoutMs?: number
   domQuietMs?: number
-  waitFor?: 'url' | 'selector'
+  waitFor?: 'url' | 'selector' | 'text'
   waitUrl?: string
   selector?: string
+  waitText?: string
 }
 
 function responseMeta(payload: CommandResponse): Record<string, unknown> | null {
@@ -403,6 +404,7 @@ async function refreshTabSummary(
 function buildWaitForArgs(options: GotoArgs): Record<string, unknown> {
   const args: Record<string, unknown> = { type: options.waitFor }
   if (options.waitFor === 'url') args.url = options.waitUrl
+  else if (options.waitFor === 'text') args.text = options.waitText
   else {
     args.selector = options.selector
     args.state = DEFAULT_WAIT_STATE
@@ -550,12 +552,13 @@ function parseGotoArgs(rest: string[], options: { label?: string } = {}): GotoAr
       if (parsed.waitFor !== undefined) throw new Error('duplicate goto option: --wait-for')
       const type = rest[index + 1]
       const waitValue = rest[index + 2]
-      if (type !== 'url' && type !== 'selector')
-        throw new Error('--wait-for must be url or selector')
+      if (type !== 'url' && type !== 'selector' && type !== 'text')
+        throw new Error('--wait-for must be url, selector or text')
       if (!waitValue || waitValue.startsWith('--'))
         throw new Error(`missing --wait-for ${type} value`)
       parsed.waitFor = type
       if (type === 'url') parsed.waitUrl = waitValue
+      else if (type === 'text') parsed.waitText = waitValue
       else parsed.selector = waitValue
       index += 2
       continue
@@ -667,6 +670,7 @@ async function handleOpenOrGoto(
   if (parsedArgs.waitFor !== undefined) {
     args.waitFor = parsedArgs.waitFor
     if (parsedArgs.waitFor === 'url') args.waitUrl = parsedArgs.waitUrl
+    else if (parsedArgs.waitFor === 'text') args.text = parsedArgs.waitText
     else args.selector = parsedArgs.selector
   }
 
@@ -685,7 +689,12 @@ async function handleOpenOrGoto(
   if (payload.ok && parsedArgs.waitFor) {
     const result = isRecord(payload.result) ? payload.result : {}
     const proof = isRecord(result.wait) ? result.wait : {}
-    const value = parsedArgs.waitFor === 'url' ? parsedArgs.waitUrl : parsedArgs.selector
+    const value =
+      parsedArgs.waitFor === 'url'
+        ? parsedArgs.waitUrl
+        : parsedArgs.waitFor === 'text'
+          ? parsedArgs.waitText
+          : parsedArgs.selector
     if (proof.completed !== true || proof.type !== parsedArgs.waitFor || proof.value !== value) {
       context.writeResult({
         ...payload,
@@ -693,7 +702,7 @@ async function handleOpenOrGoto(
         error: {
           code: 'WAIT_NOT_CONFIRMED',
           message:
-            'Extension did not confirm the requested navigation wait; update the extension and retry. Navigation may already have completed.',
+            'Extension did not confirm the requested navigation wait; the navigation itself may already have completed. Check the current page URL/snapshot before re-sending goto, and update the extension if this repeats.',
         },
       })
       return 1

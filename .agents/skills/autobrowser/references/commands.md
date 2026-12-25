@@ -11,9 +11,9 @@
 - `extension list` / `extension info [extension-id]`（不带 id 查 bridge 构建信息，带 id 查指定已安装扩展的管理信息）/ `extension reload` / `extension reconnect`
 - `extension reload <extension-id>` — 仅支持已启用的 development 未打包扩展：禁用→启用触发重读代码（等待完成，不重读 manifest 变更，期间短暂停用）；不带 id 重载 autobrowser 自身
 - `extension enable <extension-id>` / `extension disable <extension-id>` — 用 `extension list` 获取 id；浏览器可能显示原生确认 UI；不能禁用 autobrowser 自身
-- `open <url>` / `goto <url>` / `navigate <url>`（`navigate` 是 `goto` 的等价别名；均可加 `--wait-for url <pattern>|selector <css>`）
+- `open <url>` / `goto <url>` / `navigate <url>`（`navigate` 是 `goto` 的等价别名；均可加 `--wait-for url <pattern>|selector <css>|text <text>`；text 等待可见文本出现且不带 state；等待超时返回 WAIT_NOT_CONFIRMED，但导航可能已提交或未提交：先看 error.details.navigationCommitted / observedUrl / observedTitle 与页面，不要盲目重跑 open/goto/reload，可换 text 或 selector 条件）
 - `back` / `forward` / `reload [--wait-for url <pattern>|selector <sel>]`
-- `tab list` / `tab new <url> [--wait|--no-wait] [--wait-until <mode>] [--wait-for url <pattern>|selector <css>]` / `tab select <tN>` / `tab close [tN]` — `tab new` 默认不等导航完成；`--wait` 按默认 domquiet 等待新页导航（可配 `--timeout-ms`），`--no-wait` 跳过导航等待（即使同时给了 `--wait-until`），带 `--wait-for` 仍等待目标条件
+- `tab list` / `tab new <url> [--wait|--no-wait] [--wait-until <mode>] [--wait-for url <pattern>|selector <css>|text <text>]` / `tab select <tN>` / `tab close [tN]` — tab list 的 attachable 只表示“未归属、可自动认领的空闲标签”，attachable:false 项带 attachNote 说明原因（属于当前 workspace 时额外带 ownedByYou:true 并提示直接带 --tab 使用或 tab attach 设为默认目标；被其他 workspace 占用 TAB_BUSY；或受限 URL）；`tab new` 默认不等导航完成；`--wait` 按默认 domquiet 等待新页导航（可配 `--timeout-ms`），`--no-wait` 跳过导航等待（即使同时给了 `--wait-until`），带 `--wait-for` 仍等待目标条件；tab new 的 --wait-for text 由 CLI 建 tab 后本地发 wait（协议 tab.new 本身仍不接受 waitFor）
 - `tab attach <tN> [--readonly]` / `tab detach [tN]` — 在 workspace 里复用 / 解除已有页面归属
 - `tab mark <tN> deliverable|handoff` / `tab unmark <tN>` — 标记交付或交接页面（收尾时保留），只对本 workspace 的 owned 标签生效
 - `workspace current` / `workspace list` / `workspace release [workspace-id]` / `workspace groups [on|off|status]` / `workspace finish`
@@ -31,11 +31,11 @@
 - `locator` / `highlight`
 - `is`
 - `get`
-- `wait`
+- `wait` — 单位是毫秒（wait 3 = 3ms，不是 3 秒），裸数字对所有正时长都会在 result.warnings 提示；推荐 wait 3s（=3000ms）、wait 500ms、wait time 3000、wait time 1.5s（秒可小数）或 wait ms 500；条件等待用 wait <selector>、--fn、--text、--load networkidle
 - `snapshot` — `--target` 匹配多个元素时优先取第一个可见元素，没有可见匹配再回退第一个匹配（适合旧弹窗关闭过渡与新弹窗共存）
 - `read_page [--cursor <id>] [--max-chars <1..60000>] [--max-screens <1..60>] [--timeout-ms <100..120000>] [--output <path>]` — 滚动扫描 DOM 或解析 PDF 文本层并分片返回长正文。ok:true 不等于全文，只有 complete:true 才是扫到底，其余看 stopReason（maxScreens/endlessFeed/renderFrozen/stalled/budgetExhausted/documentChanged/captureLimit/noText）。--cursor 只回放捕获缓存、不重新扫描，不能与 --max-screens/--timeout-ms 同用，失效时报 STALE_READ_CURSOR；--output 把本次捕获的完整文本以 UTF-8 落盘、stdout 只回 path 与 bytes。PDF 额外返回 pdfStatus 与 pages/pagesRead；顶层原生 PDF 的视图器不可达时按原 URL 带登录态下载原始字节（上限 20MiB）并用内置 pdf.js 本地解析，字节不外传。
 - `screenshot [path] [--element <selector|@eN>] [--full]` — `--element` 会先把目标滚到视口中心并短暂等待懒加载图片 decode，不修改视口尺寸；超时后先用 `command status` 核验，不要重放
-- `eval` — 用 --arg <key=value>（可重复）或 --args-json '<json-object>'（二者互斥）向脚本注入局部变量 args；用 --offset/--limit 对字符串或数组结果分页，返回 { value, pagination }。目标停在 chrome-error:// 时返回 NAVIGATION_FAILED，不会执行脚本。
+- `eval` — 用 --arg <key=value>（可重复）或 --args-json '<json-object>'（二者互斥）向脚本注入局部变量 args；用 --offset/--limit 对字符串或数组结果分页，返回 { value, pagination }。--file 读脚本时可用 --file-mtime <iso8601|epoch毫秒>（允许 2ms 容差）或 --file-max-age-ms <正整数> 校验脚本新鲜度，不匹配在发送前报 SCRIPT_FILE_STALE（retryable:false），页面脚本不执行；对象结果 meta.scriptFile 回显 path/mtime/size/ageMs，--output 落盘遇到 JSON.stringify 的对象/数组字符串会解包并标 unwrappedJsonString:true，纯文本仍是 JSON 字符串，payload.ok 为 false 时不写文件。目标停在 chrome-error:// 时返回 NAVIGATION_FAILED，不会执行脚本。
 - `run <file.js>`
 - `recipe save <name> <spec.json> [--force]` / `recipe list` / `recipe show <name>` / `recipe run <name> [--arg key=value ...|--args-json <object>] [--timeout-ms <100..1800000>]` / `recipe verify <name> ...` — 命名配方：保存 → run 验证 → verify 固化 lastVerified；存在当前 session 的 homeDir/recipes 目录，同源复用页面、跨源才 goto，script 是受信任的 async function body（CLI only）
 - `cdp`
@@ -64,6 +64,8 @@
 
 - batch 的 `args` 键是**协议字段名**，与 CLI 选项名不总是同名：eval 用 `script`（CLI 是 `--expr`）、type 与 fill 用 `value`、get 用 `attr`、cdp 用 `method`、wait 用 `ms`/`type`/`selector`/`url`/`text`/`fn`；`run`（`source`）与 `download` **不能**作为 batch 步骤，必须单独调用。步骤超时多数命令用 `timeoutMs`，但 `wait` 的超时上限字段是 `timeout`（`ms` 是固定等待时长）。协议预校验会拒绝未知命令、拼错的 `action`/`type`/`subaction` 和未声明的多余字段（`INVALID_COMMAND_ARGS`），不要指望多余字段被静默忽略；`details.allowed` 列出该分支合法字段，`details.allowedValues` 列出合法 action 值，按这两个清单改写后重发即可，不要原样重试。协议 `tab.new` 只接受 `url` 等通用字段（预校验拒绝 `waitFor`/`timeoutMs` 等参数）；batch 中要开新页并等待导航或条件时，拆成 `tab.new`（可传 `url` 或 `about:blank`）与一个带 `waitUntil`/`waitFor`/`selector`（或 `waitUrl`）的 `goto` 步骤（`goto` 本身支持 `waitFor`）。队列上，batch 外层按其步骤实际目标归档：所有 tab 步骤落在同一目标 tab 时排在 `tab:<id>` 队列，与外部同 tab 命令串行；不同目标 tab 的 batch 互不串行；跨多个 tab、只含控制步骤或无法唯一确定目标（含 workspace 隐式目标）的 batch 走 `default` 队列。外层 batch 执行期间，每个占用 tab FIFO 的步骤仍按自己解析出的目标 tab 进入对应 `tab:<id>` FIFO，与外部同 tab 命令及排在前面的步骤串行（workspace 隐式目标按该 workspace 的目标 tab 入队）；与外层已持有同键的步骤原地执行，保持单目标 batch 的原子块。取消外层 batch 会联动取消仍在排队或运行中的子步骤。
 - `--file`、`--stdin`、`--base64` 互斥；未知选项、冲突模式和缺参会返回非零退出码，不要把帮助文本或退出码 0 当成命令已执行。
+- 全局 `--caller-id <id>` 只能放在命令名之前：按 ws_ + sha256("caller:<id>") 前 32 位 hex 派生稳定 workspace（与 AUTOBROWSER_CALLER_ID=<id> 一致，不查进程树）；优先级 --workspace > --caller-id > 非 off 的 AUTOBROWSER_WORKSPACE > 默认 auto；不能与 --workspace 或 --no-workspace 同用，重复/空值/缺值分别报 duplicate option: --caller-id / --caller-id must not be empty / missing value for --caller-id。
+- CLI 的 wait 支持单位后缀：wait 3s（=3000ms）、wait 500ms、wait time 1.5s、wait ms 500；裸数字 wait 3 仍是 3 毫秒，但对所有正时长都会在 result.warnings 提示。
 - 命令名写错时返回 `CLI_UNKNOWN_COMMAND` 并给出最接近的命令名（不再打印整页帮助），按 `details.candidates` 改写命令即可。
 - 最终标准命令响应为 `ok:false` 时进程退出码为 1，JSON `error` 仍保留；脚本可同时检查 return code 和 JSON。goto fallback 的最终成功结果、batch 的最终聚合响应决定退出状态，内部已恢复步骤不会误报。
 - 需要输入与选项同名的字面量时，在 `--` 后传值，例如 `type '#field' -- '--submit'`。

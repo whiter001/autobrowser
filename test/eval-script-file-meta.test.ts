@@ -228,26 +228,23 @@ describe('eval --file script file meta', () => {
     })
   })
 
-  test('ignores stat failures so a successful eval still returns its result', async () => {
+  test('fails before sending eval when the script file cannot be stat-ed', async () => {
     await withTempDir(async (dir) => {
+      const requests: RecordedRequest[] = []
       const written: CommandResultPayload[] = []
       const context = createEvalContext({
         file: path.join(dir, 'missing.js'),
         resolveEvalScript: async () => 'return 1',
         response: { ok: true, result: { value: 1, meta: { tabId: 2 } } },
+        requests,
         written,
       })
 
-      const code = await pageCommandRegistry.eval!([], context)
-
-      expect(code).toBe(0)
-      expect(written[0]).toMatchObject({
-        ok: true,
-        result: { value: 1, meta: { tabId: 2 } },
+      await expect(pageCommandRegistry.eval!([], context)).rejects.toMatchObject({
+        code: 'CLI_ERROR',
       })
-      expect(
-        ((written[0] as CommandResponse).result as { meta: Record<string, unknown> }).meta,
-      ).not.toHaveProperty('scriptFile')
+      expect(requests).toHaveLength(0)
+      expect(written).toHaveLength(0)
     })
   })
 })

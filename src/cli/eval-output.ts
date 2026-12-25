@@ -16,17 +16,34 @@ export function resolveEvalOutputPath(output: string): string {
 export async function writeEvalResultToFile(
   payload: CommandResponse,
   outputPath: string,
+  extraMeta?: Record<string, unknown>,
 ): Promise<CommandResponse> {
   if (payload.ok === false) {
     return payload
   }
 
-  const content = `${JSON.stringify(payload.result ?? null, null, 2)}\n`
+  // 脚本常用 `return JSON.stringify(...)` 返回结果，直接落盘会得到带引号转义的字符串字面量，
+  // 调用方还得再 JSON.parse 一次。能解析成对象/数组的字符串先解包再写盘，避免双重编码；
+  // 纯文本与原始标量（数字/字符串/null）仍按字符串落盘，保证输出文件始终是合法 JSON。
+  let stored: unknown = payload.result ?? null
+  let unwrappedJsonString = false
+  if (typeof payload.result === 'string') {
+    const parsed = tryParseJson(payload.result)
+    if (isRecord(parsed) || Array.isArray(parsed)) {
+      stored = parsed
+      unwrappedJsonString = true
+    }
+  }
+
+  const content = `${JSON.stringify(stored, null, 2)}\n`
   await writeFile(outputPath, content, 'utf8')
 
   // 扩展会把命令级 meta（目标标签页、对话框/仿真状态等）挂在对象结果里；
   // 正文被移到文件后，这些执行上下文仍要留在返回值上。
-  const meta = isRecord(payload.result) ? payload.result.meta : undefined
+  // 字符串/标量结果挂不上对象 meta（scriptFile 也由调用方从 extraMeta 传入），这里合并进摘要 meta。
+  const resultMeta =
+    isRecord(payload.result) && isRecord(payload.result.meta) ? payload.result.meta : {}
+  const mergedMeta = { ...resultMeta, ...extraMeta }
 
   return {
     ...payload,
@@ -34,7 +51,16 @@ export async function writeEvalResultToFile(
       path: outputPath,
       format: 'json',
       bytes: Buffer.byteLength(content, 'utf8'),
-      ...(meta !== undefined ? { meta } : {}),
+      ...(unwrappedJsonString ? { unwrappedJsonString: true } : {}),
+      ...(Object.keys(mergedMeta).length > 0 ? { meta: mergedMeta } : {}),
     },
+  }
+}
+
+function tryParseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return undefined
   }
 }

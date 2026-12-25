@@ -138,6 +138,8 @@ export function presentCommandResult(
           'origin',
           'keep',
           'attachable',
+          'ownedByYou',
+          'attachNote',
         ])
         if (!isRecord(tab) || !isRecord(summary)) return summary
         return {

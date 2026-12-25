@@ -39,6 +39,7 @@ export function parseCli(argv: string[]): ParsedCli {
     session: '',
     workspace: null,
     workspaceExplicitlySet: false,
+    callerId: null,
     noWorkspace: false,
     autoAttach: true,
     engine: 'chromium',
@@ -140,6 +141,21 @@ export function parseCli(argv: string[]): ParsedCli {
 
     if (value === '--workspace' && args.length === 0) {
       flags.workspace = readFlagValue(argv, index, value)
+      index += 1
+      continue
+    }
+
+    if (value === '--caller-id' && args.length === 0) {
+      // 多 agent 场景下重复指定调用方身份多半是脚本拼装出错，静默覆盖会悄悄抢错 workspace，
+      // 因此直接报错而不是像 --workspace 那样后写覆盖前写。
+      if (flags.callerId !== null) {
+        throw new Error('duplicate option: --caller-id')
+      }
+      const callerId = readFlagValue(argv, index, value).trim()
+      if (!callerId) {
+        throw new Error('--caller-id must not be empty')
+      }
+      flags.callerId = callerId
       index += 1
       continue
     }

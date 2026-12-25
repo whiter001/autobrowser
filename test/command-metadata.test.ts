@@ -58,6 +58,7 @@ const EXPECTED_FLAG_SPECS = [
   { name: '--server', takesValue: true, onlyBeforeCommand: false },
   { name: '--session', takesValue: true, onlyBeforeCommand: true },
   { name: '--workspace', takesValue: true, onlyBeforeCommand: true },
+  { name: '--caller-id', takesValue: true, onlyBeforeCommand: true },
   { name: '--no-workspace', takesValue: false, onlyBeforeCommand: false },
   { name: '--no-auto-attach', takesValue: false, onlyBeforeCommand: false },
   { name: '--engine', takesValue: true, onlyBeforeCommand: true },
@@ -84,6 +85,7 @@ const EXPECTED_SUPPORTED_GLOBAL_FLAGS = [
   '--server',
   '--session',
   '--workspace',
+  '--caller-id',
   '--no-workspace',
   '--no-auto-attach',
   '--engine',
@@ -96,7 +98,7 @@ const EXPECTED_SUPPORTED_GLOBAL_FLAGS = [
   '--browser-arg',
 ]
 
-// 根帮助的 21 行文案与顺序；刻意不含 --print-token 与 --workspace（后者在命令说明里出现）。
+// 根帮助的 22 行文案与顺序；刻意不含 --print-token 与 --workspace（后者在命令说明里出现）。
 const EXPECTED_ROOT_HELP_FLAGS = [
   '--json        输出 JSON（默认）',
   '--raw         输出原始文本',
@@ -104,6 +106,7 @@ const EXPECTED_ROOT_HELP_FLAGS = [
   '--response-format <concise|detailed>  响应详细级别（默认 concise）',
   '--server URL  目标服务的基础地址，默认 http://127.0.0.1:57979',
   '--session <name>  选择命名会话（放在命令之前）',
+  '--caller-id <id>  按固定调用方 ID 派生 workspace（放在命令之前）',
   '--engine <chromium|firefox|webkit>  使用 Chromium 扩展或 Firefox/WebKit WebDriver（放在命令之前）',
   '--webdriver-url <url>  覆盖 geckodriver/safaridriver 地址（放在命令之前）',
   '--relay-port <port> relay 服务端口',
@@ -121,13 +124,14 @@ const EXPECTED_ROOT_HELP_FLAGS = [
   '--no-auto-attach 禁用工作区自动占用标签页',
 ]
 
-// HELP_ROOT.options 的 19 行文案与顺序；刻意不含 --raw/--brief/--print-token/--auto-connect。
+// HELP_ROOT.options 的 20 行文案与顺序；刻意不含 --raw/--brief/--print-token/--auto-connect。
 const EXPECTED_HELP_ROOT_OPTIONS = [
   '--json',
   '--response-format <concise|detailed>  响应详细级别（默认 concise）',
   '--server <url>',
   '--session <name>  选择命名会话（放在命令之前）',
   '--workspace <id|auto>  在共享浏览器中隔离调用方目标（默认 auto，放在命令之前）',
+  '--caller-id <id>  按固定调用方 ID 派生 workspace（放在命令之前）',
   '--no-workspace  关闭工作区隔离，使用共享浏览器目标',
   '--no-auto-attach  必须显式指定标签页目标，不自动占用空闲标签页',
   '--engine <chromium|firefox|webkit>  使用扩展或 WebDriver（放在命令之前）',
@@ -152,6 +156,7 @@ const FLAG_SAMPLE_VALUES: Record<string, string> = {
   '--server': 'http://127.0.0.1:57979',
   '--session': 'named',
   '--workspace': 'ws1',
+  '--caller-id': 'my-caller-1',
   '--engine': 'chromium',
   '--webdriver-url': 'http://127.0.0.1:4444',
   '--relay-port': '58000',
@@ -205,7 +210,7 @@ describe('CLI global flag declaration', () => {
 })
 
 describe('global flag surfaces keep intentional differences', () => {
-  test('根帮助全局选项的 21 行文案与顺序保持逐字一致', () => {
+  test('根帮助全局选项的 22 行文案与顺序保持逐字一致', () => {
     expect([...ROOT_HELP_FLAGS]).toEqual(EXPECTED_ROOT_HELP_FLAGS)
 
     const rendered = EXPECTED_ROOT_HELP_FLAGS.map((line) => `  ${line}`).join('\n')
@@ -220,7 +225,7 @@ describe('global flag surfaces keep intentional differences', () => {
     ).toBe(false)
   })
 
-  test('HELP_ROOT.options 的 19 行文案与顺序保持逐字一致，且保持与根帮助的刻意差异', () => {
+  test('HELP_ROOT.options 的 20 行文案与顺序保持逐字一致，且保持与根帮助的刻意差异', () => {
     expect([...(HELP_ROOT.options ?? [])]).toEqual(EXPECTED_HELP_ROOT_OPTIONS)
     expect([...HELP_ROOT_OPTIONS]).toEqual(EXPECTED_HELP_ROOT_OPTIONS)
 

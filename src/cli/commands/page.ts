@@ -1,7 +1,9 @@
+import type { Stats } from 'node:fs'
 import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { isRecord } from '../client.js'
+import { createToolError } from '../../core/tool-error.js'
 import { stripBom } from '../../core/text.js'
 import { DEFAULT_WAIT_STATE } from '../../core/wait.js'
 import {
@@ -25,7 +27,7 @@ import {
   parseWaitArgs,
   isValidWaitUntil,
 } from '../parse.js'
-import { CliUsageError } from '../cli-error.js'
+import { CLI_ERROR_CODES, CliUsageError } from '../cli-error.js'
 import { buildSnapshotJsonl } from '../snapshot-export.js'
 import { buildSnapshotFieldJsonl, type SnapshotFieldSelection } from '../snapshot-structure.js'
 import { resolveEvalOutputPath, writeEvalResultToFile } from '../eval-output.js'
@@ -240,6 +242,10 @@ function extractEvalOptions(rest: string[]): {
   evalArgs?: Record<string, unknown> | undefined
   offset?: number | undefined
   limit?: number | undefined
+  /** 期望的脚本文件 mtime（epoch 毫秒），用于防 `--file` 静默执行被外部工具拒绝写入的旧脚本 */
+  fileMtimeMs?: number | undefined
+  /** 脚本文件 mtime 距当前时间的最大允许年龄（毫秒） */
+  fileMaxAgeMs?: number | undefined
 } {
   const scriptRest: string[] = []
   let timeoutMs: number | undefined
@@ -250,6 +256,22 @@ function extractEvalOptions(rest: string[]): {
   let argsJsonUsed = false
   let offset: number | undefined
   let limit: number | undefined
+  let fileMtimeMs: number | undefined
+  let fileMaxAgeMs: number | undefined
+
+  // 接受 epoch 毫秒数字或 ISO 8601 字符串；Date.parse 会把纯数字当成年份解析，所以数字必须先单独识别。
+  const parseFileMtime = (raw: string): number => {
+    const trimmed = raw.trim()
+    if (/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) {
+      const numeric = Number(trimmed)
+      if (Number.isFinite(numeric)) return numeric
+    }
+    const parsed = Date.parse(trimmed)
+    if (!Number.isNaN(parsed)) return parsed
+    throw new Error(
+      `invalid --file-mtime value: ${JSON.stringify(raw)} (expected ISO 8601 time or epoch milliseconds)`,
+    )
+  }
 
   const setEvalArg = (key: string, value: unknown) => {
     if (!key) {
@@ -361,6 +383,30 @@ function extractEvalOptions(rest: string[]): {
       index += 1
       continue
     }
+    if (value === '--file-mtime') {
+      if (fileMtimeMs !== undefined) {
+        throw new Error('duplicate option: --file-mtime')
+      }
+      const raw = rest[index + 1]
+      if (raw === undefined || !raw.trim()) {
+        throw new Error('missing value for --file-mtime')
+      }
+      fileMtimeMs = parseFileMtime(raw)
+      index += 1
+      continue
+    }
+    if (value === '--file-max-age-ms') {
+      if (fileMaxAgeMs !== undefined) {
+        throw new Error('duplicate option: --file-max-age-ms')
+      }
+      const raw = rest[index + 1]
+      if (raw === undefined || !raw.trim()) {
+        throw new Error('missing value for --file-max-age-ms')
+      }
+      fileMaxAgeMs = parseNumberArg(raw, 'file max age ms', { min: 1, integer: true })
+      index += 1
+      continue
+    }
     if (value === '--expr') {
       const script = rest[index + 1]
       if (script === undefined) {
@@ -373,7 +419,18 @@ function extractEvalOptions(rest: string[]): {
     scriptRest.push(value)
   }
 
-  return { scriptRest, timeoutMs, element, maxResultBytes, outputPath, evalArgs, offset, limit }
+  return {
+    scriptRest,
+    timeoutMs,
+    element,
+    maxResultBytes,
+    outputPath,
+    evalArgs,
+    offset,
+    limit,
+    fileMtimeMs,
+    fileMaxAgeMs,
+  }
 }
 
 async function handleEval(rest: string[], context: CommandContext): Promise<number | void> {
@@ -381,23 +438,96 @@ async function handleEval(rest: string[], context: CommandContext): Promise<numb
     return 0
   }
 
-  const { scriptRest, timeoutMs, element, maxResultBytes, outputPath, evalArgs, offset, limit } =
-    parseOrThrow(() => extractEvalOptions(rest))
+  const {
+    scriptRest,
+    timeoutMs,
+    element,
+    maxResultBytes,
+    outputPath,
+    evalArgs,
+    offset,
+    limit,
+    fileMtimeMs,
+    fileMaxAgeMs,
+  } = parseOrThrow(() => extractEvalOptions(rest))
+  const fileFlag = context.flags.file
+  const fileFlagPath = typeof fileFlag === 'string' && fileFlag.length > 0 ? fileFlag : null
+  const freshnessCheckRequested = fileMtimeMs !== undefined || fileMaxAgeMs !== undefined
+  if (freshnessCheckRequested && fileFlagPath === null) {
+    throw new CliUsageError(
+      fileMtimeMs !== undefined
+        ? '--file-mtime requires --file'
+        : '--file-max-age-ms requires --file',
+    )
+  }
+
   const script = await context.resolveEvalScript(scriptRest)
   // `eval --file` 读到的文件可能不是用户刚写入的版本（写盘被拒绝时会静默跑旧文件）。
-  // 贴近读取时机记录路径、mtime 与字节数回显到 result.meta，方便核对实际执行的脚本。
-  let scriptFile: { path: string; mtime: string; size: number } | null = null
-  const fileFlag = context.flags.file
-  if (typeof fileFlag === 'string' && fileFlag.length > 0) {
+  // 贴近读取时机记录路径、mtime、字节数与文件年龄回显到 result.meta，方便核对实际执行的脚本；
+  // stat 失败或显式给出的 --file-mtime/--file-max-age-ms 不匹配时，直接拒绝发送 eval 请求。
+  let scriptFile: { path: string; mtime: string; size: number; ageMs: number } | null = null
+  if (fileFlagPath !== null) {
+    let fileStat: Stats | null = null
     try {
-      const fileStat = await stat(fileFlag)
+      fileStat = await stat(fileFlagPath)
+    } catch (error) {
+      // stat 失败就拿不到实际执行的脚本版本，无法核对/回显，直接拒绝发送 eval。
+      throw new CliUsageError(
+        `failed to stat eval script file ${fileFlagPath}: ${error instanceof Error ? error.message : String(error)}`,
+        {
+          code: CLI_ERROR_CODES.FAILED,
+          details: { path: path.resolve(fileFlagPath) },
+        },
+      )
+    }
+
+    if (fileStat !== null) {
+      const nowMs = Date.now()
+      const actualAgeMs = Math.max(0, Math.round(nowMs - fileStat.mtimeMs))
       scriptFile = {
-        path: path.resolve(fileFlag),
+        path: path.resolve(fileFlagPath),
         mtime: fileStat.mtime.toISOString(),
         size: fileStat.size,
+        ageMs: actualAgeMs,
       }
-    } catch {
-      // stat 失败不影响已经读取并执行的脚本，只是不回显文件信息。
+
+      const staleAction =
+        'Verify the script file was actually written to disk (some tools reject writes and leave the old version), then rerun eval with an updated --file-mtime or --file-max-age-ms expectation.'
+      // 2ms 容差：文件系统时间戳精度与 Date/ISO 序列化往返可能带来微小误差。
+      if (fileMtimeMs !== undefined && Math.abs(fileStat.mtimeMs - fileMtimeMs) > 2) {
+        const expectedMtime = new Date(fileMtimeMs).toISOString()
+        const actualMtime = fileStat.mtime.toISOString()
+        throw createToolError(
+          'SCRIPT_FILE_STALE',
+          `eval script file mtime does not match --file-mtime: expected ${expectedMtime}, actual ${actualMtime}`,
+          {
+            details: {
+              path: path.resolve(fileFlagPath),
+              expectedMtime,
+              actualMtime,
+              actualSize: fileStat.size,
+            },
+            suggestedAction: staleAction,
+          },
+        )
+      }
+
+      if (fileMaxAgeMs !== undefined && nowMs - fileStat.mtimeMs > fileMaxAgeMs) {
+        const actualMtime = fileStat.mtime.toISOString()
+        throw createToolError(
+          'SCRIPT_FILE_STALE',
+          `eval script file is older than --file-max-age-ms: age ${actualAgeMs}ms exceeds ${fileMaxAgeMs}ms`,
+          {
+            details: {
+              path: path.resolve(fileFlagPath),
+              maxAgeMs: fileMaxAgeMs,
+              actualAgeMs,
+              actualMtime,
+            },
+            suggestedAction: staleAction,
+          },
+        )
+      }
     }
   }
   const args: Record<string, unknown> = { script }
@@ -433,7 +563,13 @@ async function handleEval(rest: string[], context: CommandContext): Promise<numb
     return 0
   }
 
-  context.writeResult(await writeEvalResultToFile(payload, resolvedOutputPath))
+  context.writeResult(
+    await writeEvalResultToFile(
+      payload,
+      resolvedOutputPath,
+      scriptFile ? { scriptFile } : undefined,
+    ),
+  )
   return 0
 }
 
@@ -1074,7 +1210,7 @@ async function handleWait(rest: string[], context: CommandContext): Promise<numb
   const payload = await context.requestCommand(context.flags.server, 'wait', protocolArgs)
   const ms = waitArgs.ms
   // 裸数字的时长几乎总被当成秒；提示不改变语义与退出码，只在结果里补一条说明。
-  const shouldWarn = payload.ok && bareDuration && typeof ms === 'number' && ms > 0 && ms < 100
+  const shouldWarn = payload.ok && bareDuration && typeof ms === 'number' && ms > 0
   const result = payload.result
   if (shouldWarn && isRecord(result) && !Array.isArray(result)) {
     const existing = Array.isArray(result.warnings) ? (result.warnings as string[]) : []
@@ -1085,7 +1221,7 @@ async function handleWait(rest: string[], context: CommandContext): Promise<numb
         ...result,
         warnings: [
           ...existing,
-          `wait ${ms} is in milliseconds (${ms}ms), not ${ms} ${seconds}; to wait ${ms} ${seconds} use "wait time ${ms * 1000}".`,
+          `wait ${ms} is in milliseconds (${ms}ms), not ${ms} ${seconds}; to wait ${ms} ${seconds} use "wait time ${ms * 1000}", or use an explicit unit suffix like "${ms}ms".`,
         ],
       },
     })

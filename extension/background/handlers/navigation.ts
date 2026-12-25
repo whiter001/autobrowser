@@ -33,7 +33,7 @@ export function createNavigationCommandHandlers({
   wait,
 }: NavigationCommandDependencies) {
   async function handleNavigate(scope: CommandRunScope, context?: CommandExecutionContext) {
-    const { args, tabId, url, frameSelector } = scope
+    const { command, args, tabId, url, frameSelector } = scope
     const navigationResult = await pageInput.navigateTo(tabId, url, {
       timeoutMs: readNumberArg(args, 'timeoutMs', NAVIGATION_DEFAULT_TIMEOUT_MS),
       wait: readBooleanArg(args, 'wait', true),
@@ -44,14 +44,22 @@ export function createNavigationCommandHandlers({
     })
     const waitFor = readOptionalStringArg(args, 'waitFor')
     if (!waitFor) return navigationResult
-    const value = readStringArg(args, waitFor === 'url' ? 'waitUrl' : 'selector')
+    const value = readStringArg(
+      args,
+      waitFor === 'url' ? 'waitUrl' : waitFor === 'text' ? 'text' : 'selector',
+    )
+    const timeout = readNumberArg(args, 'timeoutMs', DEFAULT_WAIT_TIMEOUT_MS)
     try {
       const waited = await wait(
         tabId,
         {
           type: waitFor,
-          timeout: readNumberArg(args, 'timeoutMs', DEFAULT_WAIT_TIMEOUT_MS),
-          ...(waitFor === 'url' ? { url: value } : { selector: value, state: DEFAULT_WAIT_STATE }),
+          timeout,
+          ...(waitFor === 'url'
+            ? { url: value }
+            : waitFor === 'text'
+              ? { text: value }
+              : { selector: value, state: DEFAULT_WAIT_STATE }),
         },
         frameSelector,
         context,
@@ -65,12 +73,65 @@ export function createNavigationCommandHandlers({
         error instanceof Error
           ? (error as ErrorWithCode)
           : (new Error(String(error)) as ErrorWithCode)
+      const existingDetails = isRecord(failure.details) ? failure.details : {}
+      const waitResult = { type: waitFor, value, completed: false }
+      if (failure.code !== 'WAIT_NOT_CONFIRMED') {
+        failure.details = {
+          ...existingDetails,
+          result: {
+            ...(navigationResult as Record<string, unknown>),
+            navigationResult,
+            wait: waitResult,
+          },
+        }
+        throw failure
+      }
+      // 等待条件超时 ≠ 导航失败：导航已经跑过，agent 最需要知道的是"页面已返回，别盲目 reload"。
+      // 这里按 navigateTo 的真实字段如实反映提交/完成状态，而不是一律写成已提交。
+      const outcome =
+        typeof navigationResult.outcome === 'string' ? navigationResult.outcome : undefined
+      const navigationCommitted =
+        navigationResult.committed === true ||
+        (navigationResult.committed === undefined && outcome === 'completed')
+      const observedUrl =
+        typeof navigationResult.observedUrl === 'string' ? navigationResult.observedUrl : undefined
+      const observedTitle =
+        typeof navigationResult.observedTitle === 'string'
+          ? navigationResult.observedTitle
+          : undefined
+      const timeoutMs =
+        typeof existingDetails.timeoutMs === 'number' ? existingDetails.timeoutMs : timeout
+      const originalMessage = failure.message
+      const navigationState = navigationCommitted
+        ? 'the navigation committed and the page returned'
+        : 'the navigation was dispatched but has not committed yet'
+      const alternative =
+        waitFor === 'selector'
+          ? `try --wait-for text "<visible text>" or find text <text> instead`
+          : waitFor === 'text'
+            ? `try --wait-for selector "<css>" or find text <text> instead`
+            : `check the actual URL and try --wait-for text "<visible text>" instead`
+      failure.message =
+        `${command}: ${navigationState}, but --wait-for ${waitFor} "${value}" was not satisfied within ${timeoutMs}ms ` +
+        `(${originalMessage}); do not re-run goto/reload blindly — inspect the page URL/snapshot first, then ${alternative}.`
+      failure.suggestedAction =
+        `The page may already be loaded: check error.details.observedUrl/observedTitle (or run 'get url' and 'snapshot') ` +
+        `before re-running ${command}${observedUrl ? ` (observed ${observedUrl})` : ''}${observedTitle ? `, title "${observedTitle}"` : ''}; ` +
+        `if it is on the target page, wait for a different condition instead (${alternative}) or raise --timeout-ms only if the content is genuinely slow.`
       failure.details = {
-        ...(isRecord(failure.details) ? failure.details : {}),
+        ...existingDetails,
+        navigationCommitted,
+        ...(outcome !== undefined
+          ? { navigationOutcome: outcome, navigationCompleted: outcome === 'completed' }
+          : {}),
+        ...(observedUrl !== undefined ? { observedUrl } : {}),
+        ...(observedTitle !== undefined ? { observedTitle } : {}),
+        waitType: waitFor,
+        waitValue: value,
         result: {
           ...(navigationResult as Record<string, unknown>),
           navigationResult,
-          wait: { type: waitFor, value, completed: false },
+          wait: waitResult,
         },
       }
       throw failure
