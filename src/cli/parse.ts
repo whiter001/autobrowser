@@ -2,6 +2,7 @@ import { parseSearchQueryRegex } from '../core/search.js'
 import { stripBom } from '../core/text.js'
 import { DEFAULT_HAR_MAX_BODY_BYTES, DEFAULT_HAR_MAX_REQUESTS } from '../core/har.js'
 import { AGENT_SNAPSHOT_MAX_ELEMENTS } from '../core/snapshot.js'
+import { FIND_MAX_TIMEOUT_MS } from '../core/timeouts.js'
 import {
   DEFAULT_WAIT_STATE,
   DEFAULT_WAIT_TIMEOUT_MS,
@@ -71,6 +72,8 @@ interface FindArgs {
   candidates?: number
   /** 从外到内逐层收窄的容器（CSS 或 @eN），最多 6 层，每层必须唯一 */
   within?: string[]
+  /** 未命中/尚未可见时的自动重查总窗口（毫秒）；0 表示单次即时查询 */
+  timeoutMs?: number
   action?: string
   value?: string
 }
@@ -954,6 +957,25 @@ export function parseFindArgs(rest: string[]): FindArgs {
 
   for (let index = 2; index < rest.length; index += 1) {
     const value = rest[index]!
+
+    const timeoutOption = parseTimeoutOption(rest, index, {
+      current: findArgs.timeoutMs,
+      max: FIND_MAX_TIMEOUT_MS,
+      parseValue: (raw) =>
+        parseNumberArg(raw, 'timeout ms', {
+          min: 0,
+          max: FIND_MAX_TIMEOUT_MS,
+          integer: true,
+        }),
+    })
+    if (timeoutOption.kind === 'duplicate') {
+      throw new Error('duplicate find timeout option: --timeout-ms/--timeout')
+    }
+    if (timeoutOption.kind === 'value') {
+      findArgs.timeoutMs = timeoutOption.timeoutMs
+      index = timeoutOption.nextIndex
+      continue
+    }
 
     if (value === '--name') {
       const rawName = rest[index + 1]

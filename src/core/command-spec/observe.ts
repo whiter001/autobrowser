@@ -24,6 +24,7 @@ import {
   READ_PAGE_MIN_TIMEOUT_MS,
 } from '../read-page.js'
 import { FIND_STRATEGIES } from '../commands/schema.js'
+import { FIND_MAX_TIMEOUT_MS } from '../timeouts.js'
 
 const OBSERVE_COMMANDS: ReadonlySet<string> = new Set([
   'is',
@@ -100,6 +101,15 @@ export function validateObserveArgs(
 
       // within 与 position/candidates 可共存：前者收窄搜索根，后者决定层内选哪个目标
       readWithinField(normalizedArgs, command)
+
+      const timeoutMs = readOptionalNonNegativeIntegerField(normalizedArgs, 'timeoutMs', command)
+      if (timeoutMs !== undefined && timeoutMs > FIND_MAX_TIMEOUT_MS) {
+        throw createCommandArgsValidationError(
+          command,
+          'timeoutMs must be at most ' + FIND_MAX_TIMEOUT_MS,
+          { field: 'timeoutMs', value: timeoutMs, maxTimeoutMs: FIND_MAX_TIMEOUT_MS },
+        )
+      }
 
       const action = readStringField(normalizedArgs, 'action', command, { required: false })
       if (action === undefined) {

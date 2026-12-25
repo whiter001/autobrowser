@@ -135,9 +135,16 @@ ${getPageRoleNameHelperSource()}
           for (let index = 0; index < withinSelectors.length; index += 1) {
             const layer = index + 1;
             const selector = withinSelectors[index];
-            const matches = root
+            let matches = root
               ? deepQuerySelectorAll(root, selector)
               : deepQuerySelectorAll(document, selector);
+            // 关闭过渡中的旧弹窗与新弹窗共存时同层会命中多个容器；优先收窄到唯一可见容器
+            if (matches.length > 1) {
+              const visibleMatches = matches.filter((node) => isPageContextVisible(node));
+              if (visibleMatches.length > 0 && visibleMatches.length < matches.length) {
+                matches = visibleMatches;
+              }
+            }
             if (matches.length === 1) {
               root = matches[0];
               continue;

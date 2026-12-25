@@ -24,7 +24,7 @@
 - `window new`
 - `frame <@fN|selector|top>` — 选择持续有效，直到下一次 `frame` 或页面导航/重载；`snapshot`/`find` 返回的元素 ref 会记录来源 frame，后续省略 `--frame` 的操作按来源路由，显式 `--frame` 仍优先。跨 iframe 连续操作建议显式 `--frame top` / `--frame <selector>` 或重新 `snapshot`。
 - `click` / `dblclick` / `fill` / `find` / `type` / `press` / `keyboard` / `hover` / `focus` / `select` / `check` / `uncheck` / `scroll` / `scrollintoview` / `drag` / `drop` / `upload`
-- `find <strategy> <query> [action] [value] [--within <css|@eN>]...` — --within 可重复、最多 6 层，从外到内嵌套容器（CSS 或 @eN），每层必须在上一层内唯一；0 命中 WITHIN_SCOPE_NOT_FOUND、多命中 WITHIN_SCOPE_AMBIGUOUS、目标只在容器外 WITHIN_SCOPE_ESCAPE，details.layer/selector/candidates 指明要收窄的层。batch 用 within: string|string[]。只保证容器内的语义定位，不保证业务提交成功
+- `find <strategy> <query> [action] [value] [--within <css|@eN>]... [--timeout <ms>]` — --within 可重复、最多 6 层，从外到内嵌套容器（CSS 或 @eN），每层必须在上一层内唯一，同层多命中时优先唯一可见容器；0 命中 WITHIN_SCOPE_NOT_FOUND、多命中 WITHIN_SCOPE_AMBIGUOUS、目标只在容器外 WITHIN_SCOPE_ESCAPE，details.layer/selector/candidates 指明要收窄的层。--timeout 默认 2000ms 内对未命中/尚未可见元素自动重查，命中立即返回，0 为单次查询。batch 用 within: string|string[]。只保证容器内的语义定位，不保证业务提交成功
 - `click [--verify-delivery|--timeout-ms <ms>]` — 先等可见/启用/视口内/未遮挡/几何稳定的 ready，再装捕获探针确认 trusted pointerdown/mousedown 落在目标上；成功多出 delivery:{status:"delivered",trusted:true,events:[...]}，失败为 CLICK_NOT_READY / CLICK_NOT_DELIVERED / CLICK_DELIVERY_UNKNOWN（details.delivery 带证据）。--timeout-ms 调整总预算（默认 30000，上限 1800000），ready 阶段取它与 15000ms 较小值。只证明输入送达，不证明业务提交成功；验证路径不做 DOM 回退，默认关闭时 click 行为不变
 - `press <key>` 只接受一个键名（例如 Enter），不接受 selector 位置参数；先 `click` / `focus <selector>` 聚焦目标，否则按键发给当前焦点元素
 - `mousemove` / `mousedown` / `mouseup` / `mousewheel`
@@ -32,7 +32,7 @@
 - `is`
 - `get`
 - `wait`
-- `snapshot`
+- `snapshot` — `--target` 匹配多个元素时优先取第一个可见元素，没有可见匹配再回退第一个匹配（适合旧弹窗关闭过渡与新弹窗共存）
 - `read_page [--cursor <id>] [--max-chars <1..60000>] [--max-screens <1..60>] [--timeout-ms <100..120000>] [--output <path>]` — 滚动扫描 DOM 或解析 PDF 文本层并分片返回长正文。ok:true 不等于全文，只有 complete:true 才是扫到底，其余看 stopReason（maxScreens/endlessFeed/renderFrozen/stalled/budgetExhausted/documentChanged/captureLimit/noText）。--cursor 只回放捕获缓存、不重新扫描，不能与 --max-screens/--timeout-ms 同用，失效时报 STALE_READ_CURSOR；--output 把本次捕获的完整文本以 UTF-8 落盘、stdout 只回 path 与 bytes。PDF 额外返回 pdfStatus 与 pages/pagesRead；顶层原生 PDF 的视图器不可达时按原 URL 带登录态下载原始字节（上限 20MiB）并用内置 pdf.js 本地解析，字节不外传。
 - `screenshot [path] [--element <selector|@eN>] [--full]` — `--element` 会先把目标滚到视口中心并短暂等待懒加载图片 decode，不修改视口尺寸；超时后先用 `command status` 核验，不要重放
 - `eval` — 用 --arg <key=value>（可重复）或 --args-json '<json-object>'（二者互斥）向脚本注入局部变量 args；用 --offset/--limit 对字符串或数组结果分页，返回 { value, pagination }。目标停在 chrome-error:// 时返回 NAVIGATION_FAILED，不会执行脚本。

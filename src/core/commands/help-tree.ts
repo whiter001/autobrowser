@@ -534,14 +534,15 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
   ],
   find: [
     '按 role、文本、label 或其他属性查找元素，并可选择对其执行操作。',
-    'autobrowser find <role|text|label|placeholder|alt|title|test-id|exact-name> <query> [locate|click|fill|type|hover|focus|check|uncheck|text] [value] [--within <css|@eN>]...',
+    'autobrowser find <role|text|label|placeholder|alt|title|test-id|exact-name> <query> [locate|click|fill|type|hover|focus|check|uncheck|text] [value] [--within <css|@eN>]... [--timeout <ms>]',
     [
       '--name <name>  默认按可访问名称的子串匹配',
       '--exact  要求精确匹配（exact-name 策略始终精确匹配）',
       '文本/name 匹配会忽略 CJK 之间的空格：find text 新增 可命中文本为“新 增”的 antd 按钮（英文词间空格不受影响，返回的 text/name 仍保留原始空格）。按钮可访问名优先取可见文本，带长描述 title 属性时 --name 按可见文本匹配即可。',
       '--position <first|last|nth=N>  显式选择匹配项，写操作同样适用',
       '--candidates <n>  先用 locate 查看排序后的候选，再选择目标',
-      '--within <css|@eN>  从外到内逐层收窄容器，可重复且最多 6 层；每层必须是 CSS 选择器或 @eN 引用，并且在上一层内唯一。',
+      '--within <css|@eN>  从外到内逐层收窄容器，可重复且最多 6 层；每层必须是 CSS 选择器或 @eN 引用，并且在上一层内唯一；同层命中多个容器时优先采用唯一可见容器。',
+      '--timeout <ms> / --timeout-ms <ms>  未命中或元素尚未可见时在此时限内自动重查（默认 2000ms，上限 30000ms），命中立即返回；0 表示只做单次即时查询。超时后 locate 仍返回 empty:true/emptyReason:NO_MATCH，动作类返回 ELEMENT_NOT_FOUND。',
       '容器层失败时返回 WITHIN_SCOPE_NOT_FOUND（该层未命中）、WITHIN_SCOPE_AMBIGUOUS（该层命中多个）或 WITHIN_SCOPE_ESCAPE（目标只在上一层容器外）；details 带 layer/selector/candidates，按提示收窄容器而不是放弃。',
       'locate 未匹配时返回 ok:true，且 empty:true/emptyReason:NO_MATCH，退出码为 0；操作类命令未匹配时返回 ELEMENT_NOT_FOUND，退出码为 1。',
       '只读的 locate/text 默认取第一个；写操作出现多个匹配时返回 AMBIGUOUS_TARGET 与 candidates。',
@@ -1083,7 +1084,7 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     '截取或导出页面快照。',
     'autobrowser snapshot [selector|--target <selector|@eN>] [--role <a,b,c>] [--changed] [--include-text] [--limit <1..200>]',
     [
-      '--target <selector|@eN>  把快照限制在元素的子树内',
+      '--target <selector|@eN>  把快照限制在元素的子树内；匹配多个元素时优先取第一个可见元素，没有可见匹配再回退第一个匹配（适合旧弹窗关闭过渡与新弹窗共存）',
       '没有 --selector 选项：目标请写成位置参数，或使用 --target <css>。',
       '--role <button,link,...>  只返回 role 匹配的元素；@eN 引用在多次快照间保持稳定',
       '--changed  返回新增/变化的元素，包含 checked/disabled 状态与 removedRefs；首次运行或发生导航时返回 full:true。回复是纯差异（不含文本、按钮、标题、frame 或页面元数据）。',

@@ -36,7 +36,12 @@ ${getPageRoleNameHelperSource()}
         const yieldToBrowser = () => document.hidden
           ? Promise.resolve()
           : new Promise(resolve => setTimeout(resolve, 0));
-        const scope = targetRootSelector ? deepQuerySelector(document, targetRootSelector) : document;
+        let scope = document;
+        if (targetRootSelector) {
+          const targetMatches = deepQuerySelectorAll(document, targetRootSelector);
+          // 关闭过渡中的旧弹窗与隐藏模板常与新弹窗同时命中同一选择器，优先取第一个可见子树
+          scope = targetMatches.find(isPageContextVisible) || targetMatches[0] || null;
+        }
         if (!scope) {
           return { found: false, pageEpoch };
         }
@@ -166,10 +171,8 @@ ${getPageRoleNameHelperSource()}
         const selectedElements = [];
         for (const element of candidates) {
           if (!(element instanceof HTMLElement)) continue;
+          if (!isPageContextVisible(element)) continue;
           const rect = element.getBoundingClientRect();
-          const style = getComputedStyle(element);
-          if (rect.width <= 0 || rect.height <= 0 || style.display === 'none' ||
-              style.visibility === 'hidden' || Number(style.opacity || '1') === 0) continue;
           const role = inferRole(element);
           if (roles.length > 0 && (!role || !roles.includes(role))) continue;
           selectedElements.push({ element, rect, role });
@@ -180,9 +183,8 @@ ${getPageRoleNameHelperSource()}
           : deepQuerySelectorAll(scope, 'iframe');
         for (const frame of frameNodes) {
           if (!(frame instanceof HTMLIFrameElement)) continue;
-          const rect = frame.getBoundingClientRect(), style = getComputedStyle(frame);
-          if (rect.width <= 0 || rect.height <= 0 || style.display === 'none' ||
-              style.visibility === 'hidden' || Number(style.opacity || '1') === 0) continue;
+          if (!isPageContextVisible(frame)) continue;
+          const rect = frame.getBoundingClientRect();
           selectedFrames.push({ frame, rect });
         }
         await yieldToBrowser();

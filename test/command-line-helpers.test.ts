@@ -19,6 +19,7 @@ import {
   parseWaitArgs,
 } from '../src/cli/parse.js'
 import { parseScrollArgs } from '../src/cli/commands/elements.js'
+import { FIND_MAX_TIMEOUT_MS } from '../src/core/timeouts.js'
 import type { BrowserLaunchConfig } from '../src/node/config.js'
 import { cliErrorPayload, runCli } from './command-line-test-utils.js'
 
@@ -160,6 +161,30 @@ describe('cli helpers', () => {
     expect(() => parseFindArgs(['text'])).toThrow('missing text value')
     expect(() => parseFindArgs(['text', 'Search', 'fill', '', '--position', 'middle'])).toThrow(
       'unsupported find position',
+    )
+  })
+
+  test('parses find --timeout and --timeout-ms including 0', () => {
+    expect(parseFindArgs(['role', 'button', '--timeout', '0'])).toMatchObject({ timeoutMs: 0 })
+    expect(parseFindArgs(['role', 'button', '--timeout-ms', '1500', 'click'])).toMatchObject({
+      timeoutMs: 1500,
+      action: 'click',
+    })
+    expect(
+      parseFindArgs(['text', '提交', '--timeout-ms', String(FIND_MAX_TIMEOUT_MS)]),
+    ).toMatchObject({ timeoutMs: FIND_MAX_TIMEOUT_MS })
+    expect(() =>
+      parseFindArgs(['role', 'button', '--timeout', String(FIND_MAX_TIMEOUT_MS + 1)]),
+    ).toThrow(`expected <= ${FIND_MAX_TIMEOUT_MS}`)
+    expect(() => parseFindArgs(['role', 'button', '--timeout', '-1'])).toThrow('expected >= 0')
+    expect(() => parseFindArgs(['role', 'button', '--timeout', '1.5'])).toThrow(
+      'expected an integer',
+    )
+    expect(() =>
+      parseFindArgs(['role', 'button', '--timeout', '100', '--timeout-ms', '200']),
+    ).toThrow('duplicate find timeout option: --timeout-ms/--timeout')
+    expect(() => parseFindArgs(['role', 'button', '--timeout-ms'])).toThrow(
+      'missing timeout ms value',
     )
   })
 

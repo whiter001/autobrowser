@@ -212,8 +212,11 @@ describe('executed observation expressions', () => {
     }
     await expressionHarness(doc).domain.snapshotTab(1, null)
     const firstWrite = events.findIndex((event) => event.startsWith('write:'))
-    expect(firstWrite).toBe(10)
-    expect(events.slice(0, firstWrite).filter((event) => event.startsWith('rect:'))).toHaveLength(5)
+    expect(firstWrite).toBe(15)
+    // 每个可见元素/frame 读两次 rect：isPageContextVisible 的可见性判定 + 坐标测量；样式仍只读一次
+    expect(events.slice(0, firstWrite).filter((event) => event.startsWith('rect:'))).toHaveLength(
+      10,
+    )
     expect(events.slice(0, firstWrite).filter((event) => event === 'style')).toHaveLength(5)
     expect(events.slice(firstWrite)).toHaveLength(5)
     expect(events.slice(firstWrite).every((event) => event.startsWith('write:'))).toBe(true)
@@ -999,5 +1002,119 @@ describe('ant design vue tree select semantics', () => {
         null,
       ),
     ).rejects.toMatchObject({ code: 'ELEMENT_NOT_FOUND' })
+  })
+})
+
+describe('ancestor-aware visibility for snapshot and find', () => {
+  type StyleOverride = { display?: string; visibility?: string; opacity?: string | number }
+
+  function setParentNode(child: ObserveNode, parent: ObserveNode): void {
+    Object.defineProperty(child, 'parentElement', { value: parent, configurable: true })
+  }
+
+  // ObserveDocument 默认 getComputedStyle 恒为可见；按节点覆写才能模拟祖先 opacity/display/visibility。
+  function useNodeStyleMap(doc: ObserveDocument, styles: Map<ObserveNode, StyleOverride>): void {
+    const visible = { display: 'block', visibility: 'visible', opacity: '1' }
+    Reflect.set(doc.defaultView, 'getComputedStyle', (node: ObserveNode) => {
+      const override = styles.get(node)
+      return override ? { ...visible, ...override } : visible
+    })
+  }
+
+  test('opacity, display and visibility ancestors hide descendants from snapshot and find', async () => {
+    const hiddenCases: Array<{ label: string; style: StyleOverride }> = [
+      { label: 'ancestor-opacity-zero', style: { opacity: '0' } },
+      { label: 'ancestor-display-none', style: { display: 'none' } },
+      { label: 'ancestor-visibility-hidden', style: { visibility: 'hidden' } },
+      { label: 'ancestor-visibility-collapse', style: { visibility: 'collapse' } },
+    ]
+    const styles = new Map<ObserveNode, StyleOverride>()
+    const roots: ObserveNode[] = []
+    const hiddenButtons: ObserveNode[] = []
+    for (const entry of hiddenCases) {
+      const wrapper = new ObserveNode('DIV')
+      styles.set(wrapper, entry.style)
+      const button = new ObserveNode('BUTTON')
+      button.innerText = entry.label
+      setParentNode(button, wrapper)
+      wrapper.children = [button]
+      hiddenButtons.push(button)
+      roots.push(wrapper)
+    }
+    const visibleButton = new ObserveNode('BUTTON')
+    visibleButton.innerText = 'visible-button'
+    roots.push(visibleButton)
+    const doc = new ObserveDocument(roots)
+    useNodeStyleMap(doc, styles)
+    const h = expressionHarness(doc)
+
+    const snapshot = (await h.domain.snapshotTab(1, null, {
+      responseFormat: 'detailed',
+    })) as ObservedSnapshot
+    expect(snapshot.elements).toHaveLength(1)
+    expect(JSON.stringify(snapshot.elements)).toContain('visible-button')
+    expect(JSON.stringify(snapshot.elements)).not.toContain('ancestor-')
+
+    for (const button of hiddenButtons) {
+      await expect(
+        h.domain.findSemanticTarget(
+          1,
+          stub<FindSemanticTargetOptions>({ strategy: 'text', query: button.innerText }),
+          null,
+        ),
+      ).rejects.toMatchObject({ code: 'ELEMENT_NOT_FOUND' })
+    }
+    const found = await h.domain.findSemanticTarget(
+      1,
+      stub<FindSemanticTargetOptions>({ strategy: 'text', query: 'visible-button' }),
+      null,
+    )
+    expect(found.match).toMatchObject({ tag: 'button' })
+  })
+
+  test('snapshot target prefers the first visible match and falls back when none is visible', async () => {
+    function buildDialogDocument(hidden: { old: boolean; new: boolean }) {
+      const oldDialog = new ObserveNode('DIV')
+      oldDialog.className = 'el-dialog'
+      oldDialog.innerText = '旧弹窗'
+      const newDialog = new ObserveNode('DIV')
+      newDialog.className = 'el-dialog'
+      newDialog.innerText = '新弹窗'
+      const oldButton = new ObserveNode('BUTTON')
+      oldButton.innerText = '旧弹窗按钮'
+      setParentNode(oldButton, oldDialog)
+      oldDialog.children = [oldButton]
+      const newButton = new ObserveNode('BUTTON')
+      newButton.innerText = '新弹窗按钮'
+      setParentNode(newButton, newDialog)
+      newDialog.children = [newButton]
+      const styles = new Map<ObserveNode, StyleOverride>()
+      if (hidden.old) styles.set(oldDialog, { opacity: '0' })
+      if (hidden.new) styles.set(newDialog, { opacity: '0' })
+      const doc = new ObserveDocument([oldDialog, newDialog])
+      useNodeStyleMap(doc, styles)
+      return doc
+    }
+
+    const visibleDoc = buildDialogDocument({ old: true, new: false })
+    const visibleSnapshot = (await expressionHarness(visibleDoc).domain.snapshotTab(1, null, {
+      selector: '.el-dialog',
+      responseFormat: 'detailed',
+    })) as ObservedSnapshot & { text?: string }
+
+    expect(visibleSnapshot.text).toBe('新弹窗')
+    expect(visibleSnapshot.elements).toHaveLength(1)
+    expect(JSON.stringify(visibleSnapshot.elements)).toContain('新弹窗按钮')
+    expect(JSON.stringify(visibleSnapshot.elements)).not.toContain('旧弹窗按钮')
+
+    const hiddenDoc = buildDialogDocument({ old: true, new: true })
+    const fallbackSnapshot = (await expressionHarness(hiddenDoc).domain.snapshotTab(1, null, {
+      selector: '.el-dialog',
+      responseFormat: 'detailed',
+    })) as ObservedSnapshot & { text?: string }
+
+    // 两个都不可见时回退第一个 DOM 匹配，子元素仍因祖先 opacity:0 被排除在 elements 之外
+    expect(fallbackSnapshot.text).toBe('旧弹窗')
+    expect(fallbackSnapshot.elements).toHaveLength(0)
   })
 })

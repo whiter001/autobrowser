@@ -454,6 +454,39 @@ describe('find within containers (executed page script)', () => {
     expect(error.details).toMatchObject({ layer: 2, selector: '.record' })
   })
 
+  test('unique visible container wins over hidden transitional dialog in the same layer', async () => {
+    const fixture = recordsFixture()
+    // 关闭过渡中的旧弹窗包住 record-41，祖先 opacity:0 使其不可见；新弹窗 record-42 仍可见
+    const oldWrap = container('DIV', 'old-dialog-wrap')
+    oldWrap.children = [fixture.record41]
+    fixture.records.children = [oldWrap, fixture.record42]
+    const h = createFindHarness([fixture.records])
+
+    const visibleStyle = { display: 'block', visibility: 'visible', opacity: '1' }
+    const styles = new Map<MockNode, typeof visibleStyle>()
+    styles.set(oldWrap, { ...visibleStyle, opacity: '0' })
+    Reflect.set(
+      h.document.defaultView,
+      'getComputedStyle',
+      (node: MockNode) => styles.get(node) ?? visibleStyle,
+    )
+
+    const result = await h.find({
+      strategy: 'role',
+      role: 'button',
+      name: '删除',
+      requireUnique: true,
+      within: ['.records', '.record'],
+    })
+
+    expect(result).toMatchObject({
+      found: true,
+      within: ['.records', '.record'],
+      match: { tag: 'button', y: 50 },
+    })
+    expect(fixture.inside42.getAttribute('data-autobrowser-ref')).toBeTruthy()
+  })
+
   test('a layer that only matches outside the previous container reports WITHIN_SCOPE_ESCAPE', async () => {
     const h = createFindHarness([recordsFixture().records])
 

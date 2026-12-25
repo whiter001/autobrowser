@@ -132,8 +132,9 @@ export function createPageNameIndex(nodes: Iterable<Element>, coveredRoot?: obje
 // 先切 UTF-16 长度再编码，避免为巨型属性分配同样巨大的编码缓冲区。
 
 /**
- * 判定节点是否可见：必须是 HTMLElement、有正尺寸，且样式未隐藏/透明。
- * 通过 toString() 注入页面执行，必须自包含。
+ * 判定节点是否可见：必须是 HTMLElement、有正尺寸，且自身与整条祖先链都没有被隐藏或全透明。
+ * 祖先链必须逐级检查：opacity 不继承到 computed style（祖先 opacity:0 时子元素自身仍是 1），
+ * 弹窗/下拉/遮罩的 enter/exit 过渡常靠祖先 opacity 或 scaleY 实现，只看自身会误判成可见。
  */
 export function isPageContextVisible(node: unknown): boolean {
   if (!(node instanceof HTMLElement)) {
@@ -145,10 +146,30 @@ export function isPageContextVisible(node: unknown): boolean {
     return false
   }
 
-  const style = node.ownerDocument.defaultView!.getComputedStyle(node)
-  return (
-    style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity || '1') !== 0
-  )
+  const view = node.ownerDocument?.defaultView ?? null
+  if (!view) {
+    return false
+  }
+  for (let current: HTMLElement | null = node; current;) {
+    const style = view.getComputedStyle(current)
+    if (
+      style.display === 'none' ||
+      style.visibility === 'hidden' ||
+      style.visibility === 'collapse' ||
+      Number(style.opacity || '1') === 0
+    ) {
+      return false
+    }
+    // 逐级上溯 parentElement；没有父元素时尝试跨 shadow 边界跳到 host。
+    let parent: HTMLElement | null = current.parentElement
+    if (!parent && typeof current.getRootNode === 'function') {
+      const root = current.getRootNode() as (Node & { host?: unknown }) | null
+      const host = root && 'host' in root ? root.host : null
+      parent = host instanceof HTMLElement ? host : null
+    }
+    current = parent
+  }
+  return true
 }
 
 /**

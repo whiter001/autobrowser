@@ -7,6 +7,7 @@ import {
 } from '../src/core/command-spec.js'
 import { createCommandHandlers } from '../extension/background/command-handlers.js'
 import { COMMAND_CATALOG, getCommandDescriptor } from '../src/core/command-catalog.js'
+import { FIND_MAX_TIMEOUT_MS } from '../src/core/timeouts.js'
 import { stub } from './test-doubles.js'
 
 interface CapturedCommandArgsError {
@@ -728,6 +729,31 @@ describe('command specs', () => {
         action: 'locate',
       }),
     ).not.toThrow()
+
+    expect(() =>
+      validateCommandArgs('find', { strategy: 'text', query: 'x', timeoutMs: 0 }),
+    ).not.toThrow()
+    expect(() =>
+      validateCommandArgs('find', {
+        strategy: 'text',
+        query: 'x',
+        timeoutMs: FIND_MAX_TIMEOUT_MS,
+      }),
+    ).not.toThrow()
+    const timeoutError = captureValidationError('find', {
+      strategy: 'text',
+      query: 'x',
+      timeoutMs: FIND_MAX_TIMEOUT_MS + 1,
+    })
+    expect(timeoutError.message).toContain(`timeoutMs must be at most ${FIND_MAX_TIMEOUT_MS}`)
+    expect(timeoutError.details).toMatchObject({
+      field: 'timeoutMs',
+      value: FIND_MAX_TIMEOUT_MS + 1,
+      maxTimeoutMs: FIND_MAX_TIMEOUT_MS,
+    })
+    expect(() =>
+      validateCommandArgs('find', { strategy: 'text', query: 'x', timeoutMs: -1 }),
+    ).toThrow('timeoutMs must be a non-negative integer')
   })
 
   test('validates diagnostics and automatic snapshot commands', () => {

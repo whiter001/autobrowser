@@ -16,6 +16,11 @@ export const MAX_SINGLE_STAGE_TIMEOUT_MS = MAX_REQUEST_TIMEOUT_MS - COMMAND_TRAN
 /** wait 命令默认等待时长。 */
 export const DEFAULT_WAIT_TIMEOUT_MS = 100_000
 
+/** find 未命中/尚未可见时默认自动重查总窗口、上限与轮询间隔。 */
+export const FIND_DEFAULT_TIMEOUT_MS = 2_000
+export const FIND_MAX_TIMEOUT_MS = 30_000
+export const FIND_POLL_INTERVAL_MS = 100
+
 /** click 命令默认总预算（未传 timeoutMs 时）。 */
 export const CLICK_DEFAULT_TIMEOUT_MS = 30_000
 
