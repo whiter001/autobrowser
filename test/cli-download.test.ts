@@ -23,6 +23,8 @@ async function createContext(
     failError?: NonNullable<CommandResponse['error']>
     suggestedFilename?: string
     sha256?: string
+    downloadBytes?: number
+    downloadExtra?: Record<string, unknown>
   } = {},
 ) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'autobrowser-cli-download-'))
@@ -82,10 +84,11 @@ async function createContext(
           sourceUrl,
           finalUrl: sourceUrl,
           contentType: 'application/octet-stream',
-          bytes: 4,
+          bytes: options.downloadBytes ?? 4,
           sha256: options.sha256 || 'a'.repeat(64),
           path: outputPath,
           ...(options.suggestedFilename ? { suggestedFilename: options.suggestedFilename } : {}),
+          ...options.downloadExtra,
         },
       }
     },
@@ -295,6 +298,54 @@ describe('cli download command', () => {
     expect(requestCalls[0]!.args.timeoutMs).toBeLessThanOrEqual(45000)
     expect(new Uint8Array(await readFile(outputPath))).toEqual(new Uint8Array([0, 255, 128, 1]))
     expect(written[0]).toMatchObject({ ok: true, result: { path: outputPath, hls: false } })
+  })
+
+  test('passes through empty-download warning fields on non-HLS downloads and dedupe hits', async () => {
+    const sourceUrl = 'https://example.com/dl/xyz'
+    const emptySha256 = createHash('sha256').update('').digest('hex')
+    const { context, directory, written } = await createContext({
+      files: { [sourceUrl]: '' },
+      downloadBytes: 0,
+      sha256: emptySha256,
+      downloadExtra: {
+        warning: 'Download response body was 0 bytes (contentType=null).',
+        suggestedAction: 'Verify file size before using it.',
+      },
+    })
+    const outputPath = path.join(directory, 'empty.epub')
+    const result = await mediaCommandRegistry.download!(
+      ['https://example.com/dl/xyz', outputPath],
+      context,
+    )
+
+    expect(result).toBe(0)
+    expect(written[0]).toMatchObject({
+      ok: true,
+      result: {
+        path: outputPath,
+        bytes: 0,
+        warning: 'Download response body was 0 bytes (contentType=null).',
+        suggestedAction: 'Verify file size before using it.',
+      },
+    })
+
+    // 同目录已有内容 sha256 相同的 0 字节 epub 时触发 --dedupe-by-content 命中分支
+    await writeFile(path.join(directory, 'existing-copy.epub'), '')
+    const dedupePath = path.join(directory, 'another-copy.epub')
+    const dedupeCode = await mediaCommandRegistry.download!(
+      [sourceUrl, dedupePath, '--dedupe-by-content'],
+      context,
+    )
+    expect(dedupeCode).toBe(0)
+    expect(written[1]).toMatchObject({
+      ok: true,
+      result: {
+        duplicate: true,
+        skipped: true,
+        bytes: 0,
+        warning: expect.stringContaining('0 bytes'),
+      },
+    })
   })
 
   test('derives a safe output filename from --output-dir', async () => {

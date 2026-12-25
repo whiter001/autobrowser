@@ -203,6 +203,106 @@ describe('production evaluate and debugger dispatch cancellation gates', () => {
     })
   })
 
+  test('does not blame shell escaping for runtime JSON.parse failures on HTML responses', async () => {
+    const { evaluateInTabContext } = createPageEvaluation({
+      getFrameExecutionContext: stubGetFrameExecutionContext({
+        tab: stubTab(1),
+        executionContextId: 1,
+        worldFromCache: false,
+        worldCacheKey: null,
+      }),
+      sendDebuggerCommand: stub<SendDebuggerCommand>(async () => ({
+        result: {},
+        exceptionDetails: {
+          exception: {
+            description: `SyntaxError: Unexpected token '<', "<!DOCTYPE "... is not valid JSON`,
+          },
+          stackTrace: {
+            callFrames: [{ functionName: 'eval', url: '', lineNumber: 1, columnNumber: 1 }],
+          },
+        },
+      })),
+      clearWorldContext: () => {},
+    })
+
+    let caught: unknown
+    try {
+      await evaluateInTabContext(1, 'fetch("/api").then(r => r.json())')
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toMatchObject({ code: 'PAGE_EVALUATION_EXCEPTION', hasRuntimeStack: true })
+    const action = (caught as { suggestedAction?: string }).suggestedAction || ''
+    expect(action).toContain('not a shell escaping issue')
+    expect(action).toContain('r.text()')
+    expect(action).not.toContain('avoid shell escaping issues')
+
+    const { evaluateInTabContext: evalGeneric } = createPageEvaluation({
+      getFrameExecutionContext: stubGetFrameExecutionContext({
+        tab: stubTab(1),
+        executionContextId: 1,
+        worldFromCache: false,
+        worldCacheKey: null,
+      }),
+      sendDebuggerCommand: stub<SendDebuggerCommand>(async () => ({
+        result: {},
+        exceptionDetails: {
+          exception: {
+            description: "TypeError: Cannot read properties of undefined (reading 'get')",
+          },
+          stackTrace: {
+            callFrames: [{ functionName: 'eval', url: '', lineNumber: 2, columnNumber: 5 }],
+          },
+        },
+      })),
+      clearWorldContext: () => {},
+    })
+    let genericCaught: unknown
+    try {
+      await evalGeneric(1, 'window.ytcfg.get("INNERTUBE_API_KEY")')
+    } catch (error) {
+      genericCaught = error
+    }
+    const genericAction = (genericCaught as { suggestedAction?: string })?.suggestedAction || ''
+    expect(genericAction).toContain('runtime stack present')
+    expect(genericAction).not.toContain('avoid shell escaping issues')
+    expect(genericAction).not.toContain('--file')
+    expect(genericAction).not.toContain('--stdin')
+
+    for (const message of [
+      'SyntaxError: Unexpected end of JSON input',
+      'SyntaxError: Unexpected token < in JSON at position 0',
+    ]) {
+      const { evaluateInTabContext: evalEmpty } = createPageEvaluation({
+        getFrameExecutionContext: stubGetFrameExecutionContext({
+          tab: stubTab(1),
+          executionContextId: 1,
+          worldFromCache: false,
+          worldCacheKey: null,
+        }),
+        sendDebuggerCommand: stub<SendDebuggerCommand>(async () => ({
+          result: {},
+          exceptionDetails: {
+            exception: { description: message },
+            stackTrace: {
+              callFrames: [{ functionName: 'eval', url: '', lineNumber: 1, columnNumber: 1 }],
+            },
+          },
+        })),
+        clearWorldContext: () => {},
+      })
+      let emptyCaught: unknown
+      try {
+        await evalEmpty(1, 'fetch("/api").then(r => r.json())')
+      } catch (error) {
+        emptyCaught = error
+      }
+      expect((emptyCaught as { suggestedAction?: string }).suggestedAction).toContain(
+        'not a shell escaping issue',
+      )
+    }
+  })
+
   test('maps navigation-destroyed evaluation contexts to a dedicated error', async () => {
     const evaluateWithTransportError = async (message: string) => {
       const { evaluateInTabContext } = createPageEvaluation({

@@ -97,4 +97,52 @@ describe('pressKey keyUp fallback', () => {
       })
     }
   })
+
+  test('sends CDP modifier bits Alt=1 Ctrl=2 Meta=4 Shift=8 for modifier aliases', async () => {
+    const { pageInput, calls } = createPressHarness()
+
+    await pageInput.pressKey(1, 'cmd+a')
+    await pageInput.pressKey(1, 'Command+A')
+    await pageInput.pressKey(1, 'CTRL+shift+Z')
+    await pageInput.pressKey(1, 'option+Backspace')
+    await pageInput.pressKey(1, 'Shift+A')
+    await pageInput.pressKey(1, 'Meta+A')
+
+    const keyDowns = calls.filter((call) => call.type === 'keyDown')
+    expect(keyDowns[0]!.params).toMatchObject({ key: 'a', code: 'KeyA', modifiers: 4 })
+    expect(keyDowns[1]!.params).toMatchObject({ key: 'A', code: 'KeyA', modifiers: 4 })
+    expect(keyDowns[2]!.params).toMatchObject({ key: 'Z', code: 'KeyZ', modifiers: 10 })
+    expect(keyDowns[3]!.params).toMatchObject({
+      key: 'Backspace',
+      code: 'Backspace',
+      modifiers: 1,
+    })
+    expect(keyDowns[4]!.params).toMatchObject({ key: 'A', code: 'KeyA', modifiers: 8 })
+    expect(keyDowns[5]!.params).toMatchObject({ key: 'A', code: 'KeyA', modifiers: 4 })
+  })
+
+  test('resolves lowercase special/function keys and treats prototype property names safely', async () => {
+    const { pageInput, calls } = createPressHarness()
+
+    await pageInput.pressKey(1, 'enter')
+    await pageInput.pressKey(1, 'backspace')
+    await pageInput.pressKey(1, 'f5')
+    await pageInput.pressKey(1, 'constructor')
+    await pageInput.pressKey(1, '__proto__')
+
+    const keyDowns = calls.filter((call) => call.type === 'keyDown')
+    expect(keyDowns[0]!.params).toMatchObject({
+      key: 'Enter',
+      code: 'Enter',
+      windowsVirtualKeyCode: 13,
+    })
+    expect(keyDowns[1]!.params).toMatchObject({
+      key: 'Backspace',
+      code: 'Backspace',
+      windowsVirtualKeyCode: 8,
+    })
+    expect(keyDowns[2]!.params).toMatchObject({ key: 'F5', code: 'F5', windowsVirtualKeyCode: 116 })
+    expect(keyDowns[3]!.params).toMatchObject({ key: 'constructor', modifiers: 0 })
+    expect(keyDowns[4]!.params).toMatchObject({ key: '__proto__', modifiers: 0 })
+  })
 })

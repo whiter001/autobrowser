@@ -20,6 +20,9 @@ export function unexpectedArgHint(command: string, key: string): string {
   if (command === 'wait' && key === 'timeoutMs') {
     return ' (wait 的超时上限字段是 timeout，ms 是固定等待时长；CLI wait --timeout-ms/--timeout 映射到 timeout)'
   }
+  if (command === 'eval' && key === 'await') {
+    return ' (eval 不支持 await 字段：Promise 返回值始终会被 await；脚本内直接用顶层 await 与 return，超时字段是 timeoutMs)'
+  }
   if (command === 'tab.new') {
     return ' (协议 tab.new 只创建标签页、只接受 url 等通用字段；--wait-for/--timeout-ms 由 CLI tab new 本地编排，batch 中请拆成 tab.new 与 goto/wait 步骤)'
   }

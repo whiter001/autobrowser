@@ -1122,6 +1122,9 @@ describe('strict protocol pre-validation (step 2)', () => {
       'wait 的超时上限字段是 timeout',
     )
     expect(() => validateCommandArgs('wait', { selector: '#a', timeout: 500 })).not.toThrow()
+    expect(() => validateCommandArgs('eval', { script: 'return 1', await: true })).toThrow(
+      'eval 不支持 await 字段',
+    )
 
     expect(() =>
       validateCommandArgs('tab.new', {

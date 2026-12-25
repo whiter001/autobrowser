@@ -120,6 +120,50 @@ describe('extension download network retries', () => {
     expect(fixture.signals[0]).toBe(fixture.signals[1])
   })
 
+  test('keeps ok result for a 0-byte download but attaches explicit warning and next action', async () => {
+    const sent: SentMessage[] = []
+    const socket = createSocket(sent)
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/files/')) {
+        const method = init?.method || 'GET'
+        if (method === 'GET') {
+          return new Response(
+            JSON.stringify({ ok: true, result: { receivedBytes: 0, totalBytes: 0 } }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        const range = /\/(\d+)$/.exec(new Headers(init?.headers).get('content-range') || '')
+        const total = range ? Number(range[1]) : 0
+        return new Response(
+          JSON.stringify({ ok: true, result: { receivedBytes: total, totalBytes: total } }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response('', { status: 200 })
+    }) as typeof fetch
+    const fileTransfer = createFileTransferDomain({ state: createState(socket), fetchImpl })
+    const originalSend = socket.send
+    socket.send = (data: string) => {
+      originalSend(data)
+      const message = JSON.parse(data) as SentMessage
+      if (message.type === 'file.upload') {
+        queueMicrotask(() => fileTransfer.confirmRegistration(message.transferId!, true))
+      }
+    }
+
+    const result = await fileTransfer.download({
+      url: 'https://example.com/dl/empty',
+      requestId: 'cmd_empty',
+      retryDelayMs: 0,
+    })
+
+    expect(result.bytes).toBe(0)
+    expect(result.contentType).toBeNull()
+    expect(result.warning).toContain('0 bytes')
+    expect(result.suggestedAction).toContain('ok:true with bytes:0')
+  })
+
   test.each([429, 500, 503, 599])('retries HTTP %i then succeeds', async (status) => {
     let calls = 0
     const fixture = createRetryTransfer(async () =>

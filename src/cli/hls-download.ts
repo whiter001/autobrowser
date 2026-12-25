@@ -45,6 +45,8 @@ export interface BrowserDownloadResult {
   sha256: string
   path: string
   suggestedFilename?: string
+  warning?: string
+  suggestedAction?: string
 }
 
 interface HlsDownloadResult extends BrowserDownloadResult {
@@ -271,6 +273,10 @@ export async function downloadMediaWithHls(
           duplicate: true,
           duplicateOf,
           skipped: true,
+          ...(typeof source.result.warning === 'string' ? { warning: source.result.warning } : {}),
+          ...(typeof source.result.suggestedAction === 'string'
+            ? { suggestedAction: source.result.suggestedAction }
+            : {}),
         }
       }
     }
@@ -287,6 +293,10 @@ export async function downloadMediaWithHls(
       sha256: source.result.sha256,
       path: outputPath,
       hls: false,
+      ...(typeof source.result.warning === 'string' ? { warning: source.result.warning } : {}),
+      ...(typeof source.result.suggestedAction === 'string'
+        ? { suggestedAction: source.result.suggestedAction }
+        : {}),
     }
   }
 

@@ -372,9 +372,20 @@ const SPECIAL_KEY_DEFINITIONS: Record<string, { key?: string; code: string; keyC
 /**
  * 把按键名解析成 CDP 需要的 key/code/keyCode：单字符走 KeyX 规则，其余查特殊键表。
  */
+const SPECIAL_KEY_BY_LOWER = new Map(
+  Object.entries(SPECIAL_KEY_DEFINITIONS).map(([name, value]) => [
+    name.toLowerCase(),
+    { name, value },
+  ]),
+)
+
 export function getKeyboardKeyDescriptor(keyName: string) {
-  const special = SPECIAL_KEY_DEFINITIONS[keyName]
-  if (special) return { key: special.key || keyName, ...special }
+  const specialEntry = Object.prototype.hasOwnProperty.call(SPECIAL_KEY_DEFINITIONS, keyName)
+    ? { name: keyName, value: SPECIAL_KEY_DEFINITIONS[keyName]! }
+    : SPECIAL_KEY_BY_LOWER.get(keyName.toLowerCase())
+  if (specialEntry) {
+    return { ...specialEntry.value, key: specialEntry.value.key || specialEntry.name }
+  }
 
   if (/^[a-z]$/i.test(keyName)) {
     const upper = keyName.toUpperCase()
@@ -383,42 +394,34 @@ export function getKeyboardKeyDescriptor(keyName: string) {
   if (/^[0-9]$/.test(keyName)) {
     return { key: keyName, code: `Digit${keyName}`, keyCode: keyName.charCodeAt(0) }
   }
-  const functionKey = /^F([1-9]|1[0-9]|2[0-4])$/.exec(keyName)
+  const functionKey = /^F([1-9]|1[0-9]|2[0-4])$/i.exec(keyName)
   if (functionKey) {
-    return { key: keyName, code: keyName, keyCode: 111 + Number(functionKey[1]) }
+    const fnName = `F${functionKey[1]}`
+    return { key: fnName, code: fnName, keyCode: 111 + Number(functionKey[1]) }
   }
   return { key: keyName, code: keyName, keyCode: 0 }
 }
 
+const KEY_MODIFIER_PREFIX = /^(ctrl|control|shift|alt|option|meta|cmd|command)\+/i
+
 /**
  * 解析 `Control+Shift+K` 这类组合键，输出基础键名与修饰位掩码。
+ * CDP modifiers 位定义：Alt=1, Ctrl=2, Meta(Command)=4, Shift=8。
+ * 修饰前缀大小写不敏感，并兼容 cmd/command/ctrl/option 别名与任意修饰顺序（如 cmd+shift+z）。
  */
 export function parseKeyboardKey(key: string): { key: string; modifiers: number } {
-  const modifiers = { shift: false, ctrl: false, alt: false, meta: false }
-  let remaining = key
-
-  if (remaining.includes('Control+')) {
-    modifiers.ctrl = true
-    remaining = remaining.replace('Control+', '')
-  }
-  if (remaining.includes('Shift+')) {
-    modifiers.shift = true
-    remaining = remaining.replace('Shift+', '')
-  }
-  if (remaining.includes('Alt+')) {
-    modifiers.alt = true
-    remaining = remaining.replace('Alt+', '')
-  }
-  if (remaining.includes('Meta+')) {
-    modifiers.meta = true
-    remaining = remaining.replace('Meta+', '')
-  }
-
   let mask = 0
-  if (modifiers.ctrl) mask |= 2
-  if (modifiers.shift) mask |= 4
-  if (modifiers.alt) mask |= 1
-  if (modifiers.meta) mask |= 8
+  let remaining = key
+  let prefix = KEY_MODIFIER_PREFIX.exec(remaining)
+  while (prefix) {
+    const token = prefix[1]!.toLowerCase()
+    if (token === 'ctrl' || token === 'control') mask |= 2
+    else if (token === 'shift') mask |= 8
+    else if (token === 'alt' || token === 'option') mask |= 1
+    else mask |= 4
+    remaining = remaining.slice(prefix[0].length)
+    prefix = KEY_MODIFIER_PREFIX.exec(remaining)
+  }
 
   return { key: remaining, modifiers: mask }
 }

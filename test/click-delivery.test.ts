@@ -726,6 +726,7 @@ describe('clickSelector --verify-delivery', () => {
       code: 'CDP_DEADLINE_EXCEEDED',
       message: 'input acknowledgement lost',
       details: { delivery: { status: 'delivered', trusted: true } },
+      suggestedAction: expect.stringMatching(/confirmed delivered.*do NOT replay the click/s),
     })
   })
 

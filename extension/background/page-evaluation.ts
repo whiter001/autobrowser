@@ -73,9 +73,24 @@ function createPageEvaluationExceptionError(
     /failed to execute ['"](?:querySelector|querySelectorAll|matches|closest)['"]/i.test(
       description,
     ) && /not a valid selector/i.test(description)
-  error.suggestedAction = invalidCssSelector
-    ? 'The script was parsed and ran, but the page rejected a CSS selector. Quote CSS attribute values (for example, a[href*="/status/"]); use eval --file <path> or eval --stdin for complex source to keep shell, JavaScript, and CSS quoting separate.'
-    : 'Check the original script, pass complex or multiline source with eval --file <path> or eval --stdin to avoid shell escaping issues, diagnose page state with snapshot, console, or status, then retry around the original task goal.'
+  const runtimeStack = error.hasRuntimeStack === true
+  const nonJsonParseError =
+    /not valid json|json parse error|unexpected token\s*<'?|unexpected end of (?:json )?input|unexpected end of data/i.test(
+      description,
+    )
+  if (invalidCssSelector) {
+    error.suggestedAction =
+      'The script was parsed and ran, but the page rejected a CSS selector. Quote CSS attribute values (for example, a[href*="/status/"]); use eval --file <path> or eval --stdin for complex source to keep shell, JavaScript, and CSS quoting separate.'
+  } else if (runtimeStack && nonJsonParseError) {
+    error.suggestedAction =
+      "The script already started running; JSON.parse (or response.json()) failed because the response body is not JSON — most often an HTML error/login/WAF page or an empty body. This is not a shell escaping issue, so --file/--stdin will not fix it. Use const text = await r.text() and try { JSON.parse(text) } catch (e) { return { ok: false, status: r.status, preview: text.slice(0, 200) } } so non-JSON responses come back as values; check status/content-type and 'network requests' to find the real endpoint."
+  } else if (runtimeStack) {
+    error.suggestedAction =
+      "The script parsed and started executing (runtime stack present) before throwing. Read the exception message and inspect page state ('snapshot', 'console', 'errors') to find the failing call or undefined value; do not treat it as shell escaping or switch frameworks. Guard page-dependent preconditions (such as page globals/config being ready or element presence) and return structured error details instead of throwing."
+  } else {
+    error.suggestedAction =
+      'Check the original script, pass complex or multiline source with eval --file <path> or eval --stdin to avoid shell escaping issues, diagnose page state with snapshot, console, or status, then retry around the original task goal.'
+  }
   return error
 }
 

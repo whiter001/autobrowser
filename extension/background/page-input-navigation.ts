@@ -213,18 +213,54 @@ export function createNavigationCommands(pageContext: PageInputContext) {
   // readyState=complete，必须先等 main-frame commit / same-document 导航事件
   // （connection.ts 监听 frameNavigated / navigatedWithinDocument 递增 epoch），
   // 再进 waitForPageSettled，否则会把旧文档的稳定误判成新页面已加载。
-  // 只读 state 内的 epoch，不依赖 tab 查询，tab 关闭等异常天然容忍到超时
+  // 主信号仍是 epoch；CDP 会话中途重建漏事件时辅以有界 chrome.tabs URL 查询兜底，
+  // 返回后复查 epoch，避免慢 tab 查询拖过 commit 预算或漏掉查询期间到达的 epoch。
+  function baseUrlForCommitCompare(url: string): string {
+    try {
+      const parsed = new URL(url)
+      return `${parsed.origin}${parsed.pathname}${parsed.search}`
+    } catch {
+      return url.split('#')[0] || ''
+    }
+  }
+
   async function waitForNavigationCommit(
     tabId: number,
     baselineEpoch: number,
     budgetMs: number,
     context?: CommandExecutionContext,
+    previousUrl?: string,
+    requestedUrl?: string,
   ): Promise<boolean> {
     const deadline = Date.now() + budgetMs
+    const previousBaseUrl =
+      previousUrl !== undefined ? baseUrlForCommitCompare(previousUrl) : undefined
+    const hashOnlyRequested =
+      previousUrl !== undefined &&
+      requestedUrl !== undefined &&
+      isHashOnlyNavigation(previousUrl, requestedUrl)
     context?.throwIfCancelled()
     while (Date.now() < deadline) {
       if (getPageEpoch(state, tabId) !== baselineEpoch) {
         return true
+      }
+      if (previousUrl !== undefined && previousBaseUrl !== undefined) {
+        // 旧页自己在等待期间改 hash 不算本次跨地址导航已提交，只有基础地址变化（或请求本身就是改 hash）才算
+        const observed = await withHardDeadline(
+          getTargetTab(tabId),
+          Math.max(1, Math.min(1000, deadline - Date.now())),
+          'commit tab url query',
+        ).catch(() => null)
+        context?.throwIfCancelled()
+        if (getPageEpoch(state, tabId) !== baselineEpoch) return true
+        const observedUrl = observed?.url
+        if (
+          observedUrl &&
+          observedUrl !== previousUrl &&
+          (baseUrlForCommitCompare(observedUrl) !== previousBaseUrl || hashOnlyRequested)
+        ) {
+          return true
+        }
       }
       await waitForDelay(100, context)
       context?.throwIfCancelled()
@@ -369,7 +405,14 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     try {
       commit = dispatch.usedTabsApi
         ? await waitForTabsApiCommit(tab.id, commitTimeoutMs, requestedUrl, previousUrl, context)
-        : await waitForNavigationCommit(tab.id, baselineEpoch, commitTimeoutMs, context)
+        : await waitForNavigationCommit(
+            tab.id,
+            baselineEpoch,
+            commitTimeoutMs,
+            context,
+            previousUrl,
+            requestedUrl,
+          )
     } catch (error) {
       if (!isRelayDeadlineStop(error, context)) throw error
       commit = false
@@ -566,7 +609,7 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         url,
         requestedUrl: url,
         ...navigationObservation(tab.id, baselineEpoch, observed),
-        ...navigationTail('completed', 'commit', undefined, true),
+        ...navigationTail('completed', 'commit', true, true),
       }
     }
     // 已提交的导航必须真正做一次 readyState/settle 探测：settle 拿自己的完整预算，

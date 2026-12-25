@@ -12,6 +12,7 @@ import { stub, stubTab } from './test-doubles.js'
 function createNavigateHarness(
   options: {
     commit?: boolean
+    missedCommitNextUrl?: string
     commitDelayMs?: number
     hangDispatch?: boolean
     hangEnable?: boolean
@@ -115,6 +116,14 @@ function createNavigateHarness(
       // 指令已发出但没有回执：导航销毁 renderer 后 CDP 回调可能永远不来
       if (options.hangDispatch && (method === 'Page.navigate' || method === 'Page.reload')) {
         return await new Promise<never>(() => {})
+      }
+      if (options.missedCommitNextUrl && method === 'Page.navigate') {
+        currentTab = {
+          ...currentTab,
+          url: options.missedCommitNextUrl,
+          status: 'complete',
+          title: 'redirected',
+        }
       }
       if (
         ['Page.navigate', 'Page.reload', 'Page.navigateToHistoryEntry'].includes(method) &&
@@ -276,6 +285,46 @@ describe('navigation wait for commit', () => {
       settleReason: 'navigation never committed',
     })
     // commit 未发生就不做任何稳定判定
+    expect(evaluateCalls).toHaveLength(0)
+  })
+
+  test('navigateTo falls back to observed URL change when Page.frameNavigated epoch is missed', async () => {
+    const { pageInput, evaluateCalls } = createNavigateHarness({
+      commit: false,
+      missedCommitNextUrl: 'https://redirected.example.com/chatgpt',
+    })
+
+    const result = await pageInput.navigateTo(1, 'https://example.com/', {
+      timeoutMs: 2000,
+      waitUntil: 'commit',
+    })
+
+    expect(result).toMatchObject({
+      outcome: 'completed',
+      phase: 'commit',
+      committed: true,
+      observedUrl: 'https://redirected.example.com/chatgpt',
+    })
+    expect(evaluateCalls).toHaveLength(0)
+  })
+
+  test('navigateTo ignores an unrelated hash-only URL change from the old page as URL fallback', async () => {
+    const { pageInput, evaluateCalls } = createNavigateHarness({
+      commit: false,
+      missedCommitNextUrl: 'https://example.com/#old-page-self-hash',
+    })
+
+    const result = await pageInput.navigateTo(1, 'https://other.example.com/target', {
+      timeoutMs: 200,
+      waitUntil: 'commit',
+    })
+
+    expect(result).toMatchObject({
+      outcome: 'partial',
+      phase: 'commit',
+      committed: false,
+      settleReason: 'navigation never committed',
+    })
     expect(evaluateCalls).toHaveLength(0)
   })
 

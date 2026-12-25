@@ -26,6 +26,21 @@ interface FileTransferResult {
   bytes: number
   sha256: string
   suggestedFilename: string
+  /** 0 字节响应不报错但显式提示，避免把未发生重定向的空响应当成完整文件 */
+  warning?: string
+  suggestedAction?: string
+}
+
+function emptyDownloadFields(
+  bytes: number,
+  contentType: string | null,
+): Pick<FileTransferResult, 'warning' | 'suggestedAction'> {
+  if (bytes !== 0) return {}
+  return {
+    warning: `Download response body was 0 bytes (contentType=${contentType ?? 'null'}).`,
+    suggestedAction:
+      'ok:true with bytes:0 means an empty body was saved, not a verified file. The URL may not have redirected (broken/expired download link or site-side error) or the source genuinely served an empty body. Check finalUrl and contentType, verify file size/archive/PDF structure before using it, and revisit the source page for a fresh link if 0 bytes was unexpected.',
+  }
 }
 
 export interface FileTransferDomain {
@@ -266,6 +281,7 @@ export function createFileTransferDomain(options: FileTransferOptions): FileTran
             response.headers.get('content-type'),
             response.headers.get('content-disposition'),
           ),
+          ...emptyDownloadFields(streamed.receivedBytes, response.headers.get('content-type')),
         }
       }
 
@@ -308,6 +324,7 @@ export function createFileTransferDomain(options: FileTransferOptions): FileTran
           response.headers.get('content-type'),
           response.headers.get('content-disposition'),
         ),
+        ...emptyDownloadFields(bytes.byteLength, response.headers.get('content-type')),
       }
     } catch (error) {
       if (Number.isFinite(deadlineMs) && Date.now() >= deadlineMs) {

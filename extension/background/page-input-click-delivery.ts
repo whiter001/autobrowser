@@ -450,5 +450,10 @@ export function attachDeliveryToError(error: unknown, delivery: ClickDeliverySum
       ? (target.details as Record<string, unknown>)
       : {}
   target.details = { ...existing, delivery }
+  if (delivery.status === 'delivered') {
+    // CDP 回执晚到常因点击处理器占住渲染主线程；探针已拿到 trusted 事件，不能再让调用方误判"没点上"而重放
+    target.suggestedAction =
+      'Mouse input WAS confirmed delivered to the target (trusted pointerdown/mousedown observed; see details.delivery.events). The CDP Input acknowledgement failed or timed out afterwards, often because the page main thread was busy running the click handler. The click effect very likely already happened: inspect the current page state and details.delivery (and run diagnose on the commandId if needed), and do NOT replay the click blindly — toggles, drawers and submits can flip or duplicate on a second click.'
+  }
   return target
 }

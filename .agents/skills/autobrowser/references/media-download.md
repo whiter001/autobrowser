@@ -2,7 +2,7 @@
 
 ## 普通文件下载
 
-- 普通文件：`download <url> [output-path]`，或用 `--output-dir <dir>` 根据响应头、URL filename、路径和 MIME 自动命名。默认原子覆盖，`--no-clobber` 拒绝覆盖。非 HLS 下载可用 `--dedupe-by-content` 按 SHA-256 跳过目录内已有的同内容 EPUB/MOBI，返回 `duplicate:true/duplicateOf`。`downloads list|clear` 只是 Chrome 下载历史，与真正落盘的 `download` 不同。
+- 普通文件：`download <url> [output-path]`，或用 `--output-dir <dir>` 根据响应头、URL filename、路径和 MIME 自动命名。默认原子覆盖，`--no-clobber` 拒绝覆盖。非 HLS 下载可用 `--dedupe-by-content` 按 SHA-256 跳过目录内已有的同内容 EPUB/MOBI，返回 `duplicate:true/duplicateOf`。`ok:true` 只代表请求与落盘流程完成：当响应体为 **0 字节**时结果会额外带 `warning` 与 `suggestedAction`（常见于源站 `/dl` 链接失效/异常未发生 302 跳转、返回空响应且 `contentType:null`），使用前必须核对字节数与文件结构（如 `unzip -t`、PDF 页数），不要把 `ok:true` 或 `sha256` 当成内容有效证明。`downloads list|clear` 只是 Chrome 下载历史，与真正落盘的 `download` 不同。
 - 源站初始 fetch 对网络错误、429、5xx 默认额外重试 2 次；`--retries <0..5>` 调整，`--retries 0` 禁用，`--retry-delay-ms <ms>` 设置指数退避基础间隔（默认 250）。普通下载和 HLS 各请求都适用，重试共享原 timeout/deadline；上传开始后不重放整个文件。
 - 设置默认下载目录需要独立 CDP browser endpoint；当前扩展的 tab session 和 `chrome.debugger.getTargets` 都无法提供该能力，不要反复尝试 `Page.setDownloadBehavior`。
 

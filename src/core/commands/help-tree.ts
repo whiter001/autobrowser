@@ -575,6 +575,8 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     [
       '用法：autobrowser press <key>，例如 autobrowser press Enter。',
       'press 不接受选择器：请先 click 或 focus <selector>，再把按键发送给该元素。',
+      '组合键用 + 连接，修饰前缀大小写不敏感：Control/Ctrl、Shift、Alt/Option、Meta/Cmd/Command（例如 Control+A、cmd+a、cmd+shift+z）；macOS 全选可用 cmd+a（或 Meta+a）。特殊键名与函数键兼容小写（如 enter、escape、backspace、f5）。',
+      '替换输入框已有值或清空优先用 fill <selector> <value>（fill "" 可清空），type 默认是追加输入。',
     ],
   ],
   keyboard: ['发送键盘输入。', 'autobrowser keyboard <type|inserttext|keydown|keyup> <text>'],
@@ -716,6 +718,7 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
       '--overwrite | --no-clobber  覆盖已有输出，或在下载前直接失败；默认 overwrite',
       'HLS 的清单与分片都经过浏览器传输。ffmpeg 与 ffprobe 仅在本地封装与校验时需要。',
       '超过 8MiB 且已知 Content-Length 的大文件按每次 8MiB 分块传输；其他响应使用带缓冲的传输方式。',
+      '下载结果 bytes 为 0 时即使 ok:true 也会附带 warning 与 suggestedAction：可能是源站链接失效/未发生重定向导致返回空响应，使用文件前仍需核对字节数或文件结构。',
       '这与 "downloads list" 不同，后者只列出 Chrome 的下载历史。',
     ],
   ],

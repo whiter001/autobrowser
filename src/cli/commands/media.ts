@@ -61,6 +61,10 @@ function readBrowserDownloadResult(payload: CommandResponse): BrowserDownloadRes
     ...(typeof result.suggestedFilename === 'string'
       ? { suggestedFilename: result.suggestedFilename }
       : {}),
+    ...(typeof result.warning === 'string' ? { warning: result.warning } : {}),
+    ...(typeof result.suggestedAction === 'string'
+      ? { suggestedAction: result.suggestedAction }
+      : {}),
   }
 }
 
