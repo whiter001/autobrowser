@@ -4,6 +4,9 @@
   "name": "autobrowser bridge",
   "version": "0.1.7",
   "description": "Lets the local autobrowser CLI drive this browser.",
+  "icons": {
+    "128": "icons/icon128.png"
+  },
   "permissions": [
     "tabs",
     "activeTab",
@@ -23,7 +26,8 @@
     "alarms",
     "scripting",
     "webNavigation",
-    "proxy"
+    "proxy",
+    "notifications"
   ],
   "host_permissions": [
     "http://127.0.0.1:*/*",

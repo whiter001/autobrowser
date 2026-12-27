@@ -215,6 +215,8 @@ autobrowser --engine firefox open https://example.com
 
 下载管理（Chromium 扩展）用 `downloads` 命令组：`downloads list` 分页列出已跟踪的 Chrome 下载，`downloads clear` 清空跟踪缓冲区，`downloads pause <id>` / `downloads resume <id>` / `downloads cancel <id>` 暂停、恢复或取消下载，`downloads remove-file <id>` 删除已完成下载在磁盘上的文件。`id` 是 Chrome 下载的数字 id，先用 `downloads list` 确认；记录里的 `paused:true` 表示下载进行中但已暂停（此时 `state` 仍为 `in_progress`）。`resume` 可恢复暂停的进行中下载，或 state=interrupted 且 canResume=true 的下载；`cancel` 只取消下载、不删除已完成文件（记录变为 interrupted，未完成的临时文件由 Chrome 自行清理，不能用 remove-file 删除）；`remove-file` 仅对 state=complete 且文件仍存在的下载有效，只删除磁盘文件、不会清除浏览器下载历史记录（成功后记录里的 exists 变为 false）。该能力需要扩展的 downloads 权限。
 
+系统通知（Chromium 扩展）用 `notification` 命令组：`autobrowser notification create --title 任务完成 --message "批次已跑完"` 发送系统通知（可用 `--icon-url` 自定义图标，默认使用扩展内置 `icon128.png`；`--id` 自定义通知 id，最长 500 字符，同 id 已存在时会先清旧再创建，相当于覆盖更新），`notification list`（裸 `notification` 亦等价）列出本扩展当前的活动通知 id 与通知权限级别，`notification clear <id>` 清除指定通知，`notification clear --all` 一次清除本扩展全部活动通知（不会清除别的扩展的通知）。典型场景是长任务完成后弹出系统通知提醒用户；该能力需要扩展的 `notifications` 权限，升级后第一次用要在 chrome://extensions 重载扩展并接受新权限（未授权报 `NOTIFICATIONS_UNAVAILABLE`）。Chrome 的通知 API 只返回活动通知 id 集合，不提供通知标题或正文；`permissionLevel` 为 `granted` 也不代表一定会弹出横幅——macOS 系统设置里 Chrome 的通知开关若关闭，或系统处于专注/勿扰模式，横幅可能被静默抑制，以 `notification list` 查到的活动 id 为准。`notification create` 失败报 `NOTIFICATION_CREATE_FAILED` 时结果未确认，不要自动重放，先用 `notification list` 核实是否已产生通知。
+
 ## 开发与验证
 
 ```bash

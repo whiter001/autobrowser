@@ -32,6 +32,7 @@ import { readExtensionBuildInfo } from './build-info.js'
 import { createBookmarksDomain } from './bookmarks.js'
 import { createReadingListDomain } from './reading-list.js'
 import { createHistoryDomain } from './history.js'
+import { createNotificationsDomain } from './notifications.js'
 import { createBrowsingDataDomain } from './browsing-data.js'
 import { createProxyDomain } from './proxy.js'
 import { createSessionsDomain } from './sessions.js'
@@ -237,6 +238,7 @@ export function createBackgroundRuntime({ state }: { state: ExtensionState }) {
   const bookmarks = createLazy('bookmarks', () => createBookmarksDomain())
   const readingList = createLazy('readingList', () => createReadingListDomain())
   const history = createLazy('history', () => createHistoryDomain())
+  const notificationsDomain = createLazy('notificationsDomain', () => createNotificationsDomain())
   const browsingData = createLazy('browsingData', () => createBrowsingDataDomain())
   const proxyDomain = createLazy('proxyDomain', () => createProxyDomain())
   const browserSessions = createLazy('browserSessions', () => createSessionsDomain())
@@ -476,6 +478,7 @@ export function createBackgroundRuntime({ state }: { state: ExtensionState }) {
         bookmarks,
         readingList,
         history,
+        notifications: notificationsDomain,
         browsingData,
         proxy: proxyDomain,
         sessions: browserSessions,
@@ -550,6 +553,7 @@ export function createBackgroundRuntime({ state }: { state: ExtensionState }) {
     bookmarks,
     readingList,
     history,
+    notifications: notificationsDomain,
     browsingData,
     proxy: proxyDomain,
     sessions: browserSessions,

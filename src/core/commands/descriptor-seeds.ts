@@ -186,6 +186,7 @@ const COMMAND_DESCRIPTOR_SEEDS: readonly CommandDescriptorSeed[] = [
   { name: 'mouseup', tab: true, dialog: true, autoSnapshot: true },
   { name: 'mousewheel', tab: true, dialog: true, autoSnapshot: true },
   { name: 'network', tab: true, budget: { kind: 'timeout', explainLimit: true } },
+  { name: 'notification', skipQueue: true },
   {
     name: 'open',
     tab: true,

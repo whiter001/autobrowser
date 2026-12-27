@@ -1,4 +1,4 @@
-import { copyFile, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { EXTENSION_PUBLIC_KEY } from '../src/node/extension.js'
 import { createBuildInfo, formatBuildVersionName, writeBuildInfoFile } from './lib/build-info.js'
@@ -57,5 +57,10 @@ await copyFile(
   path.join(outputDir, 'offscreen-recorder.html'),
 )
 await copyFile(path.join(extensionDir, 'uninstall.html'), path.join(outputDir, 'uninstall.html'))
+await mkdir(path.join(outputDir, 'icons'), { recursive: true })
+await copyFile(
+  path.join(extensionDir, 'icons/icon128.png'),
+  path.join(outputDir, 'icons/icon128.png'),
+)
 
 console.log('Chrome extension built successfully to chrome/')

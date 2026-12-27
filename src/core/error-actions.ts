@@ -65,6 +65,26 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     action:
       'Reading chrome.proxy.settings.get failed, so the proxy state is unknown. Confirm the "proxy" permission is granted and no browser policy blocks reading proxy settings, then retry proxy; do not automatically replay the command.',
   },
+  NOTIFICATIONS_UNAVAILABLE: {
+    retryable: false,
+    action:
+      'The extension does not hold the "notifications" permission yet or chrome.notifications is unavailable. Reload the extension from chrome://extensions, accept the new "notifications" permission in the prompt, then retry the notification command.',
+  },
+  NOTIFICATION_CREATE_FAILED: {
+    retryable: false,
+    action:
+      "The notification create call failed or its result was unconfirmed, and the notification may already be showing. Run 'autobrowser notification list' to check the active notification ids before deciding whether to retry manually; never replay notification create automatically.",
+  },
+  NOTIFICATION_CLEAR_FAILED: {
+    retryable: false,
+    action:
+      "A notification clear step failed or was only partially confirmed. Run 'autobrowser notification list' to check which notification ids are still active, then decide whether to retry manually; do not automatically replay notification clear.",
+  },
+  NOTIFICATION_LIST_FAILED: {
+    retryable: false,
+    action:
+      'Reading the active notification list failed; no notification was changed. Check that the "notifications" permission is granted, then retry the notification list command manually.',
+  },
   READING_LIST_UNAVAILABLE: {
     retryable: false,
     action:

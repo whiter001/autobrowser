@@ -1171,6 +1171,48 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     '读取当前代理模式、规则摘要、PAC 摘要与 levelOfControl（只读）。',
     'autobrowser proxy get',
   ],
+  notification: [
+    '发送系统通知、列出或清除本扩展的活动通知。',
+    'autobrowser notification <create|list|clear> ...',
+    [
+      '裸 notification 默认等同于 notification list（只读查看活动通知）。',
+      '扩展需要 notifications 权限；若报 NOTIFICATIONS_UNAVAILABLE，去 chrome://extensions 重载扩展并接受新权限后重试。',
+      '只操作本扩展自己的通知，不会清除别的扩展创建的通知。',
+      'permissionLevel 返回 granted 不代表一定能弹出横幅：macOS 系统设置里 Chrome 的通知开关若关闭，或系统处于专注模式/勿扰模式，横幅可能被静默抑制；以 notification list 查到的活动通知 id 为准。',
+    ],
+  ],
+  'notification.create': [
+    '创建一条系统通知（固定 type: basic）。',
+    'autobrowser notification create --title <title> --message <message> [--icon-url <url>] [--id <notification-id>]',
+    [
+      '--title <title>  必填，通知标题（非空白字符串）',
+      '--message <message>  必填，通知正文（非空白字符串）',
+      '--icon-url <url>  可选，通知图标 URL；默认使用扩展内置 icon128.png',
+      '--id <notification-id>  可选，自定义通知 id，最长 500 字符；不传时由 Chrome 自动生成',
+      '同 id 已存在时会先清掉旧通知再创建，相当于覆盖更新该 id 的通知。',
+      '通知固定使用 type: basic；失败报 NOTIFICATION_CREATE_FAILED 时结果未确认，不要自动重放，先用 notification list 查活动 id 核实是否已产生通知。',
+      'macOS 上若系统设置关闭了 Chrome 的通知横幅，命令可能返回成功但看不到横幅。',
+    ],
+  ],
+  'notification.list': [
+    '列出本扩展当前的活动通知 id 与通知权限级别（只读）。',
+    'autobrowser notification list（裸 notification 亦等效）',
+    [
+      '返回 notificationIds（排序后的活动通知 id 数组）、total 与 permissionLevel（granted/denied；读取失败时为 null）。',
+      'Chrome 的通知 API 只提供活动通知 id 集合，不提供通知标题或正文。',
+      'permissionLevel 是 Chrome 扩展通知权限，不等于系统通知开关；OS 通知设置或专注模式仍可能阻止横幅显示。',
+    ],
+  ],
+  'notification.clear': [
+    '清除指定 id 的活动通知，或一次清除本扩展全部活动通知。',
+    'autobrowser notification clear <notification-id> | notification clear --all',
+    [
+      'clear <notification-id> 与 clear --all 必须二选一，不能同时给出。',
+      '单个 id：cleared: true 表示确实清掉了一条活动通知，cleared: false 表示该 id 当前不在活动列表（如实回执，不是异常）。',
+      '--all  只清除本扩展自己的活动通知，不会清除别的扩展的通知；回执带 total、clearedIds 与 failedIds，failedIds 为空才代表全部清除成功。',
+      '通知 id 最长 500 字符；清除失败报 NOTIFICATION_CLEAR_FAILED 时用 notification list 查当前活动 id 后再决定下一步，不自动重放。',
+    ],
+  ],
   'browsing-data': [
     '按站点清理浏览器缓存与存储数据，或查询当前允许清理的数据类型。',
     'autobrowser browsing-data <remove|settings>',

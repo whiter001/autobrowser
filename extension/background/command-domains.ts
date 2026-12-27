@@ -7,6 +7,7 @@ import type { createHistoryDomain } from './history.js'
 import type { createInitScriptDomain } from './init-scripts.js'
 import type { createMediaDomain } from './media.js'
 import type { createNetworkDomain } from './network.js'
+import type { createNotificationsDomain } from './notifications.js'
 import type { createPageInputDomain } from './page-input.js'
 import type { createPageObserveDomain } from './page-observe.js'
 import type { createProxyDomain } from './proxy.js'
@@ -34,6 +35,7 @@ export type BookmarksDomain = ReturnType<typeof createBookmarksDomain>
 export type ProxyDomain = ReturnType<typeof createProxyDomain>
 export type ReadingListDomain = ReturnType<typeof createReadingListDomain>
 export type HistoryDomain = ReturnType<typeof createHistoryDomain>
+export type NotificationsDomain = ReturnType<typeof createNotificationsDomain>
 export type BrowsingDataDomain = ReturnType<typeof createBrowsingDataDomain>
 export type SessionsDomain = ReturnType<typeof createSessionsDomain>
 export type TabGroupsDomain = ReturnType<typeof createTabGroupsDomain>
@@ -57,6 +59,7 @@ export interface CommandDomainDependencies {
   proxy: Lazy<ProxyDomain>
   readingList: Lazy<ReadingListDomain>
   history: Lazy<HistoryDomain>
+  notifications: Lazy<NotificationsDomain>
   browsingData: Lazy<BrowsingDataDomain>
   sessions: Lazy<SessionsDomain>
   tabGroups: Lazy<TabGroupsDomain>

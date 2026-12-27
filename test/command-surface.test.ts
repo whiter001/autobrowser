@@ -244,6 +244,11 @@ describe('cli argument parsing matches the command spec', () => {
     { argv: ['history', 'list', '--start', '2026-01-01T00:00:00Z'], command: 'history' },
     { argv: ['proxy'], command: 'proxy' },
     { argv: ['proxy', 'get'], command: 'proxy' },
+    { argv: ['notification'], command: 'notification' },
+    {
+      argv: ['notification', 'create', '--title', 'T', '--message', 'M'],
+      command: 'notification',
+    },
     { argv: ['tab', 'pin', 't1'], command: 'tab.pin' },
     { argv: ['tab', 'mute'], command: 'tab.mute' },
     { argv: ['tab', 'closed'], command: 'tab.closed.list' },
@@ -312,6 +317,7 @@ describe('command catalog queue and auto-snapshot capabilities', () => {
     'reading-list',
     'history',
     'proxy',
+    'notification',
     'diagnose',
   ]
   const SKIPS_TAB_QUEUE_KEY_SUBSET = [

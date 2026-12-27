@@ -13,6 +13,8 @@ const GROUP_REGISTRIES: Record<string, () => Promise<Record<string, unknown>>> =
   'reading-list': async () =>
     (await import('../src/cli/commands/reading-list.js')).readingListCommandRegistry,
   history: async () => (await import('../src/cli/commands/history.js')).historyCommandRegistry,
+  notification: async () =>
+    (await import('../src/cli/commands/notification.js')).notificationCommandRegistry,
   proxy: async () => (await import('../src/cli/commands/proxy.js')).proxyCommandRegistry,
   collect: async () => (await import('../src/cli/commands/collect.js')).collectCommandRegistry,
   diagnostics: async () =>

@@ -8,6 +8,7 @@ import { createBookmarksCommandHandler } from '../command-router-bookmarks.js'
 import { createDownloadsCommandHandler } from '../command-router-downloads.js'
 import { createReadingListCommandHandler } from '../command-router-reading-list.js'
 import { createHistoryCommandHandler } from '../command-router-history.js'
+import { createNotificationCommandHandler } from '../command-router-notification.js'
 import { createBrowsingDataCommandHandler } from '../command-router-browsing-data.js'
 import { createProxyCommandHandler } from '../command-router-proxy.js'
 import { createSessionsCommandHandler } from '../command-router-sessions.js'
@@ -114,6 +115,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     bookmarks,
     readingList,
     history,
+    notifications,
     browsingData,
     proxy,
     sessions,
@@ -170,6 +172,12 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     'handler.history',
     () => createHistoryCommandHandler({ history: history() }).handleHistoryCommand,
   )
+  const handleNotificationCommand = createLazy(
+    'handler.notification',
+    () =>
+      createNotificationCommandHandler({ notifications: notifications() })
+        .handleNotificationCommand,
+  )
   const handleBrowsingDataCommand = createLazy(
     'handler.browsingData',
     () =>
@@ -220,6 +228,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     handleBookmarksCommand,
     handleReadingListCommand,
     handleHistoryCommand,
+    handleNotificationCommand,
     handleBrowsingDataCommand,
     handleProxyCommand,
     handleSessionsCommand,

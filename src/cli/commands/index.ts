@@ -36,6 +36,8 @@ const GROUP_LOADERS: Record<CommandLoaderGroup, GroupLoader> = {
   fillform: () => import('./fillform.js').then((module) => module.fillFormCommandRegistry),
   history: () => import('./history.js').then((module) => module.historyCommandRegistry),
   media: () => import('./media.js').then((module) => module.mediaCommandRegistry),
+  notification: () =>
+    import('./notification.js').then((module) => module.notificationCommandRegistry),
   page: () => import('./page.js').then((module) => module.pageCommandRegistry),
   proxy: () => import('./proxy.js').then((module) => module.proxyCommandRegistry),
   'reading-list': () =>
