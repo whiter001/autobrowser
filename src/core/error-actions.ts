@@ -75,6 +75,11 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     action:
       'The extension does not hold the "history" permission yet. Reload it from chrome://extensions and accept the new permission in the prompt, then retry the history command.',
   },
+  HISTORY_DELETE_FAILED: {
+    retryable: false,
+    action:
+      "A history delete step failed (either the pre-delete existence check, so nothing was deleted yet, or the history.deleteUrl call with unconfirmed result). Check whether the URL is still in history with 'autobrowser history visits <url>' before deciding whether to retry; do not replay automatically.",
+  },
   BROWSING_DATA_UNAVAILABLE: {
     retryable: false,
     action:

@@ -109,6 +109,68 @@ describe('cli history command', () => {
     }
   })
 
+  test('delete 把位置参数映射为 url，不接受任何选项', async () => {
+    const url = 'https://example.com/a?x=1'
+    const result = await runCli(['history', 'delete', url], {
+      ok: true,
+      result: { deleted: true, url, visitCountBeforeDelete: 1, remainingVisits: 0 },
+    })
+    expect(result.exitCode).toBe(0)
+    expect(result.fetchCalls[0]!.body).toEqual({
+      command: 'history',
+      args: { action: 'delete', url },
+    })
+
+    for (const argv of [
+      ['history', 'delete'],
+      ['history', 'delete', 'u1', 'u2'],
+      ['history', 'delete', 'u1', '--limit', '5'],
+    ]) {
+      const rejected = await runCli(argv)
+      expect(rejected.exitCode).toBe(1)
+      expect(rejected.fetchCalls).toHaveLength(0)
+      expect(cliErrorPayload(rejected.stdout).error.code).toBe('CLI_INVALID_ARGUMENT')
+    }
+
+    const blank = await runCli(['history', 'delete', '   '])
+    expect(blank.exitCode).toBe(1)
+    expect(blank.fetchCalls).toHaveLength(0)
+    const blankError = cliErrorPayload(blank.stdout).error
+    expect(blankError.code).toBe('CLI_INVALID_ARGUMENT')
+    expect(blankError.message).toContain('non-empty exact url')
+
+    const optionError = await runCli(['history', 'delete', 'u1', '--limit', '5'])
+    expect(cliErrorPayload(optionError.stdout).error.message).toBe(
+      'unsupported history delete option: --limit',
+    )
+
+    for (const flag of ['--start', '--end', '--page-idx', '--page-size', '--cursor', '--limit']) {
+      const value =
+        flag === '--start'
+          ? '2026-01-01'
+          : flag === '--end'
+            ? '2026-01-02'
+            : flag === '--cursor'
+              ? 'abc'
+              : flag === '--page-idx'
+                ? '0'
+                : '5'
+      const rejected = await runCli(['history', 'delete', url, flag, value])
+      expect(rejected.exitCode).toBe(1)
+      expect(rejected.fetchCalls).toHaveLength(0)
+      const error = cliErrorPayload(rejected.stdout).error
+      expect(error.code).toBe('CLI_INVALID_ARGUMENT')
+      expect(error.message).toBe(`unsupported history delete option: ${flag}`)
+    }
+  })
+
+  test('delete --help 打印帮助，不发请求', async () => {
+    const result = await runCli(['history', 'delete', '--help'])
+    expect(result.exitCode).toBe(0)
+    expect(result.fetchCalls).toHaveLength(0)
+    expect(result.stdout).toContain('autobrowser history delete <url>')
+  })
+
   test('不支持的选项报用法错误，不发请求', async () => {
     for (const argv of [
       ['history', 'list', '--bogus'],
@@ -167,7 +229,7 @@ describe('cli history command', () => {
     expect(result.fetchCalls).toHaveLength(0)
     const error = cliErrorPayload(result.stdout).error
     expect(error.message).toContain('unsupported history action')
-    expect(error.message).toContain('list|search|visits')
+    expect(error.message).toContain('list|search|visits|delete')
     expect(error.suggestedAction).toContain('help history')
   })
 

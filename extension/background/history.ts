@@ -11,6 +11,7 @@ import { paginateList } from './pagination.js'
 export interface HistoryApi {
   search: (query: chrome.history.HistoryQuery) => Promise<chrome.history.HistoryItem[]>
   getVisits: (details: chrome.history.UrlDetails) => Promise<chrome.history.VisitItem[]>
+  deleteUrl: (details: chrome.history.UrlDetails) => Promise<void>
 }
 
 export interface HistoryEntry {
@@ -55,6 +56,14 @@ export interface HistoryVisitsResult {
   pagination: ReturnType<typeof paginateList>['pagination']
 }
 
+export interface HistoryDeleteResult {
+  deleted: true
+  url: string
+  visitCountBeforeDelete: number
+  remainingVisits: number | null
+  warning?: string
+}
+
 export interface HistoryDomain {
   list: (options: HistoryTimeRange, pagination: HistoryPagination) => Promise<HistoryListResult>
   search: (
@@ -62,6 +71,7 @@ export interface HistoryDomain {
     pagination: HistoryPagination,
   ) => Promise<HistoryListResult>
   visits: (url: string, pagination: HistoryPagination) => Promise<HistoryVisitsResult>
+  deleteUrl: (url: string) => Promise<HistoryDeleteResult>
 }
 
 const DEFAULT_PAGE_SIZE = 20
@@ -89,6 +99,9 @@ function requireHistoryApi(): HistoryApi {
     search: async (query: chrome.history.HistoryQuery) => await chrome.history.search(query),
     getVisits: async (details: chrome.history.UrlDetails) =>
       await chrome.history.getVisits(details),
+    deleteUrl: async (details: chrome.history.UrlDetails) => {
+      await chrome.history.deleteUrl(details)
+    },
   }
 }
 
@@ -356,5 +369,107 @@ export function createHistoryDomain(api?: HistoryApi): HistoryDomain {
       const items = await resolveApi().getVisits({ url })
       return paginateVisits(url, items.map(toHistoryVisit), pagination)
     },
+
+    deleteUrl: async (rawUrl) => {
+      if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+        throw createCodedError(
+          'history delete requires a non-empty exact url',
+          'INVALID_COMMAND_ARGS',
+          {
+            suggestedAction:
+              "Pass the exact full URL (including query and hash) from 'autobrowser history search'.",
+            details: { field: 'url' },
+          },
+        )
+      }
+      const url = rawUrl.trim()
+
+      // 删前存在性预查：Chrome history.deleteUrl 对不存在的 URL 静默成功，
+      // 直接返回 ok 会误导调用方以为删掉了真实记录。只支持精确完整 URL、不做 --domain，
+      // 避免一句话误删整个域名。
+      let beforeVisits: chrome.history.VisitItem[]
+      try {
+        const raw = await resolveApi().getVisits({ url })
+        beforeVisits = Array.isArray(raw) ? raw : []
+      } catch (error) {
+        if (hasStringCode(error)) throw error
+        throw createCodedError(
+          'failed to check history visits before delete',
+          'HISTORY_DELETE_FAILED',
+          {
+            suggestedAction:
+              'Nothing has been deleted yet: fix the history permission or environment issue, then retry.',
+            details: { field: 'url', stage: 'precheck', reason: errorReason(error) },
+          },
+        )
+      }
+      if (beforeVisits.length === 0) {
+        throw createCodedError(
+          `history URL not found in browser history: ${url.slice(0, 200)}`,
+          'INVALID_COMMAND_ARGS',
+          {
+            suggestedAction:
+              "Run 'autobrowser history search <keyword>' to find the exact stored URL; history delete matches the exact URL only and never removes a whole domain.",
+            details: { field: 'url' },
+          },
+        )
+      }
+
+      try {
+        await resolveApi().deleteUrl({ url })
+      } catch (error) {
+        if (hasStringCode(error)) throw error
+        throw createCodedError('failed to delete history URL', 'HISTORY_DELETE_FAILED', {
+          suggestedAction:
+            "Run 'autobrowser history search' or 'autobrowser history visits' to verify whether the URL was removed before retrying; do not blindly repeat the delete.",
+          details: { field: 'url', stage: 'delete', reason: errorReason(error) },
+        })
+      }
+
+      // 删后复核是 best-effort：复核本身失败不误报删除失败，只返回 null 并附 warning。
+      let remainingVisits: number | null = null
+      try {
+        const after = await resolveApi().getVisits({ url })
+        if (Array.isArray(after)) remainingVisits = after.length
+      } catch {
+        remainingVisits = null
+      }
+      if (remainingVisits === null) {
+        return {
+          deleted: true,
+          url,
+          visitCountBeforeDelete: beforeVisits.length,
+          remainingVisits: null,
+          warning:
+            'Could not read back remaining visit count after deletion; removal was submitted successfully.',
+        }
+      }
+      if (remainingVisits > 0) {
+        return {
+          deleted: true,
+          url,
+          visitCountBeforeDelete: beforeVisits.length,
+          remainingVisits,
+          warning:
+            'URL still has visit entries remaining after history.deleteUrl (possible concurrent visit or native retention); verify before assuming full removal.',
+        }
+      }
+      return {
+        deleted: true,
+        url,
+        visitCountBeforeDelete: beforeVisits.length,
+        remainingVisits: 0,
+      }
+    },
   }
+}
+
+function hasStringCode(error: unknown): boolean {
+  return (
+    typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
+  )
+}
+
+function errorReason(error: unknown): string {
+  return error instanceof Error ? error.message : 'unknown error'
 }

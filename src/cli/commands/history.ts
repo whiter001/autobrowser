@@ -140,6 +140,7 @@ const ALLOWED_OPTIONS: Record<string, readonly string[]> = {
   list: ['--start', '--end', '--limit', '--page-idx', '--page-size', '--cursor'],
   search: ['--start', '--end', '--limit', '--page-idx', '--page-size', '--cursor'],
   visits: ['--limit', '--page-idx', '--page-size', '--cursor'],
+  delete: [],
 }
 
 function assertAllowedOptions(action: string, args: HistoryCliArgs): void {
@@ -247,6 +248,14 @@ async function handleHistory(rest: string[], context: CommandContext): Promise<n
       url: args.positionals[0]!,
       ...paginationArgs(args),
     })
+    return 0
+  }
+
+  if (action === 'delete') {
+    assertPositionals(action, args, 1)
+    const url = args.positionals[0]!
+    if (!url.trim()) throw usageError('history delete requires a non-empty exact url')
+    await requestAndWrite(context, 'history', { action, url })
     return 0
   }
 

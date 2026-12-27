@@ -6,6 +6,7 @@ import {
   type HistoryTimeRange,
 } from '../extension/background/history.js'
 import { createHistoryCommandHandler } from '../extension/background/command-router-history.js'
+import { createCodedError } from '../extension/background/errors.js'
 import type { CommandRunScope } from '../extension/background/command-router-context.js'
 import type { HistoryListResult } from '../extension/background/history.js'
 import { cliErrorPayload, runCli } from './command-line-test-utils.js'
@@ -40,6 +41,7 @@ function createFakeHistoryApi(
   const visits = options.visits ?? {}
   const searchCalls: chrome.history.HistoryQuery[] = []
   const visitCalls: chrome.history.UrlDetails[] = []
+  const deletedUrls: string[] = []
 
   const api: HistoryApi = {
     search: async (query) => {
@@ -87,9 +89,16 @@ function createFakeHistoryApi(
           }) as unknown as chrome.history.VisitItem,
       )
     },
+    deleteUrl: async (details) => {
+      deletedUrls.push(details.url)
+      for (let index = items.length - 1; index >= 0; index -= 1) {
+        if (items[index]!.url === details.url) items.splice(index, 1)
+      }
+      delete visits[details.url]
+    },
   }
 
-  return { api, items, visits, searchCalls, visitCalls }
+  return { api, items, visits, searchCalls, visitCalls, deletedUrls }
 }
 
 describe('history domain', () => {
@@ -171,6 +180,7 @@ describe('history domain', () => {
         return truncated
       },
       getVisits: async () => [],
+      deleteUrl: async () => {},
     })
     await expect(cappedHistory.list({}, { limit: 100 })).rejects.toMatchObject({
       code: 'INVALID_COMMAND_ARGS',
@@ -547,6 +557,203 @@ describe('history domain', () => {
   })
 })
 
+describe('history deleteUrl', () => {
+  const url = 'https://example.com/a?x=1'
+  const otherUrl = 'https://example.com/b'
+
+  test('按精确 URL 删除：只删该 URL，返回 visitCountBeforeDelete 与 remainingVisits', async () => {
+    const { api, items, visits, deletedUrls } = createFakeHistoryApi({
+      items: [
+        { url, title: 'A', lastVisitTime: 200 },
+        { url: otherUrl, title: 'B', lastVisitTime: 100 },
+      ],
+      visits: {
+        [url]: [
+          { id: 'v1', visitTime: 100 },
+          { id: 'v2', visitTime: 200 },
+        ],
+        [otherUrl]: [{ id: 'v3', visitTime: 50 }],
+      },
+    })
+    const history = createHistoryDomain(api)
+
+    const result = await history.deleteUrl(url)
+
+    expect(result).toEqual({
+      deleted: true,
+      url,
+      visitCountBeforeDelete: 2,
+      remainingVisits: 0,
+    })
+    expect(deletedUrls).toEqual([url])
+    expect(items.map((item) => item.url)).toEqual([otherUrl])
+    expect(visits[url]).toBeUndefined()
+    expect(await history.visits(otherUrl, {})).toMatchObject({ total: 1 })
+  })
+
+  test('历史里不存在的精确 URL 报 INVALID_COMMAND_ARGS，不调用 deleteUrl', async () => {
+    const { api, deletedUrls } = createFakeHistoryApi({
+      items: [{ url: otherUrl }],
+      visits: { [otherUrl]: [{ id: 'v1', visitTime: 50 }] },
+    })
+    const history = createHistoryDomain(api)
+
+    await expect(history.deleteUrl(url)).rejects.toMatchObject({
+      code: 'INVALID_COMMAND_ARGS',
+      details: { field: 'url' },
+    })
+    expect(deletedUrls).toEqual([])
+  })
+
+  test('空白 url 报 INVALID_COMMAND_ARGS，且 getVisits/deleteUrl 均未调用', async () => {
+    const { api, visitCalls, deletedUrls } = createFakeHistoryApi()
+    const history = createHistoryDomain(api)
+
+    await expect(history.deleteUrl('  ')).rejects.toMatchObject({
+      code: 'INVALID_COMMAND_ARGS',
+      details: { field: 'url' },
+    })
+    expect(visitCalls).toEqual([])
+    expect(deletedUrls).toEqual([])
+  })
+
+  test('deleteUrl 抛普通错误时报 HISTORY_DELETE_FAILED 且只尝试一次', async () => {
+    const { api, visitCalls } = createFakeHistoryApi({
+      items: [{ url }],
+      visits: { [url]: [{ id: 'v1', visitTime: 100 }] },
+    })
+    let deleteCalls = 0
+    const history = createHistoryDomain({
+      ...api,
+      deleteUrl: async () => {
+        deleteCalls += 1
+        throw new Error('native fail')
+      },
+    })
+
+    await expect(history.deleteUrl(url)).rejects.toMatchObject({
+      code: 'HISTORY_DELETE_FAILED',
+      details: { field: 'url', stage: 'delete', reason: 'native fail' },
+    })
+    expect(deleteCalls).toBe(1)
+    expect(visitCalls).toHaveLength(1)
+  })
+
+  test('预查 getVisits 抛普通错误时报 HISTORY_DELETE_FAILED（stage=precheck），不调用 deleteUrl', async () => {
+    const { api } = createFakeHistoryApi({
+      items: [{ url }],
+      visits: { [url]: [{ id: 'v1', visitTime: 100 }] },
+    })
+    let getVisitsCalls = 0
+    let deleteCalls = 0
+    const history = createHistoryDomain({
+      ...api,
+      getVisits: async () => {
+        getVisitsCalls += 1
+        throw new Error('precheck io error')
+      },
+      deleteUrl: async () => {
+        deleteCalls += 1
+      },
+    })
+
+    let caught: unknown
+    try {
+      await history.deleteUrl(url)
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toMatchObject({
+      code: 'HISTORY_DELETE_FAILED',
+      message: expect.stringContaining('before delete'),
+      details: { field: 'url', stage: 'precheck', reason: 'precheck io error' },
+    })
+    expect((caught as Error).message).not.toContain('not found')
+    expect(getVisitsCalls).toBe(1)
+    expect(deleteCalls).toBe(0)
+  })
+
+  test('预查与 deleteUrl 的 coded 错误原样透传，不被二次包装', async () => {
+    const { api } = createFakeHistoryApi({
+      items: [{ url }],
+      visits: { [url]: [{ id: 'v1', visitTime: 100 }] },
+    })
+
+    const precheckHistory = createHistoryDomain({
+      ...api,
+      getVisits: async () => {
+        throw createCodedError('precheck coded', 'SOME_CODE')
+      },
+    })
+    await expect(precheckHistory.deleteUrl(url)).rejects.toMatchObject({ code: 'SOME_CODE' })
+
+    let deleteCalls = 0
+    const deleteHistory = createHistoryDomain({
+      ...api,
+      deleteUrl: async () => {
+        deleteCalls += 1
+        throw createCodedError('delete coded', 'OTHER_CODE')
+      },
+    })
+    await expect(deleteHistory.deleteUrl(url)).rejects.toMatchObject({ code: 'OTHER_CODE' })
+    expect(deleteCalls).toBe(1)
+  })
+
+  test('删后复核 getVisits 失败时返回 remainingVisits: null 且带非空 warning', async () => {
+    const { api } = createFakeHistoryApi({
+      items: [{ url }],
+      visits: { [url]: [{ id: 'v1', visitTime: 100 }] },
+    })
+    let getVisitsCalls = 0
+    const history = createHistoryDomain({
+      ...api,
+      getVisits: async (details) => {
+        getVisitsCalls += 1
+        if (getVisitsCalls > 1) throw new Error('readback failed')
+        return await api.getVisits(details)
+      },
+    })
+
+    const result = await history.deleteUrl(url)
+
+    expect(result).toMatchObject({
+      deleted: true,
+      url,
+      visitCountBeforeDelete: 1,
+      remainingVisits: null,
+    })
+    expect('warning' in result).toBe(true)
+    expect(typeof result.warning).toBe('string')
+    expect((result.warning ?? '').length).toBeGreaterThan(0)
+    expect(getVisitsCalls).toBe(2)
+  })
+
+  test('删后复核仍有残留访问时返回 remainingVisits 与 warning', async () => {
+    const { api } = createFakeHistoryApi({
+      items: [{ url }],
+      visits: {
+        [url]: [
+          { id: 'v1', visitTime: 100 },
+          { id: 'v2', visitTime: 200 },
+        ],
+      },
+    })
+    const history = createHistoryDomain({
+      ...api,
+      deleteUrl: async () => {
+        // 模拟原生只删掉部分访问或并发访问：数据仍有残留。
+      },
+    })
+
+    const result = await history.deleteUrl(url)
+
+    expect(result.deleted).toBe(true)
+    expect(result.visitCountBeforeDelete).toBe(2)
+    expect(result.remainingVisits).toBe(2)
+    expect(result.warning).toContain('remaining')
+  })
+})
+
 describe('history command args validation', () => {
   test('三个 action 的合法业务字段与分页字段通过校验', () => {
     for (const args of [
@@ -570,6 +777,7 @@ describe('history command args validation', () => {
         pageSize: 10,
       },
       { action: 'visits', url: 'https://example.com', cursor: 'abc' },
+      { action: 'delete', url: 'https://example.com/a?x=1' },
       {
         action: 'visits',
         url: 'https://example.com',
@@ -584,11 +792,19 @@ describe('history command args validation', () => {
 
   test('未知 action、缺失必填、越界字段与非法取值都报 INVALID_COMMAND_ARGS', () => {
     const invalidCases: Array<Record<string, unknown>> = [
-      { action: 'delete' },
       { action: 'search' },
       { action: 'search', query: '   ' },
       { action: 'visits' },
       { action: 'visits', url: '' },
+      { action: 'delete' },
+      { action: 'delete', url: '' },
+      { action: 'delete', url: 'https://example.com', query: 'x' },
+      { action: 'delete', url: 'https://example.com', startTime: '2026-01-01T00:00:00Z' },
+      { action: 'delete', url: 'https://example.com', endTime: 1_000 },
+      { action: 'delete', url: 'https://example.com', limit: 5 },
+      { action: 'delete', url: 'https://example.com', cursor: 'abc' },
+      { action: 'delete', url: 'https://example.com', pageIdx: 1 },
+      { action: 'delete', url: 'https://example.com', pageSize: 10 },
       { action: 'visits', url: 'https://example.com', startTime: '2026-01-01T00:00:00Z' },
       { action: 'visits', url: 'https://example.com', endTime: 1_000 },
       { action: 'list', query: 'docs' },
@@ -621,15 +837,15 @@ describe('history command args validation', () => {
 
   test('未知 action 与非法时间字段的 details 带 field/expected/value', () => {
     try {
-      validateCommandArgs('history', { action: 'delete' })
+      validateCommandArgs('history', { action: 'expunge' })
       throw new Error('expected validation to fail')
     } catch (error) {
       const err = error as { code?: string; details?: Record<string, unknown> }
       expect(err.code).toBe('INVALID_COMMAND_ARGS')
       expect(err.details).toMatchObject({
         field: 'action',
-        value: 'delete',
-        expected: 'list|search|visits',
+        value: 'expunge',
+        expected: 'list|search|visits|delete',
       })
     }
 
@@ -640,6 +856,26 @@ describe('history command args validation', () => {
       const err = error as { code?: string; details?: Record<string, unknown> }
       expect(err.code).toBe('INVALID_COMMAND_ARGS')
       expect(err.details).toMatchObject({ field: 'startTime', value: 'nope' })
+    }
+  })
+
+  test('delete 下禁用字段显式传 null 也被拒绝', () => {
+    for (const key of ['query', 'startTime', 'endTime', 'pageIdx', 'pageSize', 'limit', 'cursor']) {
+      const args: Record<string, unknown> = {
+        action: 'delete',
+        url: 'https://example.com',
+        [key]: null,
+      }
+      expect(() => validateCommandArgs('history', args)).toThrow(
+        /invalid command arguments for history:/,
+      )
+      try {
+        validateCommandArgs('history', args)
+      } catch (error) {
+        const err = error as { code?: string; details?: { field?: string } }
+        expect(err.code).toBe('INVALID_COMMAND_ARGS')
+        expect(err.details?.field).toBe(key)
+      }
     }
   })
 

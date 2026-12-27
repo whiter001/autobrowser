@@ -261,7 +261,12 @@ export const COMMAND_TREE: readonly CommandTreeNode[] = [
     commandNode('update'),
     commandNode('remove'),
   ]),
-  commandNode('history', [commandNode('list'), commandNode('search'), commandNode('visits')]),
+  commandNode('history', [
+    commandNode('list'),
+    commandNode('search'),
+    commandNode('visits'),
+    commandNode('delete'),
+  ]),
   // 不设默认 action：裸 browsing-data 只打印帮助，绝不默认执行删除。
   commandNode('browsing-data', [commandNode('remove'), commandNode('settings')]),
   commandNode('proxy', [commandNode('get')]),

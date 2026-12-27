@@ -1097,8 +1097,8 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
   ],
   'reading-list.remove': ['从阅读清单删除一个条目。', 'autobrowser reading-list remove <url>'],
   history: [
-    '查看与搜索浏览器历史记录，以及某个 URL 的访问明细。',
-    'autobrowser history <list|search|visits>',
+    '查看、搜索浏览器历史记录，或按精确 URL 删除历史记录。',
+    'autobrowser history <list|search|visits|delete>',
     [
       '历史记录是浏览器 profile 级数据，不依赖标签页：这些命令不需要 --tab，也不占用页面 FIFO。',
       '扩展需要 history 权限；若报 HISTORY_UNAVAILABLE，去 chrome://extensions 重载扩展并接受新权限。',
@@ -1106,6 +1106,7 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
       'Chrome 历史只保留有限的时间窗口，更早的记录由浏览器自行清理，不在 autobrowser 控制范围内。',
       '条目同时返回 lastVisitTime（epoch 毫秒）与 lastVisitIso（ISO 8601），方便直接阅读。',
       '--cursor 不能与 --page-idx 同用；--cursor 续页时查询条件需保持不变。',
+      'history delete <url> 按精确完整 URL 删除该 URL 的全部历史记录（不可恢复），不是按域名删除；建议先用 history search 查准 URL。',
     ],
   ],
   'history.list': [
@@ -1141,6 +1142,17 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
       '--page-size <n>  旧版分页大小；推荐使用 --limit',
       '--cursor <token>  上一次响应返回的 nextCursor，url 需保持不变；不能与 --page-idx 同用',
       '每条访问返回 id、visitTime/visitTimeIso（epoch 毫秒与 ISO 8601）、referringVisitId 与 transition（如 link、typed、reload）。',
+    ],
+  ],
+  'history.delete': [
+    '按精确完整 URL 删除该 URL 的全部浏览历史记录（不可恢复）。',
+    'autobrowser history delete <url>',
+    [
+      '精确匹配完整 URL（含 query 与 hash），不是模糊关键词也不是按域名删除，绝不会连带删除整个域名。',
+      '建议先用 autobrowser history search <keyword> 查到准确 URL 再删。',
+      '若浏览器历史里不存在该精确 URL，会报错（INVALID_COMMAND_ARGS）而不是假装删成功。',
+      '删除不可通过 autobrowser 恢复。',
+      '回执带 visitCountBeforeDelete 与 remainingVisits：删后复核剩余访问数非 0 时附 warning；复核失败时 remainingVisits 为 null 并附 warning。',
     ],
   ],
   proxy: [

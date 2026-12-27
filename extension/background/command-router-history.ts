@@ -70,6 +70,16 @@ export function createHistoryCommandHandler({ history }: HistoryCommandDependenc
       return await history.visits(url, readPagination(scope))
     }
 
+    if (action === 'delete') {
+      const url = readStringArg(args, 'url')
+      if (!url || !url.trim()) {
+        throw createToolError('INVALID_COMMAND_ARGS', 'history delete requires a url', {
+          details: { field: 'url' },
+        })
+      }
+      return await history.deleteUrl(url)
+    }
+
     throw createToolError('INVALID_COMMAND_ARGS', `unsupported history action: ${action}`, {
       details: { field: 'action', received: action },
     })
