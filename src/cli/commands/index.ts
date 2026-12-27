@@ -32,6 +32,7 @@ const GROUP_LOADERS: Record<CommandLoaderGroup, GroupLoader> = {
   extension: () => import('./extension.js').then((module) => module.extensionCommandRegistry),
   extract: () => import('./extract.js').then((module) => module.extractCommandRegistry),
   fillform: () => import('./fillform.js').then((module) => module.fillFormCommandRegistry),
+  history: () => import('./history.js').then((module) => module.historyCommandRegistry),
   media: () => import('./media.js').then((module) => module.mediaCommandRegistry),
   page: () => import('./page.js').then((module) => module.pageCommandRegistry),
   'reading-list': () =>

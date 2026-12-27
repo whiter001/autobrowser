@@ -166,6 +166,7 @@ const COMMAND_DESCRIPTOR_SEEDS: readonly CommandDescriptorSeed[] = [
     },
   },
   { name: 'highlight', tab: true, frame: true, dialog: true },
+  { name: 'history', skipQueue: true },
   { name: 'hover', tab: true, frame: true, dialog: true },
   { name: 'is', tab: true, frame: true, dialog: true, readonly: true },
   { name: 'keyboard', tab: true, dialog: true, autoSnapshot: true },

@@ -242,6 +242,7 @@ export const COMMAND_TREE: readonly CommandTreeNode[] = [
     commandNode('update'),
     commandNode('remove'),
   ]),
+  commandNode('history', [commandNode('list'), commandNode('search'), commandNode('visits')]),
   commandNode('network', [
     commandNode('route', [commandNode('list')]),
     commandNode('unroute'),
@@ -277,6 +278,7 @@ export type CommandLoaderGroup =
   | 'extension'
   | 'extract'
   | 'fillform'
+  | 'history'
   | 'media'
   | 'page'
   | 'reading-list'
@@ -328,6 +330,7 @@ export const COMMAND_LOADER_GROUPS: Record<CommandLoaderGroup, readonly string[]
   extension: ['extension'],
   extract: ['extract'],
   fillform: ['fillform'],
+  history: ['history'],
   media: ['download', 'media'],
   page: [
     'eval',
@@ -404,6 +407,7 @@ export const COMMAND_DEFAULT_ACTIONS: Record<string, string> = {
   downloads: 'list',
   bookmark: 'list',
   'reading-list': 'list',
+  history: 'list',
 }
 
 /**

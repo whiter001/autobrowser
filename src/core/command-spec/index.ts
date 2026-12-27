@@ -14,6 +14,7 @@ import { validateStateArgs } from './state.js'
 import { validateNetworkArgs } from './network.js'
 import { validateBookmarksArgs } from './bookmarks.js'
 import { validateReadingListArgs } from './reading-list.js'
+import { validateHistoryArgs } from './history.js'
 import { validateSessionArgs } from './session.js'
 import { validateListingArgs } from './listing.js'
 import {
@@ -128,6 +129,7 @@ function validateCommandArgsShapeFields(
   if (validateNetworkArgs(command, normalizedArgs) !== false) return
   if (validateBookmarksArgs(command, normalizedArgs) !== false) return
   if (validateReadingListArgs(command, normalizedArgs) !== false) return
+  if (validateHistoryArgs(command, normalizedArgs) !== false) return
   if (validateSessionArgs(command, normalizedArgs) !== false) return
   if (validateListingArgs(command, normalizedArgs) !== false) return
 

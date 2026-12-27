@@ -10,6 +10,7 @@ const GROUP_REGISTRIES: Record<string, () => Promise<Record<string, unknown>>> =
   bookmark: async () => (await import('../src/cli/commands/bookmark.js')).bookmarkCommandRegistry,
   'reading-list': async () =>
     (await import('../src/cli/commands/reading-list.js')).readingListCommandRegistry,
+  history: async () => (await import('../src/cli/commands/history.js')).historyCommandRegistry,
   collect: async () => (await import('../src/cli/commands/collect.js')).collectCommandRegistry,
   diagnostics: async () =>
     (await import('../src/cli/commands/diagnostics.js')).diagnosticsCommandRegistry,

@@ -2,6 +2,7 @@ import type { ExtensionState, GetTargetTab, SendDebuggerCommand } from './types.
 import type { createBookmarksDomain } from './bookmarks.js'
 import type { createDownloadsDomain } from './downloads.js'
 import type { createFileTransferDomain } from './file-transfer.js'
+import type { createHistoryDomain } from './history.js'
 import type { createInitScriptDomain } from './init-scripts.js'
 import type { createMediaDomain } from './media.js'
 import type { createNetworkDomain } from './network.js'
@@ -27,6 +28,7 @@ export type VideoDomain = ReturnType<typeof createVideoDomain>
 export type WebMcpDomain = ReturnType<typeof createWebMcpDomain>
 export type BookmarksDomain = ReturnType<typeof createBookmarksDomain>
 export type ReadingListDomain = ReturnType<typeof createReadingListDomain>
+export type HistoryDomain = ReturnType<typeof createHistoryDomain>
 
 /**
  * 命令路由与命令处理器共用的领域依赖；两边只在此基础上追加各自独有的字段。
@@ -45,6 +47,7 @@ export interface CommandDomainDependencies {
   initScripts: Lazy<InitScriptDomain>
   bookmarks: Lazy<BookmarksDomain>
   readingList: Lazy<ReadingListDomain>
+  history: Lazy<HistoryDomain>
   getTargetTab: GetTargetTab
   sendDebuggerCommand: SendDebuggerCommand
 }

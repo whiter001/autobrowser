@@ -132,6 +132,21 @@ const NON_TIMEOUT_LITERAL_ALLOWLIST: ReadonlyArray<{
     reason: '搜索结果字节上限，不是超时',
   },
   {
+    file: 'extension/background/history.ts',
+    pattern: /MAX_SEARCH_WINDOW_CAP\s*=\s*500_000/,
+    reason: 'chrome.history.search 结果窗口上限，不是超时',
+  },
+  {
+    file: 'extension/background/history.ts',
+    pattern: /MIN_SEARCH_WINDOW\s*=\s*10_000/,
+    reason: 'chrome.history.search 结果窗口下限，不是超时',
+  },
+  {
+    file: 'src/core/history-time.ts',
+    pattern: /offsetHours \* 60 \+ offsetMinutes\)\s*\*\s*60_000/,
+    reason: '时区偏移分钟到毫秒的单位换算，不是超时',
+  },
+  {
     file: 'extension/background/page-search-match-helper.ts',
     pattern: /byteMax\s*=\s*100_000/,
     reason: '搜索结果字节上限，不是超时',

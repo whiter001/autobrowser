@@ -238,6 +238,10 @@ describe('cli argument parsing matches the command spec', () => {
       command: 'reading-list',
     },
     { argv: ['reading-list', 'remove', 'https://example.com'], command: 'reading-list' },
+    { argv: ['history'], command: 'history' },
+    { argv: ['history', 'search', 'hello'], command: 'history' },
+    { argv: ['history', 'visits', 'https://example.com'], command: 'history' },
+    { argv: ['history', 'list', '--start', '2026-01-01T00:00:00Z'], command: 'history' },
   ]
 
   for (const { argv, command } of PARSER_BACKED_COMMANDS) {
@@ -273,6 +277,7 @@ describe('command catalog queue and auto-snapshot capabilities', () => {
     'command',
     'bookmark',
     'reading-list',
+    'history',
     'diagnose',
   ]
   const SKIPS_TAB_QUEUE_KEY_SUBSET = [
@@ -284,6 +289,7 @@ describe('command catalog queue and auto-snapshot capabilities', () => {
     'command',
     'bookmark',
     'reading-list',
+    'history',
     'diagnose',
   ]
   const QUEUED_KEY_SUBSET = ['goto', 'click', 'fill', 'snapshot', 'search', 'eval']

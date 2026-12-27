@@ -976,6 +976,53 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     'autobrowser reading-list update <url> [--title <title>] [--read|--unread]',
   ],
   'reading-list.remove': ['从阅读清单删除一个条目。', 'autobrowser reading-list remove <url>'],
+  history: [
+    '查看与搜索浏览器历史记录，以及某个 URL 的访问明细。',
+    'autobrowser history <list|search|visits>',
+    [
+      '历史记录是浏览器 profile 级数据，不依赖标签页：这些命令不需要 --tab，也不占用页面 FIFO。',
+      '扩展需要 history 权限；若报 HISTORY_UNAVAILABLE，去 chrome://extensions 重载扩展并接受新权限。',
+      '--start/--end 时间参数：YYYY-MM-DD 按 UTC 零点；YYYY-MM-DDTHH:mm[:ss[.SSS]] 可带 Z 或 ±HH:MM 偏移，不带时区后缀按 UTC；纯数字/数字字符串按 epoch 毫秒；拒绝 2026-02-30 等不存在的日期。',
+      'Chrome 历史只保留有限的时间窗口，更早的记录由浏览器自行清理，不在 autobrowser 控制范围内。',
+      '条目同时返回 lastVisitTime（epoch 毫秒）与 lastVisitIso（ISO 8601），方便直接阅读。',
+      '--cursor 不能与 --page-idx 同用；--cursor 续页时查询条件需保持不变。',
+    ],
+  ],
+  'history.list': [
+    '列出浏览器历史记录（默认动作），按最近访问时间倒序。',
+    'autobrowser history list [--start <iso|ms>] [--end <iso|ms>] [--limit <n>] [--page-idx <n>] [--page-size <n>] [--cursor <token>]',
+    [
+      '--start <iso|ms>  只保留该时间之后访问过的记录（YYYY-MM-DD 按 UTC 零点；YYYY-MM-DDTHH:mm[:ss[.SSS]][Z|±HH:MM]，无时区后缀按 UTC；或 epoch 毫秒）',
+      '--end <iso|ms>  只保留该时间之前访问过的记录（时间格式同 --start）',
+      '--limit <n>  每页返回的条目数（默认 20，最多 100）',
+      '--page-idx <n>  页码（从 0 开始）',
+      '--page-size <n>  旧版分页大小；推荐使用 --limit',
+      '--cursor <token>  上一次响应返回的 nextCursor，时间条件需保持不变；不能与 --page-idx 同用',
+    ],
+  ],
+  'history.search': [
+    '按标题或 URL 关键词搜索浏览器历史记录，按最近访问时间倒序。',
+    'autobrowser history search <keyword> [--start <iso|ms>] [--end <iso|ms>] [--limit <n>] [--page-idx <n>] [--page-size <n>] [--cursor <token>]',
+    [
+      '--start <iso|ms>  只保留该时间之后访问过的记录（YYYY-MM-DD 按 UTC 零点；YYYY-MM-DDTHH:mm[:ss[.SSS]][Z|±HH:MM]，无时区后缀按 UTC；或 epoch 毫秒）',
+      '--end <iso|ms>  只保留该时间之前访问过的记录（时间格式同 --start）',
+      '--limit <n>  每页返回的条目数（默认 20，最多 100）',
+      '--page-idx <n>  页码（从 0 开始）',
+      '--page-size <n>  旧版分页大小；推荐使用 --limit',
+      '--cursor <token>  上一次响应返回的 nextCursor，关键词与时间条件需保持不变；不能与 --page-idx 同用',
+    ],
+  ],
+  'history.visits': [
+    '列出某个 URL 的访问明细，按访问时间倒序。',
+    'autobrowser history visits <url> [--limit <n>] [--page-idx <n>] [--page-size <n>] [--cursor <token>]',
+    [
+      '--limit <n>  每页返回的访问条目数（默认 20，最多 100）',
+      '--page-idx <n>  页码（从 0 开始）',
+      '--page-size <n>  旧版分页大小；推荐使用 --limit',
+      '--cursor <token>  上一次响应返回的 nextCursor，url 需保持不变；不能与 --page-idx 同用',
+      '每条访问返回 id、visitTime/visitTimeIso（epoch 毫秒与 ISO 8601）、referringVisitId 与 transition（如 link、typed、reload）。',
+    ],
+  ],
   network: [
     '查看并控制网络活动。',
     'autobrowser network <route|unroute|requests|export|request|har>',

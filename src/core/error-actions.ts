@@ -60,6 +60,11 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     action:
       'The extension does not hold the "readingList" permission yet (requires Chrome 120+). Reload it from chrome://extensions and accept the new permission in the prompt, then retry the reading-list command.',
   },
+  HISTORY_UNAVAILABLE: {
+    retryable: false,
+    action:
+      'The extension does not hold the "history" permission yet. Reload it from chrome://extensions and accept the new permission in the prompt, then retry the history command.',
+  },
   READING_LIST_WRITE_UNVERIFIED: {
     retryable: false,
     action:
