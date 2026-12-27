@@ -18,6 +18,7 @@
 - `tab attach <tN> [--readonly]` / `tab detach [tN]` — 在 workspace 里复用 / 解除已有页面归属
 - `tab mark <tN> deliverable|handoff` / `tab unmark <tN>` — 标记交付或交接页面（收尾时保留），只对本 workspace 的 owned 标签生效
 - `tab pin [tN]` / `tab unpin [tN]` / `tab mute [tN]` / `tab unmute [tN]` / `tab duplicate [tN]` — 置顶、静音（浏览器级标签静音，不限于 video 元素）、复制标签；不传 tN 时用当前目标标签，`tab duplicate` 返回新 tab 摘要但不改变当前目标标签
+- `tab closed list [--limit <n>]` / `tab closed restore [session-id]` — 查看或恢复 Chrome 最近关闭的标签页/窗口（sessions 权限，最多 25 条关闭记录）；restore 不传 session-id 时恢复最近一个关闭会话，恢复能带回原窗口与浏览历史栈，优于用 history 重开 URL；未授权报 SESSIONS_UNAVAILABLE，去 chrome://extensions 重载扩展并接受新权限
 - `workspace current` / `workspace list` / `workspace release [workspace-id]` / `workspace groups [on|off|status]` / `workspace finish`
 - `workspace finish` — 显式收尾：只关闭本 workspace 创建（origin=created）且无交付/交接标记、非当前活动/前台标签的普通临时页；借用页与保留页 detach 并恢复标签组，关闭失败保留绑定并返回 success=false
 - `target show` / `target set <tN>` / `target active` / `target clear`

@@ -7,6 +7,7 @@ import {
   readStringField,
   validateSortField,
   readOptionalNonNegativeIntegerField,
+  readOptionalPositiveIntegerField,
   readBooleanField,
   readTabInputField,
   argCliHint,
@@ -29,6 +30,8 @@ const SESSION_COMMANDS: ReadonlySet<string> = new Set([
   'tab.duplicate',
   'tab.select',
   'tab.close',
+  'tab.closed.list',
+  'tab.closed.restore',
   'tab.pin',
   'tab.unpin',
   'tab.mute',
@@ -79,6 +82,23 @@ export function validateSessionArgs(
     case 'tab.unmute':
     case 'tab.duplicate':
       readTabInputField(normalizedArgs, 'handle', command)
+      return
+    case 'tab.closed.list': {
+      const pageIdx = readOptionalNonNegativeIntegerField(normalizedArgs, 'pageIdx', command)
+      readOptionalPositiveIntegerField(normalizedArgs, 'pageSize', command)
+      readOptionalPositiveIntegerField(normalizedArgs, 'limit', command)
+      const cursor = readStringField(normalizedArgs, 'cursor', command, { required: false })
+      if (pageIdx !== undefined && cursor !== undefined) {
+        throw createCommandArgsValidationError(command, 'cursor cannot be combined with pageIdx', {
+          field: 'pageIdx',
+          pageIdx,
+          cursor,
+        })
+      }
+      return
+    }
+    case 'tab.closed.restore':
+      readStringField(normalizedArgs, 'sessionId', command, { required: false })
       return
     case 'target':
       readStringField(normalizedArgs, 'action', command)

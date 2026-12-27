@@ -5,9 +5,11 @@ import {
   isValidWaitUntil,
   parseCommandListArgs,
   parseNumberArg,
+  parseOptionalNumberArg,
   parseTimeoutOption,
 } from '../parse.js'
 import { optionHintSuffix } from '../option-hints.js'
+import { getCommandActions } from './actions.js'
 import {
   helpRequested,
   helpRequestedIn,
@@ -53,6 +55,162 @@ async function handleTabControlAction(
     })
   }
   await requestAndWrite(context, `tab.${tabAction}`, handle ? { handle } : {})
+  return 0
+}
+
+function tabClosedUsageError(message: string, helpPath: string[]): CliUsageError {
+  const path = helpPath.join(' ')
+  return new CliUsageError(message, {
+    details: { path },
+    suggestedAction: `Run 'autobrowser help ${path}' to see the supported actions and options.`,
+  })
+}
+
+/** `tab closed list` 的带值选项；仅在识别选项名与帮助扫描时使用。 */
+const TAB_CLOSED_LIST_VALUE_OPTIONS = {
+  '--limit': 'limit',
+  '--page-idx': 'pageIdx',
+  '--page-size': 'pageSize',
+  '--cursor': 'cursor',
+} as const
+
+/**
+ * 在 `--` 分隔符之前扫描帮助旗标，带值选项的下一个 token 视为其值（如 `--cursor -h`）。
+ * 这样 `--bad --help` 也能先打印帮助，且 `--` 之后的 `--help` 只当字面位置参数。
+ */
+function tabClosedHelpFlagBeforeSeparator(
+  tokens: readonly string[],
+  valueOptions: Readonly<Record<string, unknown>>,
+): boolean {
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index]!
+    if (token === '--') return false
+    if (token === '--help' || token === '-h') return true
+    if (token in valueOptions) {
+      const next = tokens[index + 1]
+      if (next !== undefined && !next.startsWith('--')) index += 1
+    }
+  }
+  return false
+}
+
+interface TabClosedListArgs {
+  positionals: string[]
+  limit?: number
+  pageIdx?: number
+  pageSize?: number
+  cursor?: string
+}
+
+function parseTabClosedListArgs(tokens: string[]): TabClosedListArgs {
+  const result: TabClosedListArgs = { positionals: [] }
+  const helpPath = ['tab', 'closed', 'list']
+
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index]!
+    if (token === '--') {
+      result.positionals.push(...tokens.slice(index + 1))
+      break
+    }
+    if (!token.startsWith('--')) {
+      result.positionals.push(token)
+      continue
+    }
+
+    const equalsIndex = token.indexOf('=')
+    const name = equalsIndex === -1 ? token : token.slice(0, equalsIndex)
+    if (!(name in TAB_CLOSED_LIST_VALUE_OPTIONS)) {
+      throw tabClosedUsageError(`unsupported tab closed list option: ${name}`, helpPath)
+    }
+
+    let value: string
+    if (equalsIndex !== -1) {
+      value = token.slice(equalsIndex + 1)
+    } else {
+      const next = tokens[index + 1]
+      if (next === undefined || next.startsWith('--')) {
+        throw tabClosedUsageError(`missing value for ${name}`, helpPath)
+      }
+      value = next
+      index += 1
+    }
+
+    if (name === '--cursor') result.cursor = value
+    else if (name === '--limit') {
+      result.limit = parseOptionalNumberArg(value, 'limit', Number.NaN, { min: 1, integer: true })
+    } else if (name === '--page-idx') {
+      result.pageIdx = parseOptionalNumberArg(value, 'page idx', Number.NaN, {
+        min: 0,
+        integer: true,
+      })
+    } else {
+      result.pageSize = parseOptionalNumberArg(value, 'page size', Number.NaN, {
+        min: 1,
+        integer: true,
+      })
+    }
+  }
+
+  return result
+}
+
+async function handleTabClosedList(
+  tokens: string[],
+  context: CommandContext,
+): Promise<number | void> {
+  const helpPath = ['tab', 'closed', 'list']
+  if (tabClosedHelpFlagBeforeSeparator(tokens, TAB_CLOSED_LIST_VALUE_OPTIONS)) {
+    return context.writeHelp(helpPath)
+  }
+  const parsed = parseTabClosedListArgs(tokens)
+  if (parsed.positionals.length > 0) {
+    throw tabClosedUsageError(
+      `tab closed list does not take positional arguments: ${parsed.positionals[0]}`,
+      helpPath,
+    )
+  }
+  if (parsed.cursor !== undefined && parsed.pageIdx !== undefined) {
+    throw tabClosedUsageError('--cursor cannot be combined with --page-idx', helpPath)
+  }
+  await requestAndWrite(context, 'tab.closed.list', {
+    ...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
+    ...(parsed.pageIdx !== undefined ? { pageIdx: parsed.pageIdx } : {}),
+    ...(parsed.pageSize !== undefined ? { pageSize: parsed.pageSize } : {}),
+    ...(parsed.cursor !== undefined ? { cursor: parsed.cursor } : {}),
+  })
+  return 0
+}
+
+async function handleTabClosedRestore(
+  tokens: string[],
+  context: CommandContext,
+): Promise<number | void> {
+  const helpPath = ['tab', 'closed', 'restore']
+  if (tabClosedHelpFlagBeforeSeparator(tokens, {})) return context.writeHelp(helpPath)
+
+  const positionals: string[] = []
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index]!
+    if (token === '--') {
+      positionals.push(...tokens.slice(index + 1))
+      break
+    }
+    if (token.startsWith('--')) {
+      throw tabClosedUsageError(`unsupported tab closed restore option: ${token}`, helpPath)
+    }
+    positionals.push(token)
+  }
+  if (positionals.length > 1) {
+    throw tabClosedUsageError(
+      `unexpected extra argument for tab closed restore: ${positionals[1]}`,
+      helpPath,
+    )
+  }
+  const sessionId = positionals[0]
+  if (sessionId !== undefined && !sessionId.trim()) {
+    throw tabClosedUsageError('tab closed restore sessionId must be a non-empty string', helpPath)
+  }
+  await requestAndWrite(context, 'tab.closed.restore', sessionId !== undefined ? { sessionId } : {})
   return 0
 }
 
@@ -208,6 +366,28 @@ async function handleTab(rest: string[], context: CommandContext): Promise<numbe
       }
       await requestAndWrite(context, 'tab.close', handle ? { handle } : {})
       return 0
+    }
+
+    case 'closed': {
+      const resolution = resolveCommandAction(tabArgs[0], 'tab.closed', context, ['tab', 'closed'])
+      if (resolution.kind === 'help') return 0
+      if (resolution.kind === 'unsupported') {
+        throw new CliUsageError(
+          `unsupported tab closed action: ${resolution.token} (expected ${getCommandActions('tab.closed').join('|')})`,
+          { details: { path: 'tab closed' } },
+        )
+      }
+      // tab.closed 配了默认 action=list；missing 时同样按 list 处理。
+      const closedAction = resolution.kind === 'action' ? resolution.action : 'list'
+      const closedArgs = tabArgs.slice(1)
+      switch (closedAction) {
+        case 'list':
+          return await handleTabClosedList(closedArgs, context)
+        case 'restore':
+          return await handleTabClosedRestore(closedArgs, context)
+        default:
+          return throwCommandError(`tab closed action is not implemented: ${closedAction}`)
+      }
     }
 
     case 'pin':

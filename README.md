@@ -205,6 +205,8 @@ autobrowser --engine firefox open https://example.com
 
 历史记录（Chromium 扩展）用 `history` 命令组：`history list` 列出、`history search <keyword>` 按标题或 URL 搜索、`history visits <url>` 查看某个 URL 的访问明细，记录同时返回 `lastVisitTime` 与 `lastVisitIso`（访问明细带 `visitTimeIso`、`transition`、`referringVisitId`）。`--start` / `--end` 时间过滤接受 ISO 8601 或 epoch 毫秒（如 `2026-12-01T00:00:00Z`），列表与访问明细支持 `--limit`、`--page-idx`、`--page-size` 与 `--cursor` 分页。历史记录是浏览器 profile 级数据，不依赖标签页。该能力需要扩展的 history 权限，升级后第一次用要在 chrome://extensions 重载扩展并接受新权限；Chrome 只保留有限时间窗口的历史，更早的记录由浏览器自行清理。
 
+最近关闭（Chromium 扩展）用 `tab closed list` / `tab closed restore [session-id]`：`tab closed list` 列出 Chrome 最近关闭的标签页或窗口（最多 25 条），`tab closed restore` 不传 session-id 时恢复最近一个关闭会话，也可以传 `tab closed list` 返回的 `sessionId` 恢复指定条目。与用 `history` 重开 URL 不同，恢复能带回原窗口与浏览历史栈；恢复出的标签不会自动绑定当前 workspace，也不改变当前目标，恢复后用 `tab list` 查看新句柄。该能力需要扩展的 sessions 权限，升级后第一次用要在 chrome://extensions 重载扩展并接受新权限（未授权报 `SESSIONS_UNAVAILABLE`）；恢复失败报 `SESSION_RESTORE_FAILED`，多为 sessionId 已失效或已被消费，先重新 `tab closed list` 取最新 id 再决定是否重试。
+
 下载管理（Chromium 扩展）用 `downloads` 命令组：`downloads list` 分页列出已跟踪的 Chrome 下载，`downloads clear` 清空跟踪缓冲区，`downloads pause <id>` / `downloads resume <id>` / `downloads cancel <id>` 暂停、恢复或取消下载，`downloads remove-file <id>` 删除已完成下载在磁盘上的文件。`id` 是 Chrome 下载的数字 id，先用 `downloads list` 确认；记录里的 `paused:true` 表示下载进行中但已暂停（此时 `state` 仍为 `in_progress`）。`resume` 可恢复暂停的进行中下载，或 state=interrupted 且 canResume=true 的下载；`cancel` 只取消下载、不删除已完成文件（记录变为 interrupted，未完成的临时文件由 Chrome 自行清理，不能用 remove-file 删除）；`remove-file` 仅对 state=complete 且文件仍存在的下载有效，只删除磁盘文件、不会清除浏览器下载历史记录（成功后记录里的 exists 变为 false）。该能力需要扩展的 downloads 权限。
 
 ## 开发与验证

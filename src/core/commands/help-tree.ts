@@ -229,7 +229,7 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
   ],
   tab: [
     '管理标签页及工作区附着。',
-    'autobrowser tab <list|new|attach|detach|select|close|pin|unpin|mute|unmute|duplicate|mark|unmark>',
+    'autobrowser tab <list|new|attach|detach|select|close|closed|pin|unpin|mute|unmute|duplicate|mark|unmark>',
     [
       'tab pin/unpin/mute/unmute/duplicate 在 workspace 下要求目标标签已 attach 到当前 workspace：未绑定报 TAB_NOT_ATTACHED、属于其它 workspace 报 TAB_BUSY、readonly 附着报 WORKSPACE_READONLY；这些命令不会自动认领标签，也不会改写当前目标标签。',
     ],
@@ -276,6 +276,35 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
   'tab.duplicate': [
     '复制标签并返回新 tab 摘要，但不改变当前目标标签；不传 tN 时复制当前目标标签。',
     'autobrowser tab duplicate [tN]',
+  ],
+  'tab.closed': [
+    '查看并恢复最近关闭的标签页或窗口（基于 Chrome sessions API；与 history 不同，恢复能带回原窗口和浏览历史栈）。',
+    'autobrowser tab closed <list|restore> [session-id]',
+    [
+      'Chrome 原生只保留最近最多 25 条关闭记录，列表不会超过 25 条。',
+      '扩展需要 sessions 权限；若报 SESSIONS_UNAVAILABLE，去 chrome://extensions 重载扩展并接受新权限后重试 tab closed。',
+      'tab closed 默认等于 tab closed list。',
+    ],
+  ],
+  'tab.closed.list': [
+    '列出 Chrome 最近关闭的标签页或窗口记录（最多 25 条）。',
+    'autobrowser tab closed list [--limit <n>] [--page-idx <n>] [--page-size <n>] [--cursor <token>]',
+    [
+      '--limit <n>  每页返回的条目数（默认 20，最多 100）',
+      '--page-idx <n>  页码（从 0 开始）',
+      '--page-size <n>  旧版分页大小；推荐使用 --limit',
+      '--cursor <token>  上一次响应返回的 nextCursor；不能与 --page-idx 同用',
+      '每条记录带 sessionId、kind（tab|window）、lastModified（epoch 秒）与 lastModifiedIso（ISO 8601）；tab 条目带 url/title，window 条目带 windowId、tabCount 与 tabs 摘要；回执的 chromeMaxResults 固定为 25。',
+    ],
+  ],
+  'tab.closed.restore': [
+    '恢复最近关闭的标签页或窗口。',
+    'autobrowser tab closed restore [session-id]',
+    [
+      '不传 session-id 时恢复最近一个关闭会话；传入 session-id 时恢复指定条目（id 来自 tab closed list 的 sessionId）。',
+      '恢复出的标签不会自动绑定当前 workspace，也不改变当前目标标签；恢复后可用 tab list 查看新句柄。',
+      '恢复失败报 SESSION_RESTORE_FAILED（多为 sessionId 已过期或已被恢复消费）；先重新运行 tab closed list 取最新 sessionId 再决定是否重试，不要盲目重复恢复。',
+    ],
   ],
   'tab.mark': [
     '给当前工作区拥有的标签页打交付/交接标记，收尾时会被保留而不是关闭。',

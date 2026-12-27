@@ -96,6 +96,7 @@ export const COMMAND_TREE: readonly CommandTreeNode[] = [
       commandNode('mute'),
       commandNode('unmute'),
       commandNode('duplicate'),
+      commandNode('closed', [commandNode('list'), commandNode('restore')]),
       commandNode('mark'),
       commandNode('unmark'),
     ],
@@ -419,6 +420,7 @@ export const COMMAND_DEFAULT_ACTIONS: Record<string, string> = {
   bookmark: 'list',
   'reading-list': 'list',
   history: 'list',
+  'tab.closed': 'list',
 }
 
 /**

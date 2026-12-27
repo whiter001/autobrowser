@@ -244,6 +244,8 @@ describe('cli argument parsing matches the command spec', () => {
     { argv: ['history', 'list', '--start', '2026-01-01T00:00:00Z'], command: 'history' },
     { argv: ['tab', 'pin', 't1'], command: 'tab.pin' },
     { argv: ['tab', 'mute'], command: 'tab.mute' },
+    { argv: ['tab', 'closed'], command: 'tab.closed.list' },
+    { argv: ['tab', 'closed', 'restore', 'abc'], command: 'tab.closed.restore' },
     { argv: ['window', 'list'], command: 'window' },
     { argv: ['window', 'focus', '12'], command: 'window' },
   ]
@@ -282,6 +284,8 @@ describe('command catalog queue and auto-snapshot capabilities', () => {
     'tab.mute',
     'tab.unmute',
     'tab.duplicate',
+    'tab.closed.list',
+    'tab.closed.restore',
     'target',
     'command',
     'bookmark',

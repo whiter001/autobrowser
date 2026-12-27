@@ -25,7 +25,7 @@ describe('unified command descriptor single source', () => {
   test('lists every protocol command once and derives COMMAND_CATALOG for extension wire commands', () => {
     const names = COMMAND_DESCRIPTORS.map((d) => d.name)
     expect(new Set(names).size).toBe(names.length)
-    expect(COMMAND_DESCRIPTORS).toHaveLength(84)
+    expect(COMMAND_DESCRIPTORS).toHaveLength(86)
     expect(getCommandDescriptor('run')).toMatchObject({
       name: 'run',
       origin: 'relay',
@@ -37,7 +37,7 @@ describe('unified command descriptor single source', () => {
     const handlerCommands = createCommandHandlers(
       stub<Parameters<typeof createCommandHandlers>[0]>({}),
     ).commands
-    expect(COMMAND_CATALOG).toHaveLength(83)
+    expect(COMMAND_CATALOG).toHaveLength(85)
     expect(COMMAND_CATALOG.map((d) => d.name).sort()).toEqual([...handlerCommands].sort())
     for (const entry of COMMAND_CATALOG) {
       expect(entry.origin).toBeUndefined()

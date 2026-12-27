@@ -65,6 +65,16 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     action:
       'The extension does not hold the "history" permission yet. Reload it from chrome://extensions and accept the new permission in the prompt, then retry the history command.',
   },
+  SESSIONS_UNAVAILABLE: {
+    retryable: false,
+    action:
+      'The extension does not hold the "sessions" permission yet. Reload it from chrome://extensions and accept the new "sessions" permission in the prompt, then retry the tab closed command.',
+  },
+  SESSION_RESTORE_FAILED: {
+    retryable: false,
+    action:
+      "The restore did not succeed: the sessionId may be stale or was already consumed by a previous restore. Run 'tab closed list' to fetch the latest sessionId, then decide whether to retry; do not blindly repeat restore.",
+  },
   READING_LIST_WRITE_UNVERIFIED: {
     retryable: false,
     action:

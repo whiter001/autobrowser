@@ -234,6 +234,8 @@ const COMMAND_DESCRIPTOR_SEEDS: readonly CommandDescriptorSeed[] = [
   { name: 'storage', tab: true, frame: true, dialog: true },
   { name: 'tab.attach', skipQueue: true, wsGlobal: true },
   { name: 'tab.close', skipQueue: true, wsTarget: true, runLock: true },
+  { name: 'tab.closed.list', skipQueue: true },
+  { name: 'tab.closed.restore', skipQueue: true },
   { name: 'tab.detach', skipQueue: true, wsGlobal: true },
   { name: 'tab.duplicate', skipQueue: true },
   { name: 'tab.list', skipQueue: true, wsGlobal: true },
