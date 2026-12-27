@@ -441,6 +441,8 @@ export function createBackgroundRuntime({ state }: { state: ExtensionState }) {
         reconnect: () => connection().reconnect(),
         selfId: chrome.runtime.id,
         setEnabled: (extensionId, enabled) => chrome.management.setEnabled(extensionId, enabled),
+        uninstall: (extensionId) =>
+          chrome.management.uninstall(extensionId, { showConfirmDialog: false }),
       }),
   )
 

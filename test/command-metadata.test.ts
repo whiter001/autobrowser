@@ -369,7 +369,15 @@ describe('extension action whitelists derive from command definitions', () => {
     'text',
   ]
   const EXPECTED_DOWNLOAD_CONTROL_ACTIONS = ['pause', 'resume', 'cancel', 'remove-file']
-  const EXPECTED_EXTENSION_ACTIONS = ['list', 'info', 'reload', 'reconnect', 'enable', 'disable']
+  const EXPECTED_EXTENSION_ACTIONS = [
+    'list',
+    'info',
+    'reload',
+    'reconnect',
+    'enable',
+    'disable',
+    'uninstall',
+  ]
 
   test('find 的合法 action 与 PROTOCOL_ACTION_RULES / FIND_ACTIONS 一致', async () => {
     expect([...FIND_ACTIONS] as string[]).toEqual(EXPECTED_FIND_ACTIONS)

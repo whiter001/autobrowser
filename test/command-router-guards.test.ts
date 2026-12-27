@@ -405,7 +405,9 @@ describe('command router recovery control plane', () => {
       expect(targetCalls).toBe(callsBefore)
       await expect(
         router.handleCommand({ command: 'extension', args: { action: 'restart' } }),
-      ).rejects.toThrow('action must be list, info, reload, reconnect, enable or disable')
+      ).rejects.toThrow(
+        'action must be list, info, reload, reconnect, enable, disable or uninstall',
+      )
     } finally {
       router.cancelCommand('extension-stuck')
       await stuck.catch(() => {})

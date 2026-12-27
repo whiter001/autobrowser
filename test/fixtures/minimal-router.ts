@@ -203,6 +203,11 @@ export function createMinimalRouter(overrides?: {
           extensionEnabledCalls.push({ extensionId, enabled })
           return { id: extensionId, enabled }
         },
+        uninstall: async (extensionId: string) => ({
+          id: extensionId,
+          uninstalled: true as const,
+          name: 'sample',
+        }),
       }),
       pageInput: lazyValue(
         stubDomain<PageInputDomain>({

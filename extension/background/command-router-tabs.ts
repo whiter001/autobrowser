@@ -198,6 +198,9 @@ export function createTabsCommandHandler({
         if (action === 'disable') {
           return await extensionControl().setEnabled(readStringArg(args, 'extensionId'), false)
         }
+        if (action === 'uninstall') {
+          return await extensionControl().uninstall(readStringArg(args, 'extensionId'))
+        }
         throw createToolError(
           'INVALID_COMMAND_ARGS',
           `unsupported extension action: ${action} (expected ${(COMMAND_ACTIONS.extension?.actions ?? []).join('|')})`,

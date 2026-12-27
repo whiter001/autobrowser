@@ -69,6 +69,7 @@ export const COMMAND_TREE: readonly CommandTreeNode[] = [
     commandNode('reconnect'),
     commandNode('enable'),
     commandNode('disable'),
+    commandNode('uninstall'),
   ]),
   commandNode('replay'),
   commandNode('skill', [commandNode('sync'), commandNode('status')]),

@@ -1,6 +1,12 @@
 import { describe, expect, spyOn, test } from 'bun:test'
+import { validateCommandArgs } from '../src/core/command-spec.js'
+import { createToolError } from '../src/core/tool-error.js'
+import type { CommandRunScope } from '../extension/background/command-router-context.js'
+import { createTabsCommandHandler } from '../extension/background/command-router-tabs.js'
 import { createExtensionControl } from '../extension/background/extension-control.js'
-import { stubArray } from './test-doubles.js'
+import type { ExtensionControlDomain } from '../extension/background/extension-control.js'
+import { lazyValue } from '../extension/background/lazy.js'
+import { stub, stubArray } from './test-doubles.js'
 
 const nextTurn = () => new Promise((resolve) => setTimeout(resolve, 0))
 const extensionInfo = {
@@ -503,5 +509,262 @@ describe('extension control', () => {
       message: 'failed to re-enable extension dev-extension after disabling it: browser refused',
     })
     expect(calls).toEqual(['dev-extension:false', 'dev-extension:true'])
+  })
+})
+
+describe('extension uninstall', () => {
+  const enabledOtherExtensions = stubArray<chrome.management.ExtensionInfo>([
+    {
+      id: 'other-extension',
+      name: 'other sample',
+      version: '1.0.0',
+      enabled: true,
+      installType: 'normal',
+      type: 'extension',
+      description: 'other sample extension',
+      mayDisable: true,
+      isApp: false,
+      permissions: [],
+      hostPermissions: [],
+    },
+  ])
+
+  test('uninstalls an enabled extension once and reports the removed extension', async () => {
+    const calls: string[] = []
+    const control = createExtensionControl({
+      info,
+      list: async () => enabledOtherExtensions,
+      reload: () => {},
+      reconnect: () => {},
+      selfId: 'test-extension',
+      setEnabled: async () => {},
+      uninstall: (extensionId) => {
+        calls.push(extensionId)
+      },
+    })
+
+    expect(await control.uninstall('other-extension')).toEqual({
+      id: 'other-extension',
+      uninstalled: true,
+      name: 'other sample',
+    })
+    expect(calls).toEqual(['other-extension'])
+  })
+
+  test('uninstalls a disabled extension as well', async () => {
+    const calls: string[] = []
+    const control = createExtensionControl({
+      info,
+      list,
+      reload: () => {},
+      reconnect: () => {},
+      selfId: 'test-extension',
+      setEnabled: async () => {},
+      uninstall: (extensionId) => {
+        calls.push(extensionId)
+      },
+    })
+
+    expect(await control.uninstall('disabled-extension')).toEqual({
+      id: 'disabled-extension',
+      uninstalled: true,
+      name: 'disabled sample',
+    })
+    expect(calls).toEqual(['disabled-extension'])
+  })
+
+  test('rejects an unknown extension without calling the uninstall API', async () => {
+    const calls: string[] = []
+    const control = createExtensionControl({
+      info,
+      list,
+      reload: () => {},
+      reconnect: () => {},
+      selfId: 'test-extension',
+      setEnabled: async () => {},
+      uninstall: (extensionId) => {
+        calls.push(extensionId)
+      },
+    })
+
+    await expect(control.uninstall('missing-extension')).rejects.toMatchObject({
+      code: 'EXTENSION_NOT_FOUND',
+      message: 'extension not found: missing-extension',
+      details: { extensionId: 'missing-extension' },
+    })
+    expect(calls).toEqual([])
+  })
+
+  test('rejects uninstalling autobrowser itself without calling the uninstall API', async () => {
+    const calls: string[] = []
+    const control = createExtensionControl({
+      info,
+      list,
+      reload: () => {},
+      reconnect: () => {},
+      selfId: 'test-extension',
+      setEnabled: async () => {},
+      uninstall: (extensionId) => {
+        calls.push(extensionId)
+      },
+    })
+
+    await expect(control.uninstall('test-extension')).rejects.toMatchObject({
+      code: 'EXTENSION_SELF_UNINSTALL',
+      retryable: false,
+      message: 'cannot uninstall the autobrowser extension itself',
+    })
+    expect(calls).toEqual([])
+  })
+
+  test('rejects an extension that cannot be disabled without calling the uninstall API', async () => {
+    const calls: string[] = []
+    const control = createExtensionControl({
+      info,
+      list: async () =>
+        stubArray<chrome.management.ExtensionInfo>([
+          {
+            id: 'policy-extension',
+            name: 'policy sample',
+            version: '1.0.0',
+            enabled: true,
+            installType: 'admin',
+            type: 'extension',
+            description: 'policy managed extension',
+            mayDisable: false,
+            isApp: false,
+            permissions: [],
+            hostPermissions: [],
+          },
+        ]),
+      reload: () => {},
+      reconnect: () => {},
+      selfId: 'test-extension',
+      setEnabled: async () => {},
+      uninstall: (extensionId) => {
+        calls.push(extensionId)
+      },
+    })
+
+    await expect(control.uninstall('policy-extension')).rejects.toMatchObject({
+      code: 'EXTENSION_UNINSTALL_UNSUPPORTED',
+      retryable: false,
+      details: { extensionId: 'policy-extension' },
+    })
+    expect(calls).toEqual([])
+  })
+
+  test('wraps a native uninstall failure with a non-retryable coded error and plain reason', async () => {
+    const control = createExtensionControl({
+      info,
+      list: async () => enabledOtherExtensions,
+      reload: () => {},
+      reconnect: () => {},
+      selfId: 'test-extension',
+      setEnabled: async () => {},
+      uninstall: async () => {
+        throw new Error('native denied')
+      },
+    })
+
+    let caught: unknown
+    try {
+      await control.uninstall('other-extension')
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toMatchObject({
+      code: 'EXTENSION_UNINSTALL_FAILED',
+      retryable: false,
+      details: { extensionId: 'other-extension', reason: 'native denied' },
+    })
+    expect((caught as { details?: unknown }).details).toEqual({
+      extensionId: 'other-extension',
+      reason: 'native denied',
+    })
+  })
+
+  test('keeps a coded error from the uninstall dependency instead of wrapping it', async () => {
+    const control = createExtensionControl({
+      info,
+      list: async () => enabledOtherExtensions,
+      reload: () => {},
+      reconnect: () => {},
+      selfId: 'test-extension',
+      setEnabled: async () => {},
+      uninstall: async () => {
+        throw createToolError('EXTENSION_NOT_FOUND', 'already gone')
+      },
+    })
+
+    await expect(control.uninstall('other-extension')).rejects.toMatchObject({
+      code: 'EXTENSION_NOT_FOUND',
+      message: 'already gone',
+    })
+  })
+})
+
+describe('extension uninstall protocol validation', () => {
+  function captureValidationError(args: unknown): { code?: string; message: string } {
+    try {
+      validateCommandArgs('extension', args)
+    } catch (error) {
+      return error as { code?: string; message: string }
+    }
+    throw new Error('expected validateCommandArgs to throw')
+  }
+
+  test('accepts uninstall with a non-empty extensionId', () => {
+    expect(() =>
+      validateCommandArgs('extension', { action: 'uninstall', extensionId: 'abc' }),
+    ).not.toThrow()
+  })
+
+  test('rejects uninstall without extensionId', () => {
+    const error = captureValidationError({ action: 'uninstall' })
+    expect(error.code).toBe('INVALID_COMMAND_ARGS')
+    expect(error.message).toContain('extensionId must be a non-empty string')
+  })
+
+  test('rejects uninstall with an empty extensionId', () => {
+    const error = captureValidationError({ action: 'uninstall', extensionId: '' })
+    expect(error.code).toBe('INVALID_COMMAND_ARGS')
+    expect(error.message).toContain('extensionId must be a non-empty string')
+  })
+
+  test('rejects an unexpected extensionId on actions that do not accept it', () => {
+    const error = captureValidationError({ action: 'list', extensionId: 'abc' })
+    expect(error.code).toBe('INVALID_COMMAND_ARGS')
+    expect(error.message).toContain('unexpected argument: extensionId')
+  })
+})
+
+describe('extension uninstall routing', () => {
+  test('routes extension uninstall to extensionControl().uninstall', async () => {
+    const calls: string[] = []
+    const extensionControl = lazyValue(
+      stub<ExtensionControlDomain>({
+        uninstall: async (extensionId: string) => {
+          calls.push(extensionId)
+          return { id: extensionId, uninstalled: true, name: 'sample' }
+        },
+      }),
+    )
+    const { handleTabsCommand } = createTabsCommandHandler(
+      stub<Parameters<typeof createTabsCommandHandler>[0]>({ extensionControl }),
+    )
+
+    const result = await handleTabsCommand(
+      stub<CommandRunScope>({
+        command: 'extension',
+        action: 'uninstall',
+        args: { extensionId: 'abc' },
+        tabId: null,
+        frameSelector: null,
+      }),
+    )
+
+    expect(calls).toEqual(['abc'])
+    expect(result).toEqual({ id: 'abc', uninstalled: true, name: 'sample' })
   })
 })

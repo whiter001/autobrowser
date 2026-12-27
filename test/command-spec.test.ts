@@ -132,11 +132,11 @@ describe('command specs', () => {
     expect(() => validateCommandArgs('extension', { action: 'info', extensionId: 123 })).toThrow(
       'extensionId must be a string',
     )
-    for (const action of ['enable', 'disable']) {
+    for (const action of ['enable', 'disable', 'uninstall']) {
       expect(() =>
         validateCommandArgs('extension', { action, extensionId: 'other-extension' }),
       ).not.toThrow()
-      // enable/disable 必须带非空字符串 extensionId
+      // enable/disable/uninstall 必须带非空字符串 extensionId
       for (const extensionId of [undefined, null, '', '   ', 123]) {
         expect(() => validateCommandArgs('extension', { action, extensionId })).toThrow(
           'invalid command arguments for extension:',
@@ -155,7 +155,7 @@ describe('command specs', () => {
       )
     }
     expect(() => validateCommandArgs('extension', { action: 'restart' })).toThrow(
-      'action must be list, info, reload, reconnect, enable or disable',
+      'action must be list, info, reload, reconnect, enable, disable or uninstall',
     )
   })
 

@@ -1,5 +1,5 @@
 /**
- * extension 命令组：reload/info 可选 extensionId，enable/disable 必填 extensionId，其余 action 不带 extensionId。
+ * extension 命令组：reload/info 可选 extensionId，enable/disable/uninstall 必填 extensionId，其余 action 不带 extensionId。
  */
 
 import { COMMAND_ACTIONS } from '../commands/schema.js'
@@ -23,7 +23,7 @@ export function validateExtensionArgs(
   switch (command) {
     case 'extension': {
       const action = readStringField(normalizedArgs, 'action', command)
-      if (action === 'enable' || action === 'disable') {
+      if (action === 'enable' || action === 'disable' || action === 'uninstall') {
         readStringField(normalizedArgs, 'extensionId', command)
         return
       }

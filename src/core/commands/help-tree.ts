@@ -117,12 +117,13 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     ],
   ],
   extension: [
-    '列出已安装扩展、查看扩展版本/构建信息、重新加载扩展代码、启用或禁用其他扩展，或仅重建 relay 连接。不带 id 的 reload/reconnect 在收到确认后异步执行；请用 status 确认是否恢复。',
-    'autobrowser extension <list|info|reload|reconnect|enable|disable> [extension-id]',
+    '列出已安装扩展、查看扩展版本/构建信息、重新加载扩展代码、启用、禁用或卸载其他扩展，或仅重建 relay 连接。不带 id 的 reload/reconnect 在收到确认后异步执行；请用 status 确认是否恢复。',
+    'autobrowser extension <list|info|reload|reconnect|enable|disable|uninstall> [extension-id]',
     [
       '仅适用于 Chromium 扩展；无需标签页或 frame 目标。',
       '确认消息只报告 reloading/reconnecting 与 reconnectExpected，并不代表已经恢复。稍等片刻后运行 autobrowser status，再用 extension info 确认版本/构建。',
       'extension reload <extension-id> 仅支持已启用、可禁用的 development 未打包扩展（extension list 的 installType）；通过禁用→启用触发从磁盘重读代码，期间该扩展会短暂停用，且 manifest.json 的变更不会生效（仍需 chrome://extensions 手动重载或扩展自身 reload）。',
+      'extension uninstall <extension-id> 直接卸载已安装扩展且不弹原生确认框，成功后只能重新安装恢复；不能卸载 autobrowser 自身。',
       '能力协商用于确认特性兼容性；版本/构建信息仅用于诊断。',
     ],
   ],
@@ -149,6 +150,10 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
   'extension.disable': [
     '禁用一个已安装的扩展。用 extension list 获取 extension-id；浏览器可能显示原生确认 UI。不能禁用 autobrowser 自身，需要时请在 chrome://extensions 或 edge://extensions 手动处理。',
     'autobrowser extension disable <extension-id>',
+  ],
+  'extension.uninstall': [
+    '卸载一个已安装的扩展（直接执行，不弹原生确认框；成功后无法自动恢复，只能重新安装）。支持已启用或已禁用的扩展；不能卸载 autobrowser 自身。',
+    'autobrowser extension uninstall <extension-id>',
   ],
   replay: [
     '重放最近一次记录的命令。',

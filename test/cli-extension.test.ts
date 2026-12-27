@@ -51,14 +51,24 @@ async function runExtension(args: string[]) {
                   ? request.args.extensionId
                     ? { id: request.args.extensionId, name: 'sample extension', version: '2.0.0' }
                     : extensionInfo
-                  : action === 'enable' || action === 'disable'
-                    ? { id: request.args.extensionId, enabled: action === 'enable' }
-                    : action === 'reload' && request.args.extensionId
-                      ? { id: request.args.extensionId, reloaded: true, installType: 'development' }
-                      : {
-                          [action === 'reload' ? 'reloading' : 'reconnecting']: true,
-                          reconnectExpected: true,
-                        }
+                  : action === 'uninstall'
+                    ? {
+                        id: request.args.extensionId,
+                        uninstalled: true,
+                        name: 'sample extension',
+                      }
+                    : action === 'enable' || action === 'disable'
+                      ? { id: request.args.extensionId, enabled: action === 'enable' }
+                      : action === 'reload' && request.args.extensionId
+                        ? {
+                            id: request.args.extensionId,
+                            reloaded: true,
+                            installType: 'development',
+                          }
+                        : {
+                            [action === 'reload' ? 'reloading' : 'reconnecting']: true,
+                            reconnectExpected: true,
+                          }
             return Response.json({ ok: true, result })
           },
         },
@@ -136,6 +146,18 @@ describe('cli extension command', () => {
     })
   }
 
+  test('forwards uninstall with the extension id and writes the result', async () => {
+    const result = await runExtension(['uninstall', 'other-extension'])
+    expect(result.code).toBe(0)
+    expect(result.requests).toEqual([
+      { command: 'extension', args: { action: 'uninstall', extensionId: 'other-extension' } },
+    ])
+    expect(JSON.parse(result.stdout)).toEqual({
+      ok: true,
+      result: { id: 'other-extension', uninstalled: true, name: 'sample extension' },
+    })
+  })
+
   test('forwards list without ambient targets and writes the full extension array', async () => {
     const result = await runExtension(['list'])
     expect(result.code).toBe(0)
@@ -190,6 +212,7 @@ describe('cli extension command', () => {
     ['info', 'other-extension', 'extra'],
     ['enable', 'other-extension', 'extra'],
     ['disable', 'other-extension', 'extra'],
+    ['uninstall', 'other-extension', 'extra'],
   ]) {
     test(`rejects invalid arguments ${JSON.stringify(args)} without forwarding`, async () => {
       const result = await runExtension(args)
@@ -201,7 +224,7 @@ describe('cli extension command', () => {
     })
   }
 
-  for (const action of ['enable', 'disable']) {
+  for (const action of ['enable', 'disable', 'uninstall']) {
     test(`rejects ${action} without an extension id`, async () => {
       const result = await runExtension([action])
       expect(result.code).toBe(1)
@@ -211,6 +234,13 @@ describe('cli extension command', () => {
       )
     })
   }
+
+  test('rejects uninstall with a whitespace-only extension id without forwarding', async () => {
+    const result = await runExtension(['uninstall', '   '])
+    expect(result.code).toBe(1)
+    expect(result.requests).toEqual([])
+    expect(result.stdout + result.stderr).toContain('missing extension id for extension uninstall')
+  })
 
   test('help explains code reload, relay reconnect and recovery confirmation', () => {
     expect(printHelp(['extension'])).toContain('在收到确认后异步执行')
@@ -249,6 +279,7 @@ describe('cli extension command', () => {
     [['reconnect', '-h'], 'autobrowser extension reconnect'],
     [['enable', 'foo', '--help'], 'autobrowser extension enable <extension-id>'],
     [['disable', '--help'], 'autobrowser extension disable <extension-id>'],
+    [['uninstall', '--help'], 'autobrowser extension uninstall <extension-id>'],
   ] as const) {
     test(`prints help for ${args.join(' ')} without sending a request`, async () => {
       const result = await runExtension([...args])

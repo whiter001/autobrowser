@@ -536,6 +536,21 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     action:
       'autobrowser will not disable itself because that would cut the relay. Disable or remove the autobrowser extension manually from chrome://extensions or edge://extensions if you really need to.',
   },
+  EXTENSION_SELF_UNINSTALL: {
+    retryable: false,
+    action:
+      'autobrowser will not uninstall itself because that would cut the relay and the control channel. Uninstalling the autobrowser bridge is irreversible; remove it manually from chrome://extensions or edge://extensions only if you really need to.',
+  },
+  EXTENSION_UNINSTALL_UNSUPPORTED: {
+    retryable: false,
+    action:
+      'This extension is protected by browser policy or marked as non-disableable, so autobrowser cannot uninstall it. Remove it through your browser policy or the extension management page (chrome://extensions or edge://extensions); autobrowser uninstall cannot bypass that restriction.',
+  },
+  EXTENSION_UNINSTALL_FAILED: {
+    retryable: false,
+    action:
+      "The underlying uninstall call failed and the result is unconfirmed. First run 'autobrowser extension list' or 'autobrowser extension info <id>' to check whether the extension is still installed; only retry if it remains installed and is user-removable. If policy blocks removal, remove it manually from chrome://extensions or edge://extensions.",
+  },
   FRAME_NOT_FOUND: {
     retryable: false,
     action:

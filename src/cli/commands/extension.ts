@@ -23,10 +23,10 @@ const handleExtension = createActionCommand({
   handle: async (rest, context, action) => {
     // 二级帮助必须在参数校验之前截住，否则 `extension reload --help` 会被当成 extensionId。
     if (helpRequestedInArgs(rest, context, ['extension', action])) return 0
-    // enable/disable 必须带单个非空位置参数 extensionId；reload/info 可选同一位置参数；其余 action 仍不带参数。
-    if (action === 'enable' || action === 'disable') {
+    // enable/disable/uninstall 必须带单个非空位置参数 extensionId；reload/info 可选同一位置参数；其余 action 仍不带参数。
+    if (action === 'enable' || action === 'disable' || action === 'uninstall') {
       const extensionId = rest[0]
-      if (!extensionId) {
+      if (!extensionId?.trim()) {
         return throwCommandError(`missing extension id for extension ${action}`)
       }
       if (rest.length > 1) {

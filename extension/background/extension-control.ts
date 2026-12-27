@@ -54,6 +54,13 @@ interface ExtensionEnabledResult {
   enabled: boolean
 }
 
+/** 卸载已安装扩展的结果：成功后扩展已被移除，只能重新安装恢复。 */
+interface ExtensionUninstallResult {
+  id: string
+  uninstalled: true
+  name: string
+}
+
 /** 重载 autobrowser 自身时的异步回执；带 extension-id 重载其他扩展则等待禁用→启用完成。 */
 type ExtensionReloadResult =
   | { reloading: true; reconnectExpected: true }
@@ -67,7 +74,31 @@ interface ExtensionControlDependencies {
   /** autobrowser 自身的扩展 id，用于拦截禁用自身 */
   selfId: string
   setEnabled: (extensionId: string, enabled: boolean) => void | Promise<void>
+  /** 卸载已安装扩展；默认走 chrome.management.uninstall 且不弹原生确认框 */
+  uninstall?: (extensionId: string) => void | Promise<void>
   schedule?: (callback: () => void, delayMs: number) => unknown
+}
+
+/** 已被上层编码的错误不再二次包装，保留原始错误码与 details。 */
+function hasErrorCode(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    typeof error.code === 'string' &&
+    error.code.length > 0
+  )
+}
+
+function defaultUninstall(extensionId: string): void | Promise<void> {
+  if (typeof chrome === 'undefined' || typeof chrome.management?.uninstall !== 'function') {
+    throw createToolError(
+      'EXTENSION_UNINSTALL_UNSUPPORTED',
+      'this browser does not expose chrome.management.uninstall',
+      { details: { extensionId } },
+    )
+  }
+  return chrome.management.uninstall(extensionId, { showConfirmDialog: false })
 }
 
 export interface ExtensionControlDomain {
@@ -78,10 +109,12 @@ export interface ExtensionControlDomain {
   reload: (extensionId?: string) => ExtensionReloadResult | Promise<ExtensionReloadResult>
   reconnect: () => { reconnecting: true; reconnectExpected: true }
   setEnabled: (extensionId: string, enabled: boolean) => Promise<ExtensionEnabledResult>
+  /** 卸载已安装扩展（已启用或禁用均可）；不能卸载自身或策略保护的扩展 */
+  uninstall: (extensionId: string) => Promise<ExtensionUninstallResult>
 }
 
 /**
- * 创建扩展自身的控制能力：版本信息、已安装扩展清单、重载、重连与启用/禁用其他扩展。
+ * 创建扩展自身的控制能力：版本信息、已安装扩展清单、重载、重连、启用/禁用与卸载其他扩展。
  */
 export function createExtensionControl({
   info,
@@ -90,6 +123,7 @@ export function createExtensionControl({
   reconnect,
   selfId,
   setEnabled: applyEnabled,
+  uninstall: applyUninstall = defaultUninstall,
   schedule = (callback, delayMs) => setTimeout(callback, delayMs),
 }: ExtensionControlDependencies): ExtensionControlDomain {
   function defer(action: string, callback: () => void | Promise<void>): void {
@@ -198,6 +232,45 @@ export function createExtensionControl({
       }
       await applyEnabled(extensionId, enabled)
       return { id: extensionId, enabled }
+    },
+    async uninstall(extensionId) {
+      const installed = (await list()).find((extension) => extension.id === extensionId)
+      if (!installed) {
+        throw createToolError('EXTENSION_NOT_FOUND', `extension not found: ${extensionId}`, {
+          suggestedAction: "Run 'autobrowser extension list' to get an installed extension id.",
+          details: { extensionId },
+        })
+      }
+      if (extensionId === selfId) {
+        throw createToolError(
+          'EXTENSION_SELF_UNINSTALL',
+          'cannot uninstall the autobrowser extension itself',
+          { details: { extensionId } },
+        )
+      }
+      if (installed.mayDisable === false) {
+        throw createToolError(
+          'EXTENSION_UNINSTALL_UNSUPPORTED',
+          `extension ${extensionId} cannot be uninstalled (may be managed by browser policy)`,
+          { details: { extensionId } },
+        )
+      }
+      // 与 reload 不同：禁用的扩展也允许卸载，不检查 enabled。
+      try {
+        await applyUninstall(extensionId)
+      } catch (error) {
+        if (hasErrorCode(error)) throw error
+        const reason = error instanceof Error ? error.message : String(error)
+        throw createToolError(
+          'EXTENSION_UNINSTALL_FAILED',
+          `failed to uninstall extension ${extensionId}: ${reason}`,
+          {
+            suggestedAction: `Run 'autobrowser extension list' or 'autobrowser extension info ${extensionId}' to confirm whether the extension is still installed before retrying; only retry if it remains installed and is removable by the user, otherwise remove it manually from chrome://extensions.`,
+            details: { extensionId, reason },
+          },
+        )
+      }
+      return { id: extensionId, uninstalled: true, name: installed.name }
     },
   }
 }
