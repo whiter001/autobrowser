@@ -12,6 +12,7 @@ import type { createPageObserveDomain } from './page-observe.js'
 import type { createReadingListDomain } from './reading-list.js'
 import type { createSessionDomain } from './session.js'
 import type { createSessionsDomain } from './sessions.js'
+import type { createTabGroupsDomain } from './tab-groups.js'
 import type { createTracingDomain } from './tracing.js'
 import type { createVideoDomain } from './video.js'
 import type { createWebMcpDomain } from './webmcp.js'
@@ -33,6 +34,7 @@ export type ReadingListDomain = ReturnType<typeof createReadingListDomain>
 export type HistoryDomain = ReturnType<typeof createHistoryDomain>
 export type BrowsingDataDomain = ReturnType<typeof createBrowsingDataDomain>
 export type SessionsDomain = ReturnType<typeof createSessionsDomain>
+export type TabGroupsDomain = ReturnType<typeof createTabGroupsDomain>
 
 /**
  * 命令路由与命令处理器共用的领域依赖；两边只在此基础上追加各自独有的字段。
@@ -54,6 +56,7 @@ export interface CommandDomainDependencies {
   history: Lazy<HistoryDomain>
   browsingData: Lazy<BrowsingDataDomain>
   sessions: Lazy<SessionsDomain>
+  tabGroups: Lazy<TabGroupsDomain>
   getTargetTab: GetTargetTab
   sendDebuggerCommand: SendDebuggerCommand
 }

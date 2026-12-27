@@ -102,6 +102,13 @@ export const COMMAND_TREE: readonly CommandTreeNode[] = [
     ],
     ['tabs'],
   ),
+  commandNode('tab-group', [
+    commandNode('list'),
+    commandNode('create'),
+    commandNode('update'),
+    commandNode('add'),
+    commandNode('ungroup'),
+  ]),
   commandNode('target', [
     commandNode('show'),
     commandNode('set'),
@@ -302,6 +309,7 @@ export type CommandLoaderGroup =
   | 'server'
   | 'skill'
   | 'state'
+  | 'tab-group'
   | 'tabs'
   | 'version'
   | 'webmcp'
@@ -378,6 +386,7 @@ export const COMMAND_LOADER_GROUPS: Record<CommandLoaderGroup, readonly string[]
   server: ['help', 'server', 'connect', 'status', 'doctor', 'replay', 'config', 'session'],
   skill: ['skill'],
   state: ['cookies', 'storage', 'set', 'clipboard', 'state', 'network'],
+  'tab-group': ['tab-group'],
   tabs: ['tab', 'target', 'command', 'workspace', 'open', 'goto'],
   version: ['version'],
   webmcp: ['webmcp'],

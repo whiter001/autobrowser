@@ -85,6 +85,11 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     action:
       "The restore did not succeed: the sessionId may be stale or was already consumed by a previous restore. Run 'tab closed list' to fetch the latest sessionId, then decide whether to retry; do not blindly repeat restore.",
   },
+  TAB_GROUPS_UNAVAILABLE: {
+    retryable: false,
+    action:
+      'The extension does not expose the tabGroups API yet. Reload the extension from chrome://extensions so the "tabGroups" permission declared in the manifest is granted, then retry the tab-group command.',
+  },
   READING_LIST_WRITE_UNVERIFIED: {
     retryable: false,
     action:

@@ -320,6 +320,63 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     '清除标签页的交付/交接标记；归属限制与 tab mark 相同。',
     'autobrowser tab unmark <tN>',
   ],
+  'tab-group': [
+    '管理 Chrome 原生标签组：查看、新建、修改、加入标签与移出标签（Chromium 扩展；tabGroups 权限已在 manifest 中）。',
+    'autobrowser tab-group <list|create|update|add|ungroup>',
+    [
+      '只操作浏览器原生标签组，不依赖标签页队列；不认领 workspace 归属，也不抢占当前目标标签。',
+      'Chrome 没有创建空组或删除空组的独立 API：create 用给定标签新建组（至少 1 个标签），组内标签全部移出后 Chrome 自动解散组。',
+      '与 workspace groups 的关系：workspace groups 开启时，workspace 会自动给它管理的标签分组/染色；tab-group 的手动操作可能与 workspace 自动分组互相覆盖，建议用于非 workspace 标签，或先执行 workspace groups off 关闭自动分组再手动整理。',
+      'handle 用 tab list 返回的 tN；groupId 来自 tab-group list。写入命令都会先校验全部标签存在再执行，避免只分组了一部分标签。',
+      '颜色共 9 种：grey、blue、red、yellow、green、pink、purple、cyan、orange（大小写不敏感）。',
+    ],
+  ],
+  'tab-group.list': [
+    '列出原生标签组及其标签。',
+    'autobrowser tab-group list',
+    [
+      '返回每个组的 groupId、title、color、collapsed、windowId、tabCount 与按标签顺序排列的 tabs（tabId/handle/url/title/active）；未分组的标签不会出现。',
+      '排序按 windowId、组内最小标签下标、groupId 升序；groupId 用于 tab-group update / add。',
+    ],
+  ],
+  'tab-group.create': [
+    '用给定标签新建一个原生标签组，并可同时设置标题、颜色与折叠状态。',
+    'autobrowser tab-group create <tN...> [--title <title>] [--color <color>] [--collapsed]',
+    [
+      '至少给 1 个标签 handle（来自 tab list 的 tN）；Chrome 的 tabGroups API 没有创建空组 API，组必须由至少 1 个标签产生。',
+      '--title <title>  组标题；--title= 可传空串清空组名',
+      '--color <color>  组颜色，9 种可选：grey、blue、red、yellow、green、pink、purple、cyan、orange（大小写不敏感）',
+      '--collapsed  新建后折叠组',
+      '执行前先校验全部标签存在，任一标签不存在则整条失败且不会分组，避免部分分组。',
+    ],
+  ],
+  'tab-group.update': [
+    '修改已有标签组的标题、颜色或折叠状态。',
+    'autobrowser tab-group update <group-id> [--title <title>] [--color <color>] [--collapsed|--expanded]',
+    [
+      'group-id 来自 tab-group list 的 groupId（正整数）；组不存在报 INVALID_COMMAND_ARGS。',
+      '--title <title>  新标题；--title= 传空串清空组名',
+      '--color <color>  新颜色，9 种可选：grey、blue、red、yellow、green、pink、purple、cyan、orange（大小写不敏感）',
+      '--collapsed | --expanded  折叠或展开组；两者不能同时使用',
+      '至少提供 --title、--color、--collapsed、--expanded 中的一项；只下发实际给出的字段。',
+    ],
+  ],
+  'tab-group.add': [
+    '把标签加入已有的原生标签组。',
+    'autobrowser tab-group add <group-id> <tN...>',
+    [
+      'group-id 来自 tab-group list 的 groupId（正整数）；至少给 1 个标签 handle（来自 tab list 的 tN）。',
+      '先校验组与全部标签都存在再执行，避免部分加入；标签原先在其他组时会移动到目标组。',
+    ],
+  ],
+  'tab-group.ungroup': [
+    '把标签移出它们所在的标签组。',
+    'autobrowser tab-group ungroup <tN...>',
+    [
+      '至少给 1 个标签 handle（来自 tab list 的 tN）；先校验全部标签存在再执行。',
+      '只对已分组的标签调用取消分组，未分组的标签会被忽略。组内标签清空后 Chrome 自动解散组（没有单独删除空组的 API）。',
+    ],
+  ],
   target: ['查看或更改持久化的目标标签页。', 'autobrowser target <show|set|active|clear>'],
   'target.show': ['显示持久化目标。', 'autobrowser target show'],
   'target.set': ['按稳定句柄设置目标。', 'autobrowser target set <tN>'],

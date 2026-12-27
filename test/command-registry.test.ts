@@ -28,6 +28,8 @@ const GROUP_REGISTRIES: Record<string, () => Promise<Record<string, unknown>>> =
   server: async () => (await import('../src/cli/commands/server.js')).serverCommandRegistry,
   skill: async () => (await import('../src/cli/commands/skill.js')).skillCommandRegistry,
   state: async () => (await import('../src/cli/commands/state.js')).stateCommandRegistry,
+  'tab-group': async () =>
+    (await import('../src/cli/commands/tab-group.js')).tabGroupCommandRegistry,
   tabs: async () => (await import('../src/cli/commands/tabs.js')).tabCommandRegistry,
   version: async () => (await import('../src/cli/commands/version.js')).versionCommandRegistry,
   webmcp: async () => (await import('../src/cli/commands/webmcp.js')).webmcpCommandRegistry,

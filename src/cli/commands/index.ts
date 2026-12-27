@@ -44,6 +44,7 @@ const GROUP_LOADERS: Record<CommandLoaderGroup, GroupLoader> = {
   server: () => import('./server.js').then((module) => module.serverCommandRegistry),
   skill: () => import('./skill.js').then((module) => module.skillCommandRegistry),
   state: () => import('./state.js').then((module) => module.stateCommandRegistry),
+  'tab-group': () => import('./tab-group.js').then((module) => module.tabGroupCommandRegistry),
   tabs: () => import('./tabs.js').then((module) => module.tabCommandRegistry),
   version: () => import('./version.js').then((module) => module.versionCommandRegistry),
   webmcp: () => import('./webmcp.js').then((module) => module.webmcpCommandRegistry),

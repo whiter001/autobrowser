@@ -10,6 +10,7 @@ import { createReadingListCommandHandler } from '../command-router-reading-list.
 import { createHistoryCommandHandler } from '../command-router-history.js'
 import { createBrowsingDataCommandHandler } from '../command-router-browsing-data.js'
 import { createSessionsCommandHandler } from '../command-router-sessions.js'
+import { createTabGroupsCommandHandler } from '../command-router-tab-groups.js'
 import { createNetworkCommandHandler } from '../command-router-network.js'
 import { createSessionCommandHandler } from '../command-router-session.js'
 import { createTabsCommandHandler } from '../command-router-tabs.js'
@@ -114,6 +115,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     history,
     browsingData,
     sessions,
+    tabGroups,
     downloads,
     listTabs,
     getTargetTab,
@@ -175,6 +177,10 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     'handler.sessions',
     () => createSessionsCommandHandler({ sessions: sessions() }).handleSessionsCommand,
   )
+  const handleTabGroupsCommand = createLazy(
+    'handler.tabGroups',
+    () => createTabGroupsCommandHandler({ tabGroups: tabGroups(), state }).handleTabGroupsCommand,
+  )
   const handleDownloadsCommand = createLazy(
     'handler.downloads',
     () => createDownloadsCommandHandler({ downloads: downloads() }).handleDownloadsCommand,
@@ -210,6 +216,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     handleHistoryCommand,
     handleBrowsingDataCommand,
     handleSessionsCommand,
+    handleTabGroupsCommand,
     handleDownloadsCommand,
     handleBatchCommand,
   })

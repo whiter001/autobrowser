@@ -48,6 +48,7 @@ interface CommandHandlerDependencies extends CommandDomainDependencies {
   handleHistoryCommand: Lazy<ScopeHandler>
   handleBrowsingDataCommand: Lazy<ScopeHandler>
   handleSessionsCommand: Lazy<ScopeHandler>
+  handleTabGroupsCommand: Lazy<ScopeHandler>
   handleDownloadsCommand: Lazy<ScopeHandler>
   handleBatchCommand: (
     args: CommandArgs,
@@ -88,6 +89,7 @@ export function createCommandHandlers(dependencies: CommandHandlerDependencies) 
     handleHistoryCommand,
     handleBrowsingDataCommand,
     handleSessionsCommand,
+    handleTabGroupsCommand,
     handleDownloadsCommand,
     handleBatchCommand,
   } = dependencies
@@ -481,6 +483,16 @@ export function createCommandHandlers(dependencies: CommandHandlerDependencies) 
   register(
     ['tab.closed.list', 'tab.closed.restore'],
     async ({ scope }) => await handleSessionsCommand()(scope),
+  )
+  register(
+    [
+      'tab-group.list',
+      'tab-group.create',
+      'tab-group.update',
+      'tab-group.add',
+      'tab-group.ungroup',
+    ],
+    async ({ scope }) => await handleTabGroupsCommand()(scope),
   )
 
   async function handle(input: CommandHandlerInput): Promise<unknown> {

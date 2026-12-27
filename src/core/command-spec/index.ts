@@ -16,6 +16,7 @@ import { validateBookmarksArgs } from './bookmarks.js'
 import { validateReadingListArgs } from './reading-list.js'
 import { validateHistoryArgs } from './history.js'
 import { validateBrowsingDataArgs } from './browsing-data.js'
+import { validateTabGroupArgs } from './tab-group.js'
 import { validateSessionArgs } from './session.js'
 import { validateListingArgs } from './listing.js'
 import {
@@ -132,6 +133,7 @@ function validateCommandArgsShapeFields(
   if (validateReadingListArgs(command, normalizedArgs) !== false) return
   if (validateHistoryArgs(command, normalizedArgs) !== false) return
   if (validateBrowsingDataArgs(command, normalizedArgs) !== false) return
+  if (validateTabGroupArgs(command, normalizedArgs) !== false) return
   if (validateSessionArgs(command, normalizedArgs) !== false) return
   if (validateListingArgs(command, normalizedArgs) !== false) return
 
