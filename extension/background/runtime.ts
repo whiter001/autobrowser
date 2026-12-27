@@ -441,8 +441,13 @@ export function createBackgroundRuntime({ state }: { state: ExtensionState }) {
         reconnect: () => connection().reconnect(),
         selfId: chrome.runtime.id,
         setEnabled: (extensionId, enabled) => chrome.management.setEnabled(extensionId, enabled),
-        uninstall: (extensionId) =>
-          chrome.management.uninstall(extensionId, { showConfirmDialog: false }),
+        openUninstallConfirm: async (extensionId) => {
+          const tab = await tabsCreate({
+            url: chrome.runtime.getURL('uninstall.html') + '?id=' + encodeURIComponent(extensionId),
+            active: true,
+          })
+          return typeof tab?.id === 'number' ? tab.id : null
+        },
       }),
   )
 

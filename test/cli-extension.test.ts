@@ -54,8 +54,9 @@ async function runExtension(args: string[]) {
                   : action === 'uninstall'
                     ? {
                         id: request.args.extensionId,
-                        uninstalled: true,
                         name: 'sample extension',
+                        confirmRequired: true,
+                        tabId: 7,
                       }
                     : action === 'enable' || action === 'disable'
                       ? { id: request.args.extensionId, enabled: action === 'enable' }
@@ -154,7 +155,12 @@ describe('cli extension command', () => {
     ])
     expect(JSON.parse(result.stdout)).toEqual({
       ok: true,
-      result: { id: 'other-extension', uninstalled: true, name: 'sample extension' },
+      result: {
+        id: 'other-extension',
+        name: 'sample extension',
+        confirmRequired: true,
+        tabId: 7,
+      },
     })
   })
 

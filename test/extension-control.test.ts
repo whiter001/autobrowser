@@ -529,7 +529,7 @@ describe('extension uninstall', () => {
     },
   ])
 
-  test('uninstalls an enabled extension once and reports the removed extension', async () => {
+  test('opens the uninstall confirmation tab for an enabled extension', async () => {
     const calls: string[] = []
     const control = createExtensionControl({
       info,
@@ -538,20 +538,22 @@ describe('extension uninstall', () => {
       reconnect: () => {},
       selfId: 'test-extension',
       setEnabled: async () => {},
-      uninstall: (extensionId) => {
+      openUninstallConfirm: async (extensionId) => {
         calls.push(extensionId)
+        return 77
       },
     })
 
     expect(await control.uninstall('other-extension')).toEqual({
       id: 'other-extension',
-      uninstalled: true,
       name: 'other sample',
+      confirmRequired: true,
+      tabId: 77,
     })
     expect(calls).toEqual(['other-extension'])
   })
 
-  test('uninstalls a disabled extension as well', async () => {
+  test('opens the uninstall confirmation tab for a disabled extension as well', async () => {
     const calls: string[] = []
     const control = createExtensionControl({
       info,
@@ -560,20 +562,22 @@ describe('extension uninstall', () => {
       reconnect: () => {},
       selfId: 'test-extension',
       setEnabled: async () => {},
-      uninstall: (extensionId) => {
+      openUninstallConfirm: async (extensionId) => {
         calls.push(extensionId)
+        return 88
       },
     })
 
     expect(await control.uninstall('disabled-extension')).toEqual({
       id: 'disabled-extension',
-      uninstalled: true,
       name: 'disabled sample',
+      confirmRequired: true,
+      tabId: 88,
     })
     expect(calls).toEqual(['disabled-extension'])
   })
 
-  test('rejects an unknown extension without calling the uninstall API', async () => {
+  test('rejects an unknown extension without opening the confirmation tab', async () => {
     const calls: string[] = []
     const control = createExtensionControl({
       info,
@@ -582,8 +586,9 @@ describe('extension uninstall', () => {
       reconnect: () => {},
       selfId: 'test-extension',
       setEnabled: async () => {},
-      uninstall: (extensionId) => {
+      openUninstallConfirm: async (extensionId) => {
         calls.push(extensionId)
+        return 77
       },
     })
 
@@ -595,7 +600,7 @@ describe('extension uninstall', () => {
     expect(calls).toEqual([])
   })
 
-  test('rejects uninstalling autobrowser itself without calling the uninstall API', async () => {
+  test('rejects uninstalling autobrowser itself without opening the confirmation tab', async () => {
     const calls: string[] = []
     const control = createExtensionControl({
       info,
@@ -604,8 +609,9 @@ describe('extension uninstall', () => {
       reconnect: () => {},
       selfId: 'test-extension',
       setEnabled: async () => {},
-      uninstall: (extensionId) => {
+      openUninstallConfirm: async (extensionId) => {
         calls.push(extensionId)
+        return 77
       },
     })
 
@@ -617,7 +623,7 @@ describe('extension uninstall', () => {
     expect(calls).toEqual([])
   })
 
-  test('rejects an extension that cannot be disabled without calling the uninstall API', async () => {
+  test('rejects an extension that cannot be disabled without opening the confirmation tab', async () => {
     const calls: string[] = []
     const control = createExtensionControl({
       info,
@@ -641,8 +647,9 @@ describe('extension uninstall', () => {
       reconnect: () => {},
       selfId: 'test-extension',
       setEnabled: async () => {},
-      uninstall: (extensionId) => {
+      openUninstallConfirm: async (extensionId) => {
         calls.push(extensionId)
+        return 77
       },
     })
 
@@ -654,7 +661,7 @@ describe('extension uninstall', () => {
     expect(calls).toEqual([])
   })
 
-  test('wraps a native uninstall failure with a non-retryable coded error and plain reason', async () => {
+  test('wraps a failed confirmation page open with a non-retryable coded error and plain reason', async () => {
     const control = createExtensionControl({
       info,
       list: async () => enabledOtherExtensions,
@@ -662,8 +669,8 @@ describe('extension uninstall', () => {
       reconnect: () => {},
       selfId: 'test-extension',
       setEnabled: async () => {},
-      uninstall: async () => {
-        throw new Error('native denied')
+      openUninstallConfirm: async () => {
+        throw new Error('popup blocked')
       },
     })
 
@@ -676,15 +683,16 @@ describe('extension uninstall', () => {
     expect(caught).toMatchObject({
       code: 'EXTENSION_UNINSTALL_FAILED',
       retryable: false,
-      details: { extensionId: 'other-extension', reason: 'native denied' },
+      message: 'failed to open uninstall confirmation page for other-extension: popup blocked',
+      details: { extensionId: 'other-extension', reason: 'popup blocked' },
     })
     expect((caught as { details?: unknown }).details).toEqual({
       extensionId: 'other-extension',
-      reason: 'native denied',
+      reason: 'popup blocked',
     })
   })
 
-  test('keeps a coded error from the uninstall dependency instead of wrapping it', async () => {
+  test('keeps a coded error from the confirmation page dependency instead of wrapping it', async () => {
     const control = createExtensionControl({
       info,
       list: async () => enabledOtherExtensions,
@@ -692,7 +700,7 @@ describe('extension uninstall', () => {
       reconnect: () => {},
       selfId: 'test-extension',
       setEnabled: async () => {},
-      uninstall: async () => {
+      openUninstallConfirm: async () => {
         throw createToolError('EXTENSION_NOT_FOUND', 'already gone')
       },
     })
@@ -746,7 +754,7 @@ describe('extension uninstall routing', () => {
       stub<ExtensionControlDomain>({
         uninstall: async (extensionId: string) => {
           calls.push(extensionId)
-          return { id: extensionId, uninstalled: true, name: 'sample' }
+          return { id: extensionId, name: 'sample', confirmRequired: true as const, tabId: null }
         },
       }),
     )
@@ -765,6 +773,6 @@ describe('extension uninstall routing', () => {
     )
 
     expect(calls).toEqual(['abc'])
-    expect(result).toEqual({ id: 'abc', uninstalled: true, name: 'sample' })
+    expect(result).toEqual({ id: 'abc', name: 'sample', confirmRequired: true, tabId: null })
   })
 })

@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>卸载扩展确认</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0b1020;
+        --text: #e6edf7;
+        --muted: #98a6c7;
+        --border: rgba(255, 255, 255, 0.08);
+        --danger: #ff6b6b;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family:
+          ui-sans-serif,
+          system-ui,
+          -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          sans-serif;
+        background:
+          radial-gradient(circle at top left, rgba(255, 107, 107, 0.14), transparent 32%), var(--bg);
+        color: var(--text);
+        display: grid;
+        place-items: center;
+      }
+      .card {
+        width: min(640px, calc(100vw - 40px));
+        padding: 28px;
+        border: 1px solid var(--border);
+        border-radius: 24px;
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.02));
+        box-shadow: 0 20px 80px rgba(0, 0, 0, 0.35);
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 28px;
+      }
+      p {
+        margin: 0 0 12px;
+        color: var(--muted);
+        line-height: 1.6;
+      }
+      code {
+        font-family:
+          ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+        word-break: break-all;
+      }
+      .panel {
+        margin-top: 16px;
+        padding: 16px;
+        border-radius: 16px;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.03);
+      }
+      .label {
+        color: var(--muted);
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.12em;
+      }
+      .value {
+        margin-top: 8px;
+        font-size: 16px;
+        word-break: break-all;
+      }
+      .actions {
+        display: flex;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin-top: 18px;
+      }
+      button {
+        appearance: none;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08);
+        color: var(--text);
+        padding: 12px 18px;
+        font: inherit;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      #confirm-uninstall {
+        border-color: rgba(255, 107, 107, 0.5);
+        background: linear-gradient(180deg, rgba(255, 107, 107, 0.35), rgba(255, 107, 107, 0.2));
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <h1>卸载扩展确认</h1>
+      <p>
+        Chrome
+        要求卸载扩展必须由真实点击手势触发，后台无法直接卸载。点击下方「确认卸载」按钮即确认永久移除该扩展，移除后不可自动恢复（只能重新安装）。
+      </p>
+
+      <section class="panel">
+        <div class="label">目标扩展</div>
+        <div class="value" id="target-name">读取中…</div>
+        <div class="value">ID：<code id="target-id">读取中…</code></div>
+        <div class="value" id="target-meta">读取中…</div>
+      </section>
+
+      <p id="status-text">尚未执行卸载</p>
+
+      <div class="actions">
+        <button id="confirm-uninstall" type="button">确认卸载</button>
+        <button id="cancel-uninstall" type="button">取消</button>
+      </div>
+    </main>
+    <script src="uninstall-page.js"></script>
+  </body>
+</html>

@@ -123,7 +123,7 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
       '仅适用于 Chromium 扩展；无需标签页或 frame 目标。',
       '确认消息只报告 reloading/reconnecting 与 reconnectExpected，并不代表已经恢复。稍等片刻后运行 autobrowser status，再用 extension info 确认版本/构建。',
       'extension reload <extension-id> 仅支持已启用、可禁用的 development 未打包扩展（extension list 的 installType）；通过禁用→启用触发从磁盘重读代码，期间该扩展会短暂停用，且 manifest.json 的变更不会生效（仍需 chrome://extensions 手动重载或扩展自身 reload）。',
-      'extension uninstall <extension-id> 直接卸载已安装扩展且不弹原生确认框，成功后只能重新安装恢复；不能卸载 autobrowser 自身。',
+      'extension uninstall <id> 会新开确认页标签，需用户在页面点击「确认卸载」按钮完成 Chrome 要求的用户手势，返回 confirmRequired:true 时扩展尚未移除。',
       '能力协商用于确认特性兼容性；版本/构建信息仅用于诊断。',
     ],
   ],
@@ -152,8 +152,11 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     'autobrowser extension disable <extension-id>',
   ],
   'extension.uninstall': [
-    '卸载一个已安装的扩展（直接执行，不弹原生确认框；成功后无法自动恢复，只能重新安装）。支持已启用或已禁用的扩展；不能卸载 autobrowser 自身。',
+    '打开扩展卸载确认页（Chrome 要求真实用户手势，后台无法直接卸载）：用户在页面点击「确认卸载」后扩展才被移除，页面随后自动关闭。支持已启用或已禁用扩展，不能卸载 autobrowser 自身。',
     'autobrowser extension uninstall <extension-id>',
+    [
+      '回执含 confirmRequired:true 与 tabId（确认页标签 id），只代表确认页已打开；需等用户点击后用 extension list 或 extension info <id> 核实扩展是否已被移除。',
+    ],
   ],
   replay: [
     '重放最近一次记录的命令。',

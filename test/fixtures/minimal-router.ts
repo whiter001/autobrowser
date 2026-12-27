@@ -205,8 +205,9 @@ export function createMinimalRouter(overrides?: {
         },
         uninstall: async (extensionId: string) => ({
           id: extensionId,
-          uninstalled: true as const,
           name: 'sample',
+          confirmRequired: true as const,
+          tabId: null,
         }),
       }),
       pageInput: lazyValue(

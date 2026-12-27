@@ -42,7 +42,13 @@ test.skipIf(!existsSync(BUNDLE_PATH))(
 test.skipIf(!existsSync(OFFSCREEN_SCRIPT_PATH))(
   '扩展入口产物不含顶层 import/export，可按经典脚本加载',
   async () => {
-    const scriptNames = ['background.js', 'offscreen-recorder.js', 'options.js', 'connect.js']
+    const scriptNames = [
+      'background.js',
+      'offscreen-recorder.js',
+      'options.js',
+      'connect.js',
+      'uninstall-page.js',
+    ]
     for (const name of scriptNames) {
       const scriptPath = path.resolve(import.meta.dir, '../chrome', name)
       if (!existsSync(scriptPath)) continue

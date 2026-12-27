@@ -16,6 +16,7 @@ const build = await Bun.build({
     path.join(extensionDir, 'connect.ts'),
     path.join(extensionDir, 'options.ts'),
     path.join(extensionDir, 'offscreen-recorder.ts'),
+    path.join(extensionDir, 'uninstall-page.ts'),
   ],
   outdir: outputDir,
   target: 'browser',
@@ -55,5 +56,6 @@ await copyFile(
   path.join(extensionDir, 'offscreen-recorder.html'),
   path.join(outputDir, 'offscreen-recorder.html'),
 )
+await copyFile(path.join(extensionDir, 'uninstall.html'), path.join(outputDir, 'uninstall.html'))
 
 console.log('Chrome extension built successfully to chrome/')

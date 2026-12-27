@@ -54,11 +54,12 @@ interface ExtensionEnabledResult {
   enabled: boolean
 }
 
-/** 卸载已安装扩展的结果：成功后扩展已被移除，只能重新安装恢复。 */
+/** 打开卸载确认页的结果：confirmRequired:true 只代表确认页已打开，不代表扩展已被移除。 */
 interface ExtensionUninstallResult {
   id: string
-  uninstalled: true
   name: string
+  confirmRequired: true
+  tabId: number | null
 }
 
 /** 重载 autobrowser 自身时的异步回执；带 extension-id 重载其他扩展则等待禁用→启用完成。 */
@@ -74,8 +75,8 @@ interface ExtensionControlDependencies {
   /** autobrowser 自身的扩展 id，用于拦截禁用自身 */
   selfId: string
   setEnabled: (extensionId: string, enabled: boolean) => void | Promise<void>
-  /** 卸载已安装扩展；默认走 chrome.management.uninstall 且不弹原生确认框 */
-  uninstall?: (extensionId: string) => void | Promise<void>
+  /** 打开扩展内卸载确认页，返回确认页标签 tabId（未知则 null） */
+  openUninstallConfirm?: (extensionId: string) => Promise<number | null>
   schedule?: (callback: () => void, delayMs: number) => unknown
 }
 
@@ -90,15 +91,23 @@ function hasErrorCode(error: unknown): boolean {
   )
 }
 
-function defaultUninstall(extensionId: string): void | Promise<void> {
-  if (typeof chrome === 'undefined' || typeof chrome.management?.uninstall !== 'function') {
+async function defaultOpenUninstallConfirm(extensionId: string): Promise<number | null> {
+  if (typeof chrome === 'undefined' || typeof chrome.tabs?.create !== 'function') {
     throw createToolError(
-      'EXTENSION_UNINSTALL_UNSUPPORTED',
-      'this browser does not expose chrome.management.uninstall',
-      { details: { extensionId } },
+      'EXTENSION_UNINSTALL_FAILED',
+      'cannot open uninstall confirmation tab: chrome.tabs unavailable',
+      {
+        suggestedAction:
+          'Check chrome://extensions manually to remove the extension, or retry once after confirming the browser can create tabs.',
+        details: { extensionId },
+      },
     )
   }
-  return chrome.management.uninstall(extensionId, { showConfirmDialog: false })
+  const tab = await chrome.tabs.create({
+    url: chrome.runtime.getURL('uninstall.html') + '?id=' + encodeURIComponent(extensionId),
+    active: true,
+  })
+  return typeof tab.id === 'number' ? tab.id : null
 }
 
 export interface ExtensionControlDomain {
@@ -109,7 +118,7 @@ export interface ExtensionControlDomain {
   reload: (extensionId?: string) => ExtensionReloadResult | Promise<ExtensionReloadResult>
   reconnect: () => { reconnecting: true; reconnectExpected: true }
   setEnabled: (extensionId: string, enabled: boolean) => Promise<ExtensionEnabledResult>
-  /** 卸载已安装扩展（已启用或禁用均可）；不能卸载自身或策略保护的扩展 */
+  /** 前置检查后打开确认页；需用户在页面点击「确认卸载」按钮完成卸载，返回 confirmRequired: true 而非已卸载证明 */
   uninstall: (extensionId: string) => Promise<ExtensionUninstallResult>
 }
 
@@ -123,7 +132,7 @@ export function createExtensionControl({
   reconnect,
   selfId,
   setEnabled: applyEnabled,
-  uninstall: applyUninstall = defaultUninstall,
+  openUninstallConfirm = defaultOpenUninstallConfirm,
   schedule = (callback, delayMs) => setTimeout(callback, delayMs),
 }: ExtensionControlDependencies): ExtensionControlDomain {
   function defer(action: string, callback: () => void | Promise<void>): void {
@@ -256,21 +265,27 @@ export function createExtensionControl({
         )
       }
       // 与 reload 不同：禁用的扩展也允许卸载，不检查 enabled。
+      // Chrome 强制要求 chrome.management.uninstall 必须处在真实用户手势上下文：
+      // Service Worker 的消息处理没有 user activation，后台直接调用必报 "requires a user gesture"
+      // （showConfirmDialog: true 也一样），所以这里只做前置检查并打开确认页，
+      // 由用户在确认页点击按钮触发卸载。
+      let tabId: number | null
       try {
-        await applyUninstall(extensionId)
+        tabId = await openUninstallConfirm(extensionId)
       } catch (error) {
         if (hasErrorCode(error)) throw error
         const reason = error instanceof Error ? error.message : String(error)
         throw createToolError(
           'EXTENSION_UNINSTALL_FAILED',
-          `failed to uninstall extension ${extensionId}: ${reason}`,
+          `failed to open uninstall confirmation page for ${extensionId}: ${reason}`,
           {
-            suggestedAction: `Run 'autobrowser extension list' or 'autobrowser extension info ${extensionId}' to confirm whether the extension is still installed before retrying; only retry if it remains installed and is removable by the user, otherwise remove it manually from chrome://extensions.`,
+            suggestedAction:
+              'Check chrome://extensions manually to remove the extension, or retry once after confirming the browser can create tabs.',
             details: { extensionId, reason },
           },
         )
       }
-      return { id: extensionId, uninstalled: true, name: installed.name }
+      return { id: extensionId, name: installed.name, confirmRequired: true, tabId }
     },
   }
 }

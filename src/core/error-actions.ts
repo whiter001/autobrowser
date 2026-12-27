@@ -548,8 +548,7 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
   },
   EXTENSION_UNINSTALL_FAILED: {
     retryable: false,
-    action:
-      "The underlying uninstall call failed and the result is unconfirmed. First run 'autobrowser extension list' or 'autobrowser extension info <id>' to check whether the extension is still installed; only retry if it remains installed and is user-removable. If policy blocks removal, remove it manually from chrome://extensions or edge://extensions.",
+    action: '未能打开卸载确认页，尚未执行卸载；请重试一次，或手动到 chrome://extensions 移除该扩展',
   },
   FRAME_NOT_FOUND: {
     retryable: false,
