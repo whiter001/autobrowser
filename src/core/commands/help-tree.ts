@@ -51,7 +51,7 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     'autobrowser batch [--stdin|--file <path>|--base64] <json-array|json-object>',
     [
       '步骤格式：形如 { "command": <name>, "args": { ... } } 的数组，例如 [{"command":"eval","args":{"script":"1+1"}},{"command":"click","args":{"selector":"#btn"}},{"command":"wait","args":{"ms":500}}]。',
-      'args 用的是协议字段名，与 CLI 选项名不总是同名：eval 用 script（CLI 是 --expr）、type/fill 用 value、get 用 attr、cdp 用 method、wait 用 ms/type/selector/url/text/fn（run/download 不能作为 batch 步骤）。',
+      'args 用的是协议字段名，与 CLI 选项名不总是同名：eval 用 script（CLI 是 --expr）、type/fill 用 value、get 用 attr、cdp 用 method、wait 用 ms/type/selector/url/text/fn（run/download/browsing-data.remove 不能作为 batch 步骤；browsing-data.remove 有不可自动重放的删除副作用，须在 batch 外单独执行）。',
       '步骤超时字段多数命令是 timeoutMs（对应 CLI --timeout-ms），但 wait 的超时上限字段是 timeout（wait 的 ms 是固定等待时长；CLI wait --timeout-ms/--timeout 映射到 timeout）。参数名写错、传了该步骤不允许的字段或命令名不存在时会在执行前报 INVALID_COMMAND_ARGS，details.allowed 列出合法字段；拿不准先跑 autobrowser help <command>。',
       '在 Windows/PowerShell 上优先使用 --file/--stdin：内联 JSON 的引号常被 shell 改写，JSON 解析错误通常意味着 shell 转义有问题，而不是 CLI 缺陷。',
       '重试可能重复失败步骤已经产生的副作用；重试不是幂等性保证。',
@@ -1085,6 +1085,33 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
       '--cursor <token>  上一次响应返回的 nextCursor，url 需保持不变；不能与 --page-idx 同用',
       '每条访问返回 id、visitTime/visitTimeIso（epoch 毫秒与 ISO 8601）、referringVisitId 与 transition（如 link、typed、reload）。',
     ],
+  ],
+  'browsing-data': [
+    '按站点清理浏览器缓存与存储数据，或查询当前允许清理的数据类型。',
+    'autobrowser browsing-data <remove|settings>',
+    [
+      '扩展需要 browsingData 权限；若报 BROWSING_DATA_UNAVAILABLE，去 chrome://extensions 重载扩展并接受新权限后重试。',
+      '只支持按 --origin 指定站点清理，不支持全局清空浏览器数据。',
+      '只开放 6 种网站存储/缓存类型：cookies、cache、localStorage、indexedDB、cacheStorage、serviceWorkers；刻意不开放 history、downloads、formData、passwords，防止误清全局历史/表单/密码。',
+      'cookies 按 Chrome 规则会清到整个注册域名（例如清 sub.example.com 可能影响 example.com 的登录态），执行前确认清理范围。',
+      '本命令组是 profile 级数据，不依赖标签页，也不占用页面 FIFO。',
+    ],
+  ],
+  'browsing-data.remove': [
+    '删除指定 origin 的缓存/存储数据（破坏性操作，执行前确认 origin 与类型范围）。',
+    'autobrowser browsing-data remove --origin <origin> [--origin <origin2>] --types <type1,type2> [--since <iso|ms>]',
+    [
+      '--origin <origin>  必填，可重复指定或用逗号分隔多个 origin；只接受 http/https origin（自动规范化掉路径与末尾斜杠）',
+      '--types <type1,type2>  必填，逗号分隔的清理类型；允许 cookies、cache、localStorage、indexedDB、cacheStorage、serviceWorkers',
+      '--since <iso|ms>  可选，只删该时间之后积累的数据；格式同 history 时间过滤（epoch 毫秒、YYYY-MM-DD 或带时区的 ISO 8601 时间戳）',
+      '回执含 removed:true、origins、types 与 notPermittedTypes；notPermittedTypes 非空说明浏览器策略阻止删除这些类型（同时带 warning 提示），不是参数写错。',
+      '删除失败报 BROWSING_DATA_REMOVE_FAILED 时结果未知：先 reload 或 eval 检查目标站点数据是否已清除，不要自动重放删除命令。',
+      'browsing-data.remove 有不可自动重放的删除副作用，不能作为 batch 步骤（batch 重试可能重复删除），请在 batch 外单独执行；browsing-data.settings 只读，可作为 batch 步骤。',
+    ],
+  ],
+  'browsing-data.settings': [
+    '查询 chrome.browsingData 当前选中的清理类型与浏览器策略允许清理的类型（只读）。',
+    'autobrowser browsing-data settings',
   ],
   network: [
     '查看并控制网络活动。',

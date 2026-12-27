@@ -36,6 +36,21 @@ function validateBatchWhen(value: unknown): void {
   }
 }
 
+/**
+ * 拒绝不能作为 batch 步骤的命令。
+ * browsing-data.remove 有不可自动重放的删除副作用，batch 重试可能重复删除，只能单独执行。
+ */
+function assertBatchStepCommandAllowed(command: string): void {
+  if (command === 'download' || command === 'run') {
+    throw new Error(`${command} cannot run as a batch step; run it as a separate command`)
+  }
+  if (command === 'browsing-data.remove') {
+    throw new Error(
+      'browsing-data.remove cannot run as a batch step; it has deletion side effects that must not be replayed by batch retries, so run it as a separate command outside batch',
+    )
+  }
+}
+
 function validateBatchStep(
   value: unknown,
   index: number,
@@ -49,8 +64,12 @@ function validateBatchStep(
       if (!stepCommand) {
         throw new Error('command must be a string')
       }
-      if (stepCommand === 'download' || stepCommand === 'run') {
-        throw new Error(`${stepCommand} cannot run as a batch step; run it as a separate command`)
+      if (
+        stepCommand === 'download' ||
+        stepCommand === 'run' ||
+        stepCommand === 'browsing-data.remove'
+      ) {
+        assertBatchStepCommandAllowed(stepCommand)
       }
       if (!EXTENSION_WIRE_COMMANDS.has(stepCommand)) {
         throw new Error(`unknown command for batch step: ${stepCommand}`)
@@ -80,8 +99,9 @@ function validateBatchStep(
     }
 
     // 文件直传要占用 relay 的 pending 请求来登记落盘路径，batch 步骤没有独立请求
-    if (command === 'download' || command === 'run') {
-      throw new Error(`${command} cannot run as a batch step; run it as a separate command`)
+    // browsing-data.remove 的删除副作用在 batch 重试下会被重复执行，同样禁止作为步骤
+    if (command === 'download' || command === 'run' || command === 'browsing-data.remove') {
+      assertBatchStepCommandAllowed(command)
     }
 
     if (value.args !== undefined && !isRecord(value.args)) {

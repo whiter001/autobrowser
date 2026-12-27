@@ -255,6 +255,8 @@ export const COMMAND_TREE: readonly CommandTreeNode[] = [
     commandNode('remove'),
   ]),
   commandNode('history', [commandNode('list'), commandNode('search'), commandNode('visits')]),
+  // 不设默认 action：裸 browsing-data 只打印帮助，绝不默认执行删除。
+  commandNode('browsing-data', [commandNode('remove'), commandNode('settings')]),
   commandNode('network', [
     commandNode('route', [commandNode('list')]),
     commandNode('unroute'),
@@ -284,6 +286,7 @@ export interface CommandActionSpec {
 export type CommandLoaderGroup =
   | 'batch'
   | 'bookmark'
+  | 'browsing-data'
   | 'collect'
   | 'diagnostics'
   | 'elements'
@@ -312,6 +315,7 @@ export type CommandLoaderGroup =
 export const COMMAND_LOADER_GROUPS: Record<CommandLoaderGroup, readonly string[]> = {
   batch: ['batch'],
   bookmark: ['bookmark'],
+  'browsing-data': ['browsing-data'],
   collect: ['collect'],
   diagnostics: ['tracing', 'video', 'actions', 'diagnose'],
   elements: [

@@ -46,6 +46,7 @@ interface CommandHandlerDependencies extends CommandDomainDependencies {
   handleBookmarksCommand: Lazy<ScopeHandler>
   handleReadingListCommand: Lazy<ScopeHandler>
   handleHistoryCommand: Lazy<ScopeHandler>
+  handleBrowsingDataCommand: Lazy<ScopeHandler>
   handleSessionsCommand: Lazy<ScopeHandler>
   handleDownloadsCommand: Lazy<ScopeHandler>
   handleBatchCommand: (
@@ -85,6 +86,7 @@ export function createCommandHandlers(dependencies: CommandHandlerDependencies) 
     handleBookmarksCommand,
     handleReadingListCommand,
     handleHistoryCommand,
+    handleBrowsingDataCommand,
     handleSessionsCommand,
     handleDownloadsCommand,
     handleBatchCommand,
@@ -472,6 +474,10 @@ export function createCommandHandlers(dependencies: CommandHandlerDependencies) 
   register(['bookmark'], async ({ scope }) => await handleBookmarksCommand()(scope))
   register(['reading-list'], async ({ scope }) => await handleReadingListCommand()(scope))
   register(['history'], async ({ scope }) => await handleHistoryCommand()(scope))
+  register(
+    ['browsing-data.remove', 'browsing-data.settings'],
+    async ({ scope }) => await handleBrowsingDataCommand()(scope),
+  )
   register(
     ['tab.closed.list', 'tab.closed.restore'],
     async ({ scope }) => await handleSessionsCommand()(scope),

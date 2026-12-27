@@ -8,6 +8,7 @@ import { createBookmarksCommandHandler } from '../command-router-bookmarks.js'
 import { createDownloadsCommandHandler } from '../command-router-downloads.js'
 import { createReadingListCommandHandler } from '../command-router-reading-list.js'
 import { createHistoryCommandHandler } from '../command-router-history.js'
+import { createBrowsingDataCommandHandler } from '../command-router-browsing-data.js'
 import { createSessionsCommandHandler } from '../command-router-sessions.js'
 import { createNetworkCommandHandler } from '../command-router-network.js'
 import { createSessionCommandHandler } from '../command-router-session.js'
@@ -111,6 +112,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     bookmarks,
     readingList,
     history,
+    browsingData,
     sessions,
     downloads,
     listTabs,
@@ -164,6 +166,11 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     'handler.history',
     () => createHistoryCommandHandler({ history: history() }).handleHistoryCommand,
   )
+  const handleBrowsingDataCommand = createLazy(
+    'handler.browsingData',
+    () =>
+      createBrowsingDataCommandHandler({ browsingData: browsingData() }).handleBrowsingDataCommand,
+  )
   const handleSessionsCommand = createLazy(
     'handler.sessions',
     () => createSessionsCommandHandler({ sessions: sessions() }).handleSessionsCommand,
@@ -201,6 +208,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     handleBookmarksCommand,
     handleReadingListCommand,
     handleHistoryCommand,
+    handleBrowsingDataCommand,
     handleSessionsCommand,
     handleDownloadsCommand,
     handleBatchCommand,

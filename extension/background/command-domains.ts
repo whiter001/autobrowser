@@ -1,5 +1,6 @@
 import type { ExtensionState, GetTargetTab, SendDebuggerCommand } from './types.js'
 import type { createBookmarksDomain } from './bookmarks.js'
+import type { createBrowsingDataDomain } from './browsing-data.js'
 import type { createDownloadsDomain } from './downloads.js'
 import type { createFileTransferDomain } from './file-transfer.js'
 import type { createHistoryDomain } from './history.js'
@@ -30,6 +31,7 @@ export type WebMcpDomain = ReturnType<typeof createWebMcpDomain>
 export type BookmarksDomain = ReturnType<typeof createBookmarksDomain>
 export type ReadingListDomain = ReturnType<typeof createReadingListDomain>
 export type HistoryDomain = ReturnType<typeof createHistoryDomain>
+export type BrowsingDataDomain = ReturnType<typeof createBrowsingDataDomain>
 export type SessionsDomain = ReturnType<typeof createSessionsDomain>
 
 /**
@@ -50,6 +52,7 @@ export interface CommandDomainDependencies {
   bookmarks: Lazy<BookmarksDomain>
   readingList: Lazy<ReadingListDomain>
   history: Lazy<HistoryDomain>
+  browsingData: Lazy<BrowsingDataDomain>
   sessions: Lazy<SessionsDomain>
   getTargetTab: GetTargetTab
   sendDebuggerCommand: SendDebuggerCommand

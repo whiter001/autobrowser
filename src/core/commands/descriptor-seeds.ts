@@ -114,6 +114,8 @@ const COMMAND_DESCRIPTOR_SEEDS: readonly CommandDescriptorSeed[] = [
   { name: 'back', tab: true, dialog: true, autoSnapshot: true },
   { name: 'batch' },
   { name: 'bookmark', skipQueue: true },
+  { name: 'browsing-data.remove', skipQueue: true },
+  { name: 'browsing-data.settings', skipQueue: true },
   { name: 'cdp', tab: true },
   { name: 'check', tab: true, frame: true, dialog: true, autoSnapshot: true },
   {

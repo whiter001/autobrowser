@@ -32,6 +32,7 @@ import { readExtensionBuildInfo } from './build-info.js'
 import { createBookmarksDomain } from './bookmarks.js'
 import { createReadingListDomain } from './reading-list.js'
 import { createHistoryDomain } from './history.js'
+import { createBrowsingDataDomain } from './browsing-data.js'
 import { createSessionsDomain } from './sessions.js'
 import { createDownloadsDomain } from './downloads.js'
 import { createFileTransferDomain } from './file-transfer.js'
@@ -234,6 +235,7 @@ export function createBackgroundRuntime({ state }: { state: ExtensionState }) {
   const bookmarks = createLazy('bookmarks', () => createBookmarksDomain())
   const readingList = createLazy('readingList', () => createReadingListDomain())
   const history = createLazy('history', () => createHistoryDomain())
+  const browsingData = createLazy('browsingData', () => createBrowsingDataDomain())
   const browserSessions = createLazy('browserSessions', () => createSessionsDomain())
 
   const network: Lazy<ReturnType<typeof createNetworkDomain>> = createLazy('network', () =>
@@ -470,6 +472,7 @@ export function createBackgroundRuntime({ state }: { state: ExtensionState }) {
         bookmarks,
         readingList,
         history,
+        browsingData,
         sessions: browserSessions,
         listTabs,
         getTargetTab,
@@ -541,6 +544,7 @@ export function createBackgroundRuntime({ state }: { state: ExtensionState }) {
     bookmarks,
     readingList,
     history,
+    browsingData,
     sessions: browserSessions,
     network,
     initScripts,

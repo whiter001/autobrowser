@@ -65,6 +65,16 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     action:
       'The extension does not hold the "history" permission yet. Reload it from chrome://extensions and accept the new permission in the prompt, then retry the history command.',
   },
+  BROWSING_DATA_UNAVAILABLE: {
+    retryable: false,
+    action:
+      'The extension does not hold the "browsingData" permission yet. Reload it from chrome://extensions and accept the new "browsingData" permission in the prompt, then retry the browsing-data command.',
+  },
+  BROWSING_DATA_REMOVE_FAILED: {
+    retryable: false,
+    action:
+      'The removal failed, so the side effects are unknown. Reload the page or use eval to inspect the target site and check whether the data was already cleared before deciding whether to retry; do not blindly repeat the browsing-data remove command.',
+  },
   SESSIONS_UNAVAILABLE: {
     retryable: false,
     action:
