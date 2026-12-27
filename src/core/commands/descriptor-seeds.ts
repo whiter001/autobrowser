@@ -201,6 +201,7 @@ const COMMAND_DESCRIPTOR_SEEDS: readonly CommandDescriptorSeed[] = [
   },
   { name: 'pdf', tab: true, dialog: true },
   { name: 'press', tab: true, dialog: true, autoSnapshot: true },
+  { name: 'proxy', skipQueue: true },
   {
     name: 'read_page',
     tab: true,

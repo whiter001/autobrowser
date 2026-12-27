@@ -33,6 +33,7 @@ import { createBookmarksDomain } from './bookmarks.js'
 import { createReadingListDomain } from './reading-list.js'
 import { createHistoryDomain } from './history.js'
 import { createBrowsingDataDomain } from './browsing-data.js'
+import { createProxyDomain } from './proxy.js'
 import { createSessionsDomain } from './sessions.js'
 import { createTabGroupsDomain } from './tab-groups.js'
 import { createDownloadsDomain } from './downloads.js'
@@ -237,6 +238,7 @@ export function createBackgroundRuntime({ state }: { state: ExtensionState }) {
   const readingList = createLazy('readingList', () => createReadingListDomain())
   const history = createLazy('history', () => createHistoryDomain())
   const browsingData = createLazy('browsingData', () => createBrowsingDataDomain())
+  const proxyDomain = createLazy('proxyDomain', () => createProxyDomain())
   const browserSessions = createLazy('browserSessions', () => createSessionsDomain())
   const tabGroupDomain = createLazy('tabGroupDomain', () => createTabGroupsDomain())
 
@@ -475,6 +477,7 @@ export function createBackgroundRuntime({ state }: { state: ExtensionState }) {
         readingList,
         history,
         browsingData,
+        proxy: proxyDomain,
         sessions: browserSessions,
         tabGroups: tabGroupDomain,
         listTabs,
@@ -548,6 +551,7 @@ export function createBackgroundRuntime({ state }: { state: ExtensionState }) {
     readingList,
     history,
     browsingData,
+    proxy: proxyDomain,
     sessions: browserSessions,
     tabGroups: tabGroupDomain,
     network,

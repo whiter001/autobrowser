@@ -1143,6 +1143,22 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
       '每条访问返回 id、visitTime/visitTimeIso（epoch 毫秒与 ISO 8601）、referringVisitId 与 transition（如 link、typed、reload）。',
     ],
   ],
+  proxy: [
+    '只读查看浏览器当前代理配置与控制权归属（不修改代理）。',
+    'autobrowser proxy [get]',
+    [
+      '扩展需要 proxy 权限；若报 PROXY_UNAVAILABLE，去 chrome://extensions 重载扩展并接受新权限后重试。',
+      '裸 proxy 等于 proxy get；本命令只读，不支持 proxy set，要修改代理请去系统设置或对应的代理扩展里操作。',
+      'levelOfControl 含义：not_controllable 由系统或企业策略锁死；controlled_by_other_extensions 由其它扩展控制；controllable_by_this_extension 当前未被覆盖；controlled_by_this_extension 当前扩展槽位由本扩展占用。',
+      'Chrome 不返回具体是哪个扩展控制了代理：proxyCapableExtensions 只列出已启用且声明了 proxy 权限的候选扩展（排除 autobrowser 自身），供人工判断，不代表就是控制者。',
+      'pacScript 只返回 url、dataLength、hasData 与 mandatory 摘要，不回显 PAC 源码内容。',
+      '读取失败报 PROXY_READ_FAILED 时结果未知，不要自动重放本命令；先确认 proxy 权限与浏览器代理策略再重试。',
+    ],
+  ],
+  'proxy.get': [
+    '读取当前代理模式、规则摘要、PAC 摘要与 levelOfControl（只读）。',
+    'autobrowser proxy get',
+  ],
   'browsing-data': [
     '按站点清理浏览器缓存与存储数据，或查询当前允许清理的数据类型。',
     'autobrowser browsing-data <remove|settings>',

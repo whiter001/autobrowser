@@ -22,7 +22,8 @@
     "offscreen",
     "alarms",
     "scripting",
-    "webNavigation"
+    "webNavigation",
+    "proxy"
   ],
   "host_permissions": [
     "http://127.0.0.1:*/*",

@@ -9,6 +9,7 @@ import type { createMediaDomain } from './media.js'
 import type { createNetworkDomain } from './network.js'
 import type { createPageInputDomain } from './page-input.js'
 import type { createPageObserveDomain } from './page-observe.js'
+import type { createProxyDomain } from './proxy.js'
 import type { createReadingListDomain } from './reading-list.js'
 import type { createSessionDomain } from './session.js'
 import type { createSessionsDomain } from './sessions.js'
@@ -30,6 +31,7 @@ export type TracingDomain = ReturnType<typeof createTracingDomain>
 export type VideoDomain = ReturnType<typeof createVideoDomain>
 export type WebMcpDomain = ReturnType<typeof createWebMcpDomain>
 export type BookmarksDomain = ReturnType<typeof createBookmarksDomain>
+export type ProxyDomain = ReturnType<typeof createProxyDomain>
 export type ReadingListDomain = ReturnType<typeof createReadingListDomain>
 export type HistoryDomain = ReturnType<typeof createHistoryDomain>
 export type BrowsingDataDomain = ReturnType<typeof createBrowsingDataDomain>
@@ -52,6 +54,7 @@ export interface CommandDomainDependencies {
   mediaDomain: Lazy<MediaDomain>
   initScripts: Lazy<InitScriptDomain>
   bookmarks: Lazy<BookmarksDomain>
+  proxy: Lazy<ProxyDomain>
   readingList: Lazy<ReadingListDomain>
   history: Lazy<HistoryDomain>
   browsingData: Lazy<BrowsingDataDomain>

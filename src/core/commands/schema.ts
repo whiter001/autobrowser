@@ -264,6 +264,7 @@ export const COMMAND_TREE: readonly CommandTreeNode[] = [
   commandNode('history', [commandNode('list'), commandNode('search'), commandNode('visits')]),
   // 不设默认 action：裸 browsing-data 只打印帮助，绝不默认执行删除。
   commandNode('browsing-data', [commandNode('remove'), commandNode('settings')]),
+  commandNode('proxy', [commandNode('get')]),
   commandNode('network', [
     commandNode('route', [commandNode('list')]),
     commandNode('unroute'),
@@ -303,6 +304,7 @@ export type CommandLoaderGroup =
   | 'history'
   | 'media'
   | 'page'
+  | 'proxy'
   | 'reading-list'
   | 'readpage'
   | 'recipe'
@@ -380,6 +382,7 @@ export const COMMAND_LOADER_GROUPS: Record<CommandLoaderGroup, readonly string[]
     'errors',
     'pdf',
   ],
+  proxy: ['proxy'],
   'reading-list': ['reading-list'],
   readpage: ['read_page'],
   recipe: ['recipe'],
@@ -433,6 +436,7 @@ export const COMMAND_DEFAULT_ACTIONS: Record<string, string> = {
   bookmark: 'list',
   'reading-list': 'list',
   history: 'list',
+  proxy: 'get',
   'tab.closed': 'list',
 }
 

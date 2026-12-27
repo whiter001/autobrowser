@@ -37,6 +37,7 @@ const GROUP_LOADERS: Record<CommandLoaderGroup, GroupLoader> = {
   history: () => import('./history.js').then((module) => module.historyCommandRegistry),
   media: () => import('./media.js').then((module) => module.mediaCommandRegistry),
   page: () => import('./page.js').then((module) => module.pageCommandRegistry),
+  proxy: () => import('./proxy.js').then((module) => module.proxyCommandRegistry),
   'reading-list': () =>
     import('./reading-list.js').then((module) => module.readingListCommandRegistry),
   readpage: () => import('./read-page.js').then((module) => module.readPageCommandRegistry),

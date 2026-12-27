@@ -13,6 +13,7 @@ import { validateDownloadsArgs } from './downloads.js'
 import { validateStateArgs } from './state.js'
 import { validateNetworkArgs } from './network.js'
 import { validateBookmarksArgs } from './bookmarks.js'
+import { validateProxyArgs } from './proxy.js'
 import { validateReadingListArgs } from './reading-list.js'
 import { validateHistoryArgs } from './history.js'
 import { validateBrowsingDataArgs } from './browsing-data.js'
@@ -130,6 +131,7 @@ function validateCommandArgsShapeFields(
   if (validateStateArgs(command, normalizedArgs) !== false) return
   if (validateNetworkArgs(command, normalizedArgs) !== false) return
   if (validateBookmarksArgs(command, normalizedArgs) !== false) return
+  if (validateProxyArgs(command, normalizedArgs) !== false) return
   if (validateReadingListArgs(command, normalizedArgs) !== false) return
   if (validateHistoryArgs(command, normalizedArgs) !== false) return
   if (validateBrowsingDataArgs(command, normalizedArgs) !== false) return
