@@ -13,6 +13,11 @@
 - 媒体溯源：返回 `observedAt/pageEpoch/pageUrl/scope/includeBackground` 及条目 `permalink/scopeRoot/primarySource`（dom/none）。仅 DOM currentSrc/source 和图片/CSS 及其已知高分辨率变体是可信源；X 图片缩略图会派生 `name=large` 到 `highResolutionCandidates`，`url/sources` 优先使用高分辨率地址，`currentSrc` 保留原值并由 `resolutionHint` 提示。历史 tab-wide 网络候选从不认领。`--resolve` 用 document 内稳定 token 验证原元素 connected 且仍属 scope 后静音短播；只有实际 played 才可记录播放期间新增候选到 `observedSources`（`unverified:true`）。并发流量不能证明归属，observedSources 不进入 sources/url，也不可用于下载；只有诊断候选时仍 complete=false 并有 warning。失败或身份不符诊断为空。采集/探测中 epoch 改变报 `STALE_MEDIA_STATE`，重新采集，不拼接旧结果。
 - 播放探测的副作用边界：已经在播放的视频（`!video.paused`）不再调用 `play()`（MSE 视频的 `play()` 可能长期 pending），直接视为播放成功，不调用 `pause()`，也不改写 `muted`；原本暂停的视频静音短播约 600ms 后 `pause()`，并还原 `muted` 与暂停状态。`play()` 的启动有 2 秒有限超时，超时报 `playback start timed out`（`item.error` 里带这句），不会无限等待；迟到的成功会被立刻 `pause()`，不会留下播放副作用。
 
+## 画中画（PiP）下找不到 `<video>`
+
+- Chrome element 画中画会把 `<video>` 从原页面文档搬进 PiP 窗口自己的文档：此时原页面 `document.querySelectorAll('video').length === 0`，`media list` 与 DOM 兜底返回 0 媒体属正常现象（常见信号是页面正文显示「画中画播放中」），**不要据此判定该页没有视频或只是纯文字内容**。
+- 定位方法：`autobrowser tab list` 找 title 为「画中画」、url 为 `about:blank` 且 `attachable: true` 的独立 target handle，再 `autobrowser --tab <handle> eval ...` 读取它文档里的 `<video>`（`src` 通常是原站 `blob:...`）。注意 `cdp Target.getTargets` 被有意禁用（`cdp` 只允许 tab 级方法），枚举窗口用 `tab list`。
+
 ## MSE `blob:` 视频
 
 - X 等站点的 MSE `blob:` 视频没有可信 DOM 源时，不要反复执行 `--resolve` 或尝试下载 blob；用 fresh HAR 获取实际播放请求：
