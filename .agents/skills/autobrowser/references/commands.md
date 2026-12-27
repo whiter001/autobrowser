@@ -17,12 +17,14 @@
 - `tab list` / `tab new <url> [--wait|--no-wait] [--wait-until <mode>] [--wait-for url <pattern>|selector <css>|text <text>]` / `tab select <tN>` / `tab close [tN]` — tab list 的 attachable 只表示“未归属、可自动认领的空闲标签”，attachable:false 项带 attachNote 说明原因（属于当前 workspace 时额外带 ownedByYou:true 并提示直接带 --tab 使用或 tab attach 设为默认目标；被其他 workspace 占用 TAB_BUSY；或受限 URL）；`tab new` 默认不等导航完成；`--wait` 按默认 domquiet 等待新页导航（可配 `--timeout-ms`），`--no-wait` 跳过导航等待（即使同时给了 `--wait-until`），带 `--wait-for` 仍等待目标条件；tab new 的 --wait-for text 由 CLI 建 tab 后本地发 wait（协议 tab.new 本身仍不接受 waitFor）
 - `tab attach <tN> [--readonly]` / `tab detach [tN]` — 在 workspace 里复用 / 解除已有页面归属
 - `tab mark <tN> deliverable|handoff` / `tab unmark <tN>` — 标记交付或交接页面（收尾时保留），只对本 workspace 的 owned 标签生效
+- `tab pin [tN]` / `tab unpin [tN]` / `tab mute [tN]` / `tab unmute [tN]` / `tab duplicate [tN]` — 置顶、静音（浏览器级标签静音，不限于 video 元素）、复制标签；不传 tN 时用当前目标标签，`tab duplicate` 返回新 tab 摘要但不改变当前目标标签
 - `workspace current` / `workspace list` / `workspace release [workspace-id]` / `workspace groups [on|off|status]` / `workspace finish`
 - `workspace finish` — 显式收尾：只关闭本 workspace 创建（origin=created）且无交付/交接标记、非当前活动/前台标签的普通临时页；借用页与保留页 detach 并恢复标签组，关闭失败保留绑定并返回 success=false
 - `target show` / `target set <tN>` / `target active` / `target clear`
 - `command list` / `command status <id>` / `command cancel <id>` / `command reset`
 - `diagnose <commandId> [--output <path>]` — 按需聚合原命令时间窗内的错误日志与当前页面状态，只读、不重放；默认不含 DOM 正文、请求头或响应体
 - `window new`
+- `window list` / `window focus <window-id>` / `window close <window-id>` — `window list` 返回窗口 id/state/focused/tabCount；`window focus` 把窗口提到前台（最小化会还原）但会抢用户桌面焦点；`window close` 必须显式给 window-id 防止误关当前窗口，会关闭该窗口内全部标签页
 - `frame <@fN|selector|top>` — 选择持续有效，直到下一次 `frame` 或页面导航/重载；`snapshot`/`find` 返回的元素 ref 会记录来源 frame，后续省略 `--frame` 的操作按来源路由，显式 `--frame` 仍优先。跨 iframe 连续操作建议显式 `--frame top` / `--frame <selector>` 或重新 `snapshot`。
 - `click` / `dblclick` / `fill` / `find` / `type` / `press` / `keyboard` / `hover` / `focus` / `select` / `check` / `uncheck` / `scroll` / `scrollintoview` / `drag` / `drop` / `upload`
 - `find <strategy> <query> [action] [value] [--within <css|@eN>]... [--timeout <ms>]` — --within 可重复、最多 6 层，从外到内嵌套容器（CSS 或 @eN），每层必须在上一层内唯一，同层多命中时优先唯一可见容器；0 命中 WITHIN_SCOPE_NOT_FOUND、多命中 WITHIN_SCOPE_AMBIGUOUS、目标只在容器外 WITHIN_SCOPE_ESCAPE，details.layer/selector/candidates 指明要收窄的层。--timeout 默认 2000ms 内对未命中/尚未可见元素自动重查，命中立即返回，0 为单次查询。batch 用 within: string|string[]。只保证容器内的语义定位，不保证业务提交成功

@@ -242,6 +242,10 @@ describe('cli argument parsing matches the command spec', () => {
     { argv: ['history', 'search', 'hello'], command: 'history' },
     { argv: ['history', 'visits', 'https://example.com'], command: 'history' },
     { argv: ['history', 'list', '--start', '2026-01-01T00:00:00Z'], command: 'history' },
+    { argv: ['tab', 'pin', 't1'], command: 'tab.pin' },
+    { argv: ['tab', 'mute'], command: 'tab.mute' },
+    { argv: ['window', 'list'], command: 'window' },
+    { argv: ['window', 'focus', '12'], command: 'window' },
   ]
 
   for (const { argv, command } of PARSER_BACKED_COMMANDS) {
@@ -273,6 +277,11 @@ describe('command catalog queue and auto-snapshot capabilities', () => {
     'tab.select',
     'tab.new',
     'tab.close',
+    'tab.pin',
+    'tab.unpin',
+    'tab.mute',
+    'tab.unmute',
+    'tab.duplicate',
     'target',
     'command',
     'bookmark',

@@ -37,6 +37,7 @@ import {
   createNoArgRequestCommand,
   createSingleArgRequestCommand,
   helpRequested,
+  helpRequestedIn,
   parseOrThrow,
   readAllowedArg,
   requestAndWrite,
@@ -960,8 +961,43 @@ async function handleClose(rest: string[], context: CommandContext): Promise<num
 const handleWindow = createActionCommand({
   helpPath: ['window'],
   allowed: getCommandActions('window'),
-  handle: async (_rest, context, action) => {
-    await requestAndWrite(context, 'window', { action })
+  handle: async (rest, context, action) => {
+    if (helpRequestedIn(rest, context, ['window', action])) return 0
+    if (action === 'list') {
+      if (rest.length > 0) {
+        throw new CliUsageError(`unexpected extra argument for window list: ${rest[0]}`, {
+          details: { path: 'window list' },
+        })
+      }
+      await requestAndWrite(context, 'window', { action: 'list' })
+      return 0
+    }
+    if (action === 'focus' || action === 'close') {
+      // window close 必须显式给 id：缺参时绝不能默认关掉当前窗口
+      if (rest.length !== 1) {
+        throw new CliUsageError(
+          rest.length === 0
+            ? `missing value for window ${action}`
+            : `unexpected extra argument for window ${action}: ${rest[1]}`,
+          { details: { path: `window ${action}` } },
+        )
+      }
+      const windowIdArg = rest[0]!
+      if (windowIdArg.startsWith('--')) {
+        throw new CliUsageError(`unsupported window ${action} option: ${windowIdArg}`, {
+          details: { path: `window ${action}` },
+        })
+      }
+      const windowId = parseNumberArg(windowIdArg, 'window id', { min: 1, integer: true })
+      await requestAndWrite(context, 'window', { action, windowId })
+      return 0
+    }
+    if (rest.length > 0) {
+      throw new CliUsageError(`unexpected extra argument for window new: ${rest[0]}`, {
+        details: { path: 'window new' },
+      })
+    }
+    await requestAndWrite(context, 'window', { action: 'new' })
     return 0
   },
 })

@@ -13,7 +13,7 @@ import { createToolError } from '../../src/core/tool-error.js'
 import { storageLocalGet, storageLocalSet, tabsCreate, tabsQuery, tabsRemove } from './chrome.js'
 import { isDeadlineExceeded, withHardDeadline } from './operation-context.js'
 import { PERSISTENCE_KEYS, getPersistenceTracker } from './state-persistence.js'
-import { resolveTabInput } from './targeting.js'
+import { createStaleTabHandleError, resolveTabInput } from './targeting.js'
 import {
   createChromeWorkspaceGroupApi,
   createWorkspaceGroupsController,
@@ -776,6 +776,55 @@ export function createWorkspaceManager({
     return tabId
   }
 
+  /**
+   * 控制类命令（tab.pin/unpin/mute/unmute/duplicate）的只读目标解析：
+   * 与 resolveCommandTab 做同样的 hydrate / 过期清理 / 归属与只读模式校验，
+   * 但不改写 workspace.targetTabId、不自动 attach、不续租。
+   */
+  async function resolveTabForControl(
+    workspaceId: string,
+    command: string,
+    tabInput?: TabInput,
+  ): Promise<number> {
+    const workspace = await ensureWorkspace(workspaceId)
+    await pruneExpired()
+    const explicit = tabInput != null && String(tabInput).trim() !== ''
+    const resolved = resolveTabInput(state, tabInput)
+    if (explicit && (resolved === null || !Number.isInteger(resolved) || resolved <= 0)) {
+      throw createStaleTabHandleError(tabInput)
+    }
+    const tabId = resolved ?? (explicit ? null : workspace.targetTabId)
+    if (typeof tabId !== 'number') {
+      throw workspaceError(
+        'WORKSPACE_TARGET_REQUIRED',
+        `workspace ${workspace.id} has no target tab`,
+        "Run 'tab list', then 'tab attach <tN>' to reuse an existing tab or 'tab new [url]' to create one.",
+        { workspace: workspace.id },
+      )
+    }
+    const attachment = state.workspaces.attachments.get(tabId)
+    if (attachment && attachment.workspaceId !== workspace.id) {
+      throw busyError(attachment, tabId)
+    }
+    if (!attachment) {
+      throw workspaceError(
+        'TAB_NOT_ATTACHED',
+        `tab t${tabId} is not attached to workspace ${workspace.id}`,
+        "Run 'tab attach <tN>' from this workspace before operating the tab.",
+        { workspace: workspace.id, tabHandle: `t${tabId}` },
+      )
+    }
+    if (attachment.mode === 'readonly') {
+      throw workspaceError(
+        'WORKSPACE_READONLY',
+        `tab t${tabId} is read-only in workspace ${workspace.id}; ${command} is not allowed`,
+        "Use a read-only observation command, or reattach the tab with 'tab attach <tN>' without --readonly.",
+        { workspace: workspace.id, tabHandle: `t${tabId}`, attachment: attachment.mode },
+      )
+    }
+    return tabId
+  }
+
   function startCommandLease(
     workspaceId: string,
     tabId: number,
@@ -914,6 +963,7 @@ export function createWorkspaceManager({
     mark,
     release,
     resolveCommandTab,
+    resolveTabForControl,
     startCommandLease,
     unmark,
   }

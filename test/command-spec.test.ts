@@ -468,7 +468,7 @@ describe('command specs', () => {
     expect(() => validateCommandArgs('find', { strategy: 'role', query: 'button' })).toThrow(
       'invalid command arguments for find: role must be a non-empty string',
     )
-    expect(() => validateCommandArgs('window', { action: 'close' })).toThrow(
+    expect(() => validateCommandArgs('window', { action: 'bogus' })).toThrow(
       'invalid command arguments for window: unsupported action',
     )
     expect(() => validateCommandArgs('dialog', { action: 'auto' })).not.toThrow()

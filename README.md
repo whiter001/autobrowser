@@ -120,6 +120,8 @@ autobrowser workspace finish
 
 `tN` 是 `t<Chrome tabId>` 稳定句柄，不是短序号。workspace 下优先 `tab attach` 复用已有页面，保留登录、表单和筛选；被其他 workspace 持有返回 `TAB_BUSY`。
 
+标签控制另有 `tab pin [tN]` / `tab unpin [tN]` / `tab mute [tN]` / `tab unmute [tN]` / `tab duplicate [tN]`（不传 `tN` 用当前目标标签；duplicate 返回新 tab 摘要但不改变当前目标）。窗口操作用 `window list`、`window focus <window-id>`、`window close <window-id>`：`window focus` 会抢用户桌面焦点（最小化窗口会还原），`window close` 必须显式给 window-id 且会关闭该窗口内全部标签页。
+
 `workspace finish` 绝不自动执行：只关闭本 workspace `origin=created`、无标记、且不在前台的普通临时页；借用页、`deliverable`、`handoff` 和前台标签保留并 detach。
 
 需要独立的 home、profile、端口和登录态时用命名会话，而不是新建 workspace：

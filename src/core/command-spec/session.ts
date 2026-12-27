@@ -26,8 +26,13 @@ const SESSION_COMMANDS: ReadonlySet<string> = new Set([
   'tab.mark',
   'tab.unmark',
   'tab.detach',
+  'tab.duplicate',
   'tab.select',
   'tab.close',
+  'tab.pin',
+  'tab.unpin',
+  'tab.mute',
+  'tab.unmute',
   'target',
   'diagnose',
   'command',
@@ -68,6 +73,11 @@ export function validateSessionArgs(
     case 'tab.detach':
     case 'tab.select':
     case 'tab.close':
+    case 'tab.pin':
+    case 'tab.unpin':
+    case 'tab.mute':
+    case 'tab.unmute':
+    case 'tab.duplicate':
       readTabInputField(normalizedArgs, 'handle', command)
       return
     case 'target':

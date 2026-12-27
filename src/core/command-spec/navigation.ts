@@ -7,7 +7,9 @@ import {
   readStringField,
   readOptionalNonNegativeIntegerField,
   readOptionalNonNegativeNumberField,
+  readOptionalPositiveIntegerField,
   readBooleanField,
+  rejectActionScopedField,
 } from './helpers.js'
 
 /** goto/reload 的导航作用于整个标签页，frame 只影响事后等待，不接受显式 frame 造成在 iframe 内导航的错觉。 */
@@ -93,10 +95,25 @@ export function validateNavigationArgs(
         }
       }
       return
-    case 'window':
+    case 'window': {
       // action 枚举已由前置 PROTOCOL_ACTION_RULES 校验
-      readStringField(normalizedArgs, 'action', command)
+      const action = readStringField(normalizedArgs, 'action', command) ?? ''
+      const windowIdActions = ['focus', 'close']
+      if (windowIdActions.includes(action)) {
+        const windowId = readOptionalPositiveIntegerField(normalizedArgs, 'windowId', command)
+        if (windowId === undefined) {
+          throw createCommandArgsValidationError(
+            command,
+            'windowId is required for window focus/close',
+            { field: 'windowId' },
+          )
+        }
+      } else {
+        // new/list 不读 windowId，否则 Proxy 会把已读键视为已消费而漏掉多余字段
+        rejectActionScopedField(normalizedArgs, command, action, 'windowId', windowIdActions)
+      }
       return
+    }
     case 'close':
       readBooleanField(normalizedArgs, 'all', command)
       return

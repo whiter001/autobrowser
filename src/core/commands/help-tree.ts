@@ -229,7 +229,10 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
   ],
   tab: [
     '管理标签页及工作区附着。',
-    'autobrowser tab <list|new|attach|detach|select|close|mark|unmark>',
+    'autobrowser tab <list|new|attach|detach|select|close|pin|unpin|mute|unmute|duplicate|mark|unmark>',
+    [
+      'tab pin/unpin/mute/unmute/duplicate 在 workspace 下要求目标标签已 attach 到当前 workspace：未绑定报 TAB_NOT_ATTACHED、属于其它 workspace 报 TAB_BUSY、readonly 附着报 WORKSPACE_READONLY；这些命令不会自动认领标签，也不会改写当前目标标签。',
+    ],
   ],
   'tab.list': [
     '列出标签页及其稳定句柄与工作区归属；请读取返回的句柄，不要猜测 t1/t2。',
@@ -262,6 +265,17 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
   'tab.close': [
     '关闭当前标签页或指定标签页（用 `close all` 关闭全部标签页；工作区模式下 close all 仅关闭归属的标签页）。',
     'autobrowser tab close [tN]',
+  ],
+  'tab.pin': ['置顶标签；不传 tN 时用当前目标标签。', 'autobrowser tab pin [tN]'],
+  'tab.unpin': ['取消标签置顶；不传 tN 时用当前目标标签。', 'autobrowser tab unpin [tN]'],
+  'tab.mute': [
+    '静音标签；mute 是浏览器级标签静音（不限于 video 元素），不传 tN 时用当前目标标签。',
+    'autobrowser tab mute [tN]',
+  ],
+  'tab.unmute': ['取消标签静音；不传 tN 时用当前目标标签。', 'autobrowser tab unmute [tN]'],
+  'tab.duplicate': [
+    '复制标签并返回新 tab 摘要，但不改变当前目标标签；不传 tN 时复制当前目标标签。',
+    'autobrowser tab duplicate [tN]',
   ],
   'tab.mark': [
     '给当前工作区拥有的标签页打交付/交接标记，收尾时会被保留而不是关闭。',
@@ -341,8 +355,20 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
       '重载作用于整个标签页，不支持 --frame；显式传 --frame 或协议 frame 会在执行前报错。要在子 frame 内等待条件，请先 reload，再用 wait/find 并指定 --frame。',
     ],
   ],
-  window: ['管理浏览器窗口。', 'autobrowser window <new>'],
+  window: ['管理浏览器窗口。', 'autobrowser window <new|list|focus|close> [window-id]'],
   'window.new': ['打开新窗口。', 'autobrowser window new'],
+  'window.list': [
+    '列出浏览器窗口，返回窗口 id/state/focused/tabCount。',
+    'autobrowser window list',
+  ],
+  'window.focus': [
+    '把指定窗口提到前台；窗口最小化时会还原，会打断用户桌面焦点。',
+    'autobrowser window focus <window-id>',
+  ],
+  'window.close': [
+    '关闭指定窗口及其内全部标签页；必须显式给 window-id，防止误关当前窗口。',
+    'autobrowser window close <window-id>',
+  ],
   eval: [
     '在页面上下文中运行一小段 JavaScript，用于只读提取或状态检查。',
     'autobrowser eval [--stdin|--file <path>|--base64] [--timeout-ms <ms>] [--max-result-bytes <n>] [--arg <key=value> ...|--args-json <json-object>] [--offset <n>] [--limit <n>] [--output <path>] [--element <selector>] [--expr] <script>',

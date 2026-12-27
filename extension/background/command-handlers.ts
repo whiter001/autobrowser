@@ -140,6 +140,11 @@ export function createCommandHandlers(dependencies: CommandHandlerDependencies) 
       'tab.select',
       'tab.new',
       'tab.close',
+      'tab.pin',
+      'tab.unpin',
+      'tab.mute',
+      'tab.unmute',
+      'tab.duplicate',
       'target',
       'command',
     ],
@@ -392,6 +397,18 @@ export function createCommandHandlers(dependencies: CommandHandlerDependencies) 
     if (scope.action === 'new') {
       const { createWindow } = tabLifecycle()
       return await createWindow()
+    }
+    if (scope.action === 'list') {
+      const { listWindows } = tabLifecycle()
+      return await listWindows()
+    }
+    if (scope.action === 'focus') {
+      const { focusWindow } = tabLifecycle()
+      return await focusWindow(readNumberArg(scope.args, 'windowId'))
+    }
+    if (scope.action === 'close') {
+      const { closeWindow } = tabLifecycle()
+      return await closeWindow(readNumberArg(scope.args, 'windowId'))
     }
     throw createToolError('INVALID_COMMAND_ARGS', `unsupported window action: ${scope.action}`)
   })

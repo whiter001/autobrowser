@@ -1,13 +1,29 @@
-import { tabsRemove, tabsUpdate, windowsGet, windowsUpdate, tabsCreate } from './chrome.js'
+import {
+  tabsDuplicate,
+  tabsGet,
+  tabsQuery,
+  tabsRemove,
+  tabsUpdate,
+  windowsGet,
+  windowsUpdate,
+  tabsCreate,
+} from './chrome.js'
 import { unsupportedCommandError } from './errors.js'
 import { isDeadlineExceeded, withHardDeadline } from './operation-context.js'
 import { COMMAND_ACTIONS } from '../../src/core/commands/schema.js'
-import { getOrCreateTabHandle, rememberTargetTab, toTabSummary } from './targeting.js'
+import {
+  createStaleTabHandleError,
+  getOrCreateTabHandle,
+  rememberTargetTab,
+  resolveTabInput,
+  toTabSummary,
+} from './targeting.js'
 import { paginateList } from './pagination.js'
 import {
   readOptionalNumberArg,
   readOptionalStringArg,
   readStringArg,
+  readTabInputArg,
   type CommandRunScope,
 } from './command-router-context.js'
 import type { CommandQueue } from './command-queue.js'
@@ -137,6 +153,52 @@ export function createTabsCommandHandler({
         ...(workspace ? { workspace, attachment: 'owned', attachable: false } : {}),
       },
     }
+  }
+
+  /**
+   * 标签控制命令（tab.pin/unpin/mute/unmute/duplicate）的只读目标解析。
+   *
+   * 不改写全局/workspace 当前目标，也不自动 attach、不续租：
+   * workspace 下走 workspaceManager.resolveTabForControl（含 hydrate 与归属/只读校验），
+   * 非 workspace 下自己解析句柄/目标，且显式给出无法解析的 handle 时绝不回落到别的标签。
+   */
+  async function resolveAndGetTab(
+    tabHandle: TabInput,
+    workspace: string | null,
+    command: string,
+  ): Promise<chrome.tabs.Tab & { id: number }> {
+    let tabId: number | null
+    if (workspace) {
+      tabId = await workspaceManager.resolveTabForControl(workspace, command, tabHandle)
+    } else {
+      const explicit = tabHandle != null && String(tabHandle).trim() !== ''
+      const resolved = resolveTabInput(state, tabHandle)
+      // 显式给了无法解析的 handle（如 'not-a-handle'/-1/0）必须报错，不能当成没给而落到别的标签
+      if (explicit && (resolved === null || !Number.isInteger(resolved) || resolved <= 0)) {
+        throw createStaleTabHandleError(tabHandle)
+      }
+      tabId = resolved
+      if (tabId === null) tabId = state.targeting.targetTabId
+      if (tabId === null) {
+        const [active] = await tabsQuery({ active: true, lastFocusedWindow: true })
+        tabId = typeof active?.id === 'number' ? active.id : null
+      }
+      if (tabId === null) {
+        throw createToolError('INVALID_COMMAND_ARGS', 'no target tab available', {
+          suggestedAction: 'Run tab list and pass a tab handle such as t123.',
+        })
+      }
+    }
+    let tab: chrome.tabs.Tab | undefined
+    try {
+      tab = await tabsGet(tabId)
+    } catch {
+      tab = undefined
+    }
+    if (!tab || typeof tab.id !== 'number') {
+      throw createStaleTabHandleError(tabId)
+    }
+    return { ...tab, id: tab.id }
   }
 
   async function handleTabsCommand(scope: CommandRunScope): Promise<unknown> {
@@ -285,6 +347,42 @@ export function createTabsCommandHandler({
       }
       case 'tab.close':
         return await closeTab(explicitTabTarget, workspace)
+      case 'tab.pin':
+      case 'tab.unpin':
+      case 'tab.mute':
+      case 'tab.unmute': {
+        // 用 ?? 从原始 args 取目标：scope.explicitTabTarget 经入口 `handle || tabId` 会把 handle: 0 吞成 undefined
+        const tabControlInput = readTabInputArg(args, 'handle') ?? readTabInputArg(args, 'tabId')
+        const tab = await resolveAndGetTab(tabControlInput, workspace, command)
+        const updateProperties: chrome.tabs.UpdateProperties =
+          command === 'tab.pin'
+            ? { pinned: true }
+            : command === 'tab.unpin'
+              ? { pinned: false }
+              : command === 'tab.mute'
+                ? { muted: true }
+                : { muted: false }
+        const updatedTab = await tabsUpdate(tab.id, updateProperties)
+        const resultTab = updatedTab || tab
+        return {
+          updated: true,
+          tab: await presentTab(resultTab),
+          pinned: Boolean(resultTab.pinned),
+          muted: Boolean(resultTab.mutedInfo?.muted),
+        }
+      }
+      case 'tab.duplicate': {
+        const tabControlInput = readTabInputArg(args, 'handle') ?? readTabInputArg(args, 'tabId')
+        const tab = await resolveAndGetTab(tabControlInput, workspace, command)
+        const dup = await tabsDuplicate(tab.id)
+        if (!dup || typeof dup.id !== 'number') {
+          throw createToolError('INVALID_COMMAND_ARGS', `failed to duplicate tab ${tab.id}`, {
+            suggestedAction: "Run 'autobrowser tab list' to confirm the source tab still exists.",
+          })
+        }
+        // 复制不改变当前目标标签：避免悄悄劫持调用方后续命令的作用对象
+        return { duplicated: true, tab: await presentTab(dup) }
+      }
       case 'target': {
         if (action === 'show') {
           if (workspace) {

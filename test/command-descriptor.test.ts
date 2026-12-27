@@ -25,7 +25,7 @@ describe('unified command descriptor single source', () => {
   test('lists every protocol command once and derives COMMAND_CATALOG for extension wire commands', () => {
     const names = COMMAND_DESCRIPTORS.map((d) => d.name)
     expect(new Set(names).size).toBe(names.length)
-    expect(COMMAND_DESCRIPTORS).toHaveLength(79)
+    expect(COMMAND_DESCRIPTORS).toHaveLength(84)
     expect(getCommandDescriptor('run')).toMatchObject({
       name: 'run',
       origin: 'relay',
@@ -37,7 +37,7 @@ describe('unified command descriptor single source', () => {
     const handlerCommands = createCommandHandlers(
       stub<Parameters<typeof createCommandHandlers>[0]>({}),
     ).commands
-    expect(COMMAND_CATALOG).toHaveLength(78)
+    expect(COMMAND_CATALOG).toHaveLength(83)
     expect(COMMAND_CATALOG.map((d) => d.name).sort()).toEqual([...handlerCommands].sort())
     for (const entry of COMMAND_CATALOG) {
       expect(entry.origin).toBeUndefined()
@@ -160,6 +160,9 @@ describe('unified command descriptor single source', () => {
     expect(commandTracksRunLock('tab.close')).toBe(true)
     expect(commandTracksRunLock('status')).toBe(false)
     expect(commandWorkspaceTarget('window', 'new', true)).toBe(false)
+    for (const action of ['new', 'list', 'focus', 'close']) {
+      expect(commandWorkspaceTarget('window', action, true)).toBe(false)
+    }
     expect(commandWorkspaceTarget('window', undefined, true)).toBe(true)
   })
 
@@ -171,8 +174,9 @@ describe('unified command descriptor single source', () => {
       expected: boolean
     }> = [
       { command: 'window', action: 'new', tabTargetable: true, expected: false },
-      { command: 'window', action: 'list', tabTargetable: true, expected: true },
-      { command: 'window', action: 'close', tabTargetable: true, expected: true },
+      { command: 'window', action: 'list', tabTargetable: true, expected: false },
+      { command: 'window', action: 'focus', tabTargetable: true, expected: false },
+      { command: 'window', action: 'close', tabTargetable: true, expected: false },
       { command: 'tab.select', action: undefined, tabTargetable: false, expected: true },
       { command: 'tab.close', action: undefined, tabTargetable: false, expected: true },
       { command: 'command', action: 'reset', tabTargetable: false, expected: true },

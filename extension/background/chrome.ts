@@ -147,6 +147,15 @@ export function tabsCreate(
 }
 
 /**
+ * chrome.tabs.duplicate 的 Promise 封装。
+ */
+export function tabsDuplicate(tabId: number): Promise<chrome.tabs.Tab | undefined> {
+  return runChromeCallback((callback) => {
+    chrome.tabs.duplicate(tabId, callback)
+  })
+}
+
+/**
  * chrome.tabs.group 的 Promise 封装，返回标签落到的组 id；省略 groupId 时由浏览器新建组。
  */
 export function tabsGroup(tabIds: number[], groupId?: number): Promise<number> {
@@ -197,6 +206,26 @@ export function windowsCreate(
 ): Promise<chrome.windows.Window | undefined> {
   return runChromeCallback((callback) => {
     chrome.windows.create(createData, callback)
+  })
+}
+
+/**
+ * chrome.windows.getAll 的 Promise 封装。
+ */
+export function windowsGetAll(
+  queryInfo?: chrome.windows.QueryOptions,
+): Promise<chrome.windows.Window[]> {
+  return runChromeCallback((callback) => {
+    chrome.windows.getAll(queryInfo ?? {}, callback)
+  })
+}
+
+/**
+ * chrome.windows.remove 的 Promise 封装。
+ */
+export function windowsRemove(windowId: number): Promise<void> {
+  return runChromeVoidCallback((callback) => {
+    chrome.windows.remove(windowId, callback)
   })
 }
 

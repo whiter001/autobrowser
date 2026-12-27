@@ -30,6 +30,32 @@ function helpRequestedInArgs(args: string[], context: CommandContext, helpPath: 
   return helpRequestedIn(visible, context, helpPath)
 }
 
+/**
+ * 可选 handle 的标签控制子命令（pin/unpin/mute/unmute/duplicate）：帮助优先于参数错误，
+ * `--` 开头的 token 视为不支持的选项而不是 handle；不传 handle 时用当前目标标签。
+ */
+async function handleTabControlAction(
+  tabAction: string,
+  tabArgs: string[],
+  context: CommandContext,
+): Promise<number> {
+  const helpPath = ['tab', tabAction]
+  if (helpRequestedInArgs(tabArgs, context, helpPath)) return 0
+  const handle = tabArgs[0]
+  if (handle !== undefined && handle.startsWith('--')) {
+    throw new CliUsageError(`unsupported tab ${tabAction} option: ${handle}`, {
+      details: { path: `tab ${tabAction}` },
+    })
+  }
+  if (tabArgs.length > 1) {
+    throw new CliUsageError(`unexpected extra argument for tab ${tabAction}: ${tabArgs[1]}`, {
+      details: { path: `tab ${tabAction}` },
+    })
+  }
+  await requestAndWrite(context, `tab.${tabAction}`, handle ? { handle } : {})
+  return 0
+}
+
 async function handleTab(rest: string[], context: CommandContext): Promise<number | void> {
   const resolution = resolveCommandAction(rest[0], 'tab', context, ['tab'])
   if (resolution.kind === 'help') return 0
@@ -183,6 +209,13 @@ async function handleTab(rest: string[], context: CommandContext): Promise<numbe
       await requestAndWrite(context, 'tab.close', handle ? { handle } : {})
       return 0
     }
+
+    case 'pin':
+    case 'unpin':
+    case 'mute':
+    case 'unmute':
+    case 'duplicate':
+      return await handleTabControlAction(tabAction, tabArgs, context)
 
     case 'mark': {
       const handle = readRequiredArg(tabArgs[0], context, ['tab', 'mark'])
