@@ -1,5 +1,5 @@
 import type { Stats } from 'node:fs'
-import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { isRecord } from '../client.js'
@@ -19,6 +19,7 @@ import {
 import {
   parseConsoleArgs,
   parseNumberArg,
+  parsePdfArgs,
   parseOptionalNumberArg,
   parseScreenshotArgs,
   parseSearchArgs,
@@ -1308,7 +1309,47 @@ const handleErrors: CommandHandler = async (rest, context) => {
   return 0
 }
 
-const handlePdf = createNoArgRequestCommand({ helpPath: ['pdf'], command: 'pdf' })
+async function handlePdf(rest: string[], context: CommandContext): Promise<number | void> {
+  if (helpRequested(rest[0], context, ['pdf'])) {
+    return 0
+  }
+
+  const { outputPath, options } = parseOrThrow(() => parsePdfArgs(rest))
+  const payload = await context.requestCommand(context.flags.server, 'pdf', options)
+  if (payload.ok === false) return writeFailedResult(payload, context)
+
+  if (outputPath === null) {
+    context.writeResult(payload)
+    return 0
+  }
+
+  const sourceResult = isRecord(payload.result) ? payload.result : {}
+  const dataUrl = typeof sourceResult.dataUrl === 'string' ? sourceResult.dataUrl : ''
+  const separatorIndex = dataUrl.indexOf(',')
+  if (separatorIndex < 0) {
+    throw new Error('pdf response did not include a base64 dataUrl')
+  }
+  const bytes = Buffer.from(dataUrl.slice(separatorIndex + 1), 'base64')
+  await mkdir(path.dirname(outputPath), { recursive: true })
+  await writeFile(outputPath, bytes)
+
+  if (context.flags.json) {
+    const { dataUrl: _dataUrl, ...restResult } = sourceResult
+    context.writeResult({
+      ...payload,
+      result: {
+        ...restResult,
+        path: outputPath,
+        mimeType: 'application/pdf',
+        bytes: bytes.byteLength,
+      },
+    })
+    return 0
+  }
+
+  process.stdout.write(`${outputPath}\n`)
+  return 0
+}
 
 export const pageCommandRegistry: CommandRegistry = {
   eval: handleEval,

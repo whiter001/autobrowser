@@ -51,8 +51,12 @@
 - `actions`
 - `tracing`
 - `video`
-- `set`
-- `pdf`
+- `set` / `set ua` / `set network` / `set cache` / `set block-urls`
+- `set ua [--platform <platform>] [--accept-language <tag>] <string|--reset>` — 覆盖 UA；浏览器形态 UA 自动同步 UA-CH（userAgentMetadata 与 navigator.platform），非 Chromium UA 清空 brands 避免 sec-ch-ua 不一致；传空或 --reset 恢复默认，`--` 之后全作 UA 字面量
+- `set network [--latency <ms>] [--download-throughput <bps>] [--upload-throughput <bps>] [--offline [true|false]] [--connection-type <type>] [--bypass-service-worker [true|false]] [--reset]` — 模拟网络条件（吞吐单位 bytes/sec，-1 不限速；--download/--upload 为吞吐别名）；只合并显式给出的字段，无参查询当前条件，--reset 重置全部网络条件与 bypass Service Worker
+- `set cache [on|off|--reset]` — 切换或查询当前标签页缓存开关（on/true/reset/--reset 启用，off/false 禁用，无参查询）
+- `set block-urls [pattern...] [--reset]` — 按 URL glob（如 *.png）在当前标签页屏蔽请求；无参查询，--reset 清空；由 Network.setBlockedURLs 在浏览器网络栈拦截，与 Playwright 接管 Fetch 不冲突
+- `pdf [output-path] [--format <format>] [--paper-width <in>] [--paper-height <in>] [--landscape] [--scale <n>] [--margin <in>] [--margin-top <in>] [--margin-bottom <in>] [--margin-left <in>] [--margin-right <in>] [--page-ranges <ranges>] [--print-background|--no-print-background] [--prefer-css-page-size] [--display-header-footer] [--header-template <html>] [--footer-template <html>]` — 默认返回 dataUrl（printBackground=true、8.5x11in）；传 output-path 落盘（自动创建父目录）并在 --json 回执返回 path/mimeType/bytes 且不再内联 base64；--format 与 --paper-width/--paper-height 互斥，--scale 范围 0.1..2，--margin 被单侧页边距覆盖且与顺序无关
 - `clipboard`
 - `state`
 - `bookmark list` / `bookmark search <keyword>` / `bookmark get <id>` / `bookmark folders [--limit <n>]` / `bookmark add <url> [--title <title>] [--folder <id>]` / `bookmark update <id> [--title <title>] [--url <url>] [--folder <id>]` / `bookmark delete <id> [--recursive]` — 浏览器收藏夹（profile 级，不依赖标签页、不进页面队列）；书签 id 由浏览器分配，先用 `bookmark list` 或 `bookmark folders` 查；`--folder` 只接受文件夹 id（传书签 id 会报 is not a folder），既是过滤条件，也是新增位置与移动目标；`--folder 0` 表示整棵树；删除文件夹必须显式 `--recursive`，否则只报错不删除；扩展需要 bookmarks 权限，未授权时报 BOOKMARKS_UNAVAILABLE，去 chrome://extensions 重载扩展并接受新权限
@@ -66,6 +70,7 @@
 - `media list [--resolve] [--selector <css>] [--include-background]`
 - `network route` / `network unroute` / `network requests` / `network request` / `network har start` / `network har stop` / `network har status` / `network har recover`（合法 action 仅 route|unroute|requests|request|export|har；network list 不存在，列请求用 `network requests`）
 - `network route <url> --body-file <path>` 从 UTF-8 文件读取响应体 JSON（支持 BOM），与 `--body` 互斥；mock 大响应时优先用它，内联 JSON 会撞 Windows 命令行约 32KB 上限。
+- `network route <url> --abort --resource-type <type>` — --resource-type 可重复、大小写不敏感（Image、Font、Media、Stylesheet、Script、XHR、Fetch 等），只拦截匹配资源类型的请求，类型不匹配的请求照常放行；必须配合 --abort 或 --body/--body-file。
 - `script add [--global] [--stdin|--file <path>|--base64] [--tab <id|tN>] <source>` — 默认只注册到当前目标 tab，`--global` 才注册到所有已附着和之后附着的 tab（与 `--tab` 互斥）；`script list` / `script remove <id|--all>` 无目标、不需要 attach
 - `extract <spec.json>` / `collect <run|resume> <spec-or-checkpoint.json>` — spec 可用 expect 声明数据质量闸门。extract 支持 minItems/maxInvalidRatio/nonEmpty/pattern/range；collect 分 expect.page（追加前检查原始候选）与 expect.final（完成后检查累计数量、唯一键、缺失率）。QUALITY_GATE_FAILED 表示数据未满足明确契约，不等于浏览器操作失败。
 

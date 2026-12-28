@@ -15,6 +15,7 @@ import {
   touchArgField,
 } from './helpers.js'
 import { parseNetworkFilterSpec } from '../network-filter.js'
+import { NETWORK_RESOURCE_TYPES, matchNetworkResourceType } from '../network-options.js'
 
 const NETWORK_COMMANDS: ReadonlySet<string> = new Set(['network'])
 
@@ -49,6 +50,29 @@ export function validateNetworkArgs(
         readStringField(normalizedArgs, 'contentType', command, { required: false })
         readObjectOrArrayField(normalizedArgs, 'headers', command)
         readStringArrayField(normalizedArgs, 'removeHeaders', command, { required: false })
+        const resourceTypes = readStringArrayField(normalizedArgs, 'resourceTypes', command, {
+          required: false,
+        })
+        if (resourceTypes !== undefined && resourceTypes.length > 0) {
+          const invalidType = resourceTypes.find(
+            (item) => matchNetworkResourceType(item) === undefined,
+          )
+          if (invalidType !== undefined) {
+            throw createCommandArgsValidationError(command, 'unsupported resourceType', {
+              field: 'resourceTypes',
+              value: invalidType,
+              allowedValues: [...NETWORK_RESOURCE_TYPES],
+            })
+          }
+          // 扩展 route 动作只有 abort 或 body 非空才会真正终止/模拟请求；空动作路由加类型过滤会让调用方误以为已屏蔽
+          if (normalizedArgs.abort !== true && normalizedArgs.body === undefined) {
+            throw createCommandArgsValidationError(
+              command,
+              'resourceTypes requires abort or body on network route',
+              { field: 'resourceTypes' },
+            )
+          }
+        }
       } else if (action === 'unroute') {
         // 省略 url 表示移除当前目标 tab 的全部路由（与按 tab 作用域的扩展 unroute 一致）
         readStringField(normalizedArgs, 'url', command, { required: false })

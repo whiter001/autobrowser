@@ -4,12 +4,24 @@ import {
   readBooleanArg,
   readHeadersArg,
   readNumberArg,
+  readOptionalNumberArg,
   readOptionalStringArg,
   readSavedStateArg,
   readStringArg,
   type CommandRunScope,
 } from './command-router-context.js'
 import type { ExtensionState, FrameSelector, SavedStateData, TabInput } from './types.js'
+import type { PdfPrintOptions } from '../../src/core/pdf-options.js'
+import type { UserAgentMetadata, UserAgentOverrideHints } from '../../src/core/ua-metadata.js'
+import {
+  matchNetworkConnectionType,
+  type NetworkConditionsPatch,
+} from '../../src/core/network-options.js'
+
+function readOptionalBooleanArg(args: Record<string, unknown>, key: string): boolean | undefined {
+  const value = args[key]
+  return typeof value === 'boolean' ? value : undefined
+}
 
 export interface SessionDomain {
   getDialogStatus: (tabId?: TabInput) => Record<string, unknown>
@@ -55,6 +67,9 @@ export interface SessionDomain {
     mobile?: boolean,
   ) => Promise<unknown>
   setOffline: (tabId: TabInput, enabled: boolean) => Promise<unknown>
+  setNetwork: (tabId: TabInput, patch?: NetworkConditionsPatch) => Promise<unknown>
+  setCache: (tabId: TabInput, enabled?: boolean) => Promise<unknown>
+  setBlockedUrls: (tabId: TabInput, urls?: string[]) => Promise<unknown>
   setFocus: (tabId: TabInput, enabled: boolean) => Promise<unknown>
   setHeaders: (
     tabId: TabInput,
@@ -75,10 +90,14 @@ export interface SessionDomain {
   ) => Promise<unknown>
   setDevice: (tabId: TabInput, name: string | null | undefined) => Promise<unknown>
   setPermission: (tabId: TabInput, name: string, reset?: boolean) => Promise<unknown>
-  setUserAgent: (tabId: TabInput, userAgent: string | null | undefined) => Promise<unknown>
+  setUserAgent: (
+    tabId: TabInput,
+    userAgent: string | null | undefined,
+    hints?: UserAgentOverrideHints,
+  ) => Promise<unknown>
   setTimezone: (tabId: TabInput, timezone: string | null | undefined) => Promise<unknown>
   setLocale: (tabId: TabInput, locale: string | null | undefined) => Promise<unknown>
-  generatePdf: (tabId: TabInput) => Promise<unknown>
+  generatePdf: (tabId: TabInput, options?: PdfPrintOptions) => Promise<unknown>
   clipboardRead: (tabId: TabInput) => Promise<unknown>
   clipboardWrite: (tabId: TabInput, text: string) => Promise<unknown>
   saveState: (tabId: TabInput, name: string) => Promise<unknown>
@@ -206,6 +225,38 @@ export function createSessionCommandHandler({ state, session }: SessionCommandDe
         if (readStringArg(args, 'type') === 'offline') {
           return await session.setOffline(tabId, enabled)
         }
+        if (readStringArg(args, 'type') === 'network') {
+          const patch: NetworkConditionsPatch = {}
+          const offlineArg = readOptionalBooleanArg(args, 'offline')
+          const latencyArg = readOptionalNumberArg(args, 'latency')
+          const downloadArg = readOptionalNumberArg(args, 'downloadThroughput')
+          const uploadArg = readOptionalNumberArg(args, 'uploadThroughput')
+          const bypassArg = readOptionalBooleanArg(args, 'bypassServiceWorker')
+          if (offlineArg !== undefined) patch.offline = offlineArg
+          if (latencyArg !== undefined) patch.latency = latencyArg
+          if (downloadArg !== undefined) patch.downloadThroughput = downloadArg
+          if (uploadArg !== undefined) patch.uploadThroughput = uploadArg
+          if (bypassArg !== undefined) patch.bypassServiceWorker = bypassArg
+          if (readBooleanArg(args, 'reset', false)) patch.reset = true
+          const rawConnectionType = readOptionalStringArg(args, 'connectionType')
+          const connectionType =
+            rawConnectionType !== undefined
+              ? matchNetworkConnectionType(rawConnectionType)
+              : undefined
+          if (connectionType !== undefined) patch.connectionType = connectionType
+          return await session.setNetwork(tabId, patch)
+        }
+        if (readStringArg(args, 'type') === 'cache') {
+          return await session.setCache(tabId, readOptionalBooleanArg(args, 'enabled'))
+        }
+        if (readStringArg(args, 'type') === 'block-urls') {
+          const urls = Array.isArray(args.urls)
+            ? args.urls.filter((item): item is string => typeof item === 'string')
+            : readBooleanArg(args, 'reset', false)
+              ? []
+              : undefined
+          return await session.setBlockedUrls(tabId, urls)
+        }
         if (readStringArg(args, 'type') === 'focus') {
           return await session.setFocus(tabId, enabled)
         }
@@ -241,7 +292,15 @@ export function createSessionCommandHandler({ state, session }: SessionCommandDe
           return await session.setPermission(tabId, name, readBooleanArg(args, 'reset', false))
         }
         if (readStringArg(args, 'type') === 'ua') {
-          return await session.setUserAgent(tabId, value || null)
+          const platform = readOptionalStringArg(args, 'platform')
+          const acceptLanguage = readOptionalStringArg(args, 'acceptLanguage')
+          const metadata = args.userAgentMetadata as UserAgentMetadata | undefined
+          const hints: UserAgentOverrideHints = {
+            ...(platform !== undefined ? { platform } : {}),
+            ...(acceptLanguage !== undefined ? { acceptLanguage } : {}),
+            ...(metadata !== undefined && metadata !== null ? { userAgentMetadata: metadata } : {}),
+          }
+          return await session.setUserAgent(tabId, value || null, hints)
         }
         if (readStringArg(args, 'type') === 'timezone') {
           return await session.setTimezone(tabId, value || null)
@@ -254,8 +313,41 @@ export function createSessionCommandHandler({ state, session }: SessionCommandDe
           `unsupported set type: ${readStringArg(args, 'type')}`,
         )
       }
-      case 'pdf':
-        return await session.generatePdf(tabId)
+      case 'pdf': {
+        const options: PdfPrintOptions = {}
+        const formatArg = readOptionalStringArg(args, 'format')
+        const landscapeArg = readOptionalBooleanArg(args, 'landscape')
+        const paperWidthArg = readOptionalNumberArg(args, 'paperWidth')
+        const paperHeightArg = readOptionalNumberArg(args, 'paperHeight')
+        const scaleArg = readOptionalNumberArg(args, 'scale')
+        const marginTopArg = readOptionalNumberArg(args, 'marginTop')
+        const marginBottomArg = readOptionalNumberArg(args, 'marginBottom')
+        const marginLeftArg = readOptionalNumberArg(args, 'marginLeft')
+        const marginRightArg = readOptionalNumberArg(args, 'marginRight')
+        const pageRangesArg = readOptionalStringArg(args, 'pageRanges')
+        const printBackgroundArg = readOptionalBooleanArg(args, 'printBackground')
+        const preferCSSPageSizeArg = readOptionalBooleanArg(args, 'preferCSSPageSize')
+        const displayHeaderFooterArg = readOptionalBooleanArg(args, 'displayHeaderFooter')
+        const headerTemplateArg = readOptionalStringArg(args, 'headerTemplate')
+        const footerTemplateArg = readOptionalStringArg(args, 'footerTemplate')
+        if (formatArg !== undefined) options.format = formatArg
+        if (landscapeArg !== undefined) options.landscape = landscapeArg
+        if (paperWidthArg !== undefined) options.paperWidth = paperWidthArg
+        if (paperHeightArg !== undefined) options.paperHeight = paperHeightArg
+        if (scaleArg !== undefined) options.scale = scaleArg
+        if (marginTopArg !== undefined) options.marginTop = marginTopArg
+        if (marginBottomArg !== undefined) options.marginBottom = marginBottomArg
+        if (marginLeftArg !== undefined) options.marginLeft = marginLeftArg
+        if (marginRightArg !== undefined) options.marginRight = marginRightArg
+        if (pageRangesArg !== undefined) options.pageRanges = pageRangesArg
+        if (printBackgroundArg !== undefined) options.printBackground = printBackgroundArg
+        if (preferCSSPageSizeArg !== undefined) options.preferCSSPageSize = preferCSSPageSizeArg
+        if (displayHeaderFooterArg !== undefined)
+          options.displayHeaderFooter = displayHeaderFooterArg
+        if (headerTemplateArg !== undefined) options.headerTemplate = headerTemplateArg
+        if (footerTemplateArg !== undefined) options.footerTemplate = footerTemplateArg
+        return await session.generatePdf(tabId, options)
+      }
       case 'clipboard': {
         const text = readStringArg(args, 'text')
         if (action === 'read') {

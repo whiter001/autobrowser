@@ -1135,13 +1135,17 @@ describe('strict protocol pre-validation (step 2)', () => {
     ).toThrow('协议 tab.new 只创建标签页')
     expect(() => validateCommandArgs('tab.new', { url: 'https://example.com' })).not.toThrow()
 
-    for (const command of ['pdf', 'back', 'forward']) {
+    for (const command of ['back', 'forward']) {
       expect(() => validateCommandArgs(command, {})).not.toThrow()
       expect(() => validateCommandArgs(command, { timeoutMs: 1000 })).toThrow('unexpected argument')
       expect(() => validateCommandArgs(command, { waitFor: 'selector' })).toThrow(
         'unexpected argument',
       )
     }
+    // pdf 接受通用请求预算 timeoutMs，但仍不接受导航/等待参数
+    expect(() => validateCommandArgs('pdf', {})).not.toThrow()
+    expect(() => validateCommandArgs('pdf', { timeoutMs: 1000 })).not.toThrow()
+    expect(() => validateCommandArgs('pdf', { waitFor: 'selector' })).toThrow('unexpected argument')
     expect(() =>
       validateCommandArgs('reload', { waitFor: 'selector', selector: '#a', timeoutMs: 2000 }),
     ).not.toThrow()

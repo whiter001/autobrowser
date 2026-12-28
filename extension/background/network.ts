@@ -22,6 +22,7 @@ import { createNetworkInterceptionController } from './network-interception.js'
 import { NETWORK_ENABLE_PARAMS } from './network-enable-params.js'
 import { createHarLifecycleController } from './network-har-lifecycle.js'
 import { resolveTabInput } from './targeting.js'
+import { matchNetworkResourceType } from '../../src/core/network-options.js'
 
 interface NetworkDomainDependencies {
   state: ExtensionState
@@ -37,6 +38,7 @@ interface NetworkDomainDependencies {
 interface NetworkRouteOptions extends MockResponseOptions {
   abort?: boolean
   body?: unknown
+  resourceTypes?: string[]
 }
 
 function createNetworkRouteId(): string {
@@ -123,6 +125,28 @@ export function createNetworkDomain({
         retryable: false,
         details: { field: 'url' },
       })
+    }
+
+    if (options.resourceTypes !== undefined && options.resourceTypes.length > 0) {
+      const normalizedTypes: string[] = []
+      for (const item of options.resourceTypes) {
+        const matched = matchNetworkResourceType(item)
+        if (!matched) {
+          throw createCodedError(`unsupported resourceType: ${item}`, 'INVALID_COMMAND_ARGS', {
+            retryable: false,
+            details: { field: 'resourceTypes', value: item },
+          })
+        }
+        if (!normalizedTypes.includes(matched)) normalizedTypes.push(matched)
+      }
+      if (!route.abort && route.body === undefined) {
+        throw createCodedError(
+          'resourceTypes requires abort or body on network route',
+          'INVALID_COMMAND_ARGS',
+          { retryable: false, details: { field: 'resourceTypes' } },
+        )
+      }
+      route.resourceTypes = normalizedTypes
     }
 
     state.network.routes.push(route)

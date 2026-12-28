@@ -5,6 +5,10 @@ import {
   parseNetworkRouteArgs,
   parseOptionalNumberArg,
   parsePaginationArgs,
+  parseSetBlockUrlsArgs,
+  parseSetCacheArgs,
+  parseSetNetworkArgs,
+  parseSetUaArgs,
 } from '../parse.js'
 import { buildNetworkRequestsJsonl } from '../network-export.js'
 import { getCommandActions, isCommandAction, SET_RESETTABLE_VALUE_TYPES } from './actions.js'
@@ -351,7 +355,43 @@ async function handleSet(rest: string[], context: CommandContext): Promise<numbe
     return 0
   }
 
-  if (type === 'ua' || type === 'timezone' || type === 'locale') {
+  if (type === 'ua') {
+    const uaArgs = parseOrThrow(() => parseSetUaArgs(subArgs))
+    await requestAndWrite(context, 'set', {
+      type: 'ua',
+      ...uaArgs,
+    })
+    return 0
+  }
+
+  if (type === 'network') {
+    const networkArgs = parseOrThrow(() => parseSetNetworkArgs(subArgs))
+    await requestAndWrite(context, 'set', {
+      type: 'network',
+      ...networkArgs,
+    })
+    return 0
+  }
+
+  if (type === 'cache') {
+    const cacheArgs = parseOrThrow(() => parseSetCacheArgs(subArgs))
+    await requestAndWrite(context, 'set', {
+      type: 'cache',
+      ...cacheArgs,
+    })
+    return 0
+  }
+
+  if (type === 'block-urls') {
+    const blockArgs = parseOrThrow(() => parseSetBlockUrlsArgs(subArgs))
+    await requestAndWrite(context, 'set', {
+      type: 'block-urls',
+      ...blockArgs,
+    })
+    return 0
+  }
+
+  if (type === 'timezone' || type === 'locale') {
     // 空值（--reset 或不带参数）即恢复默认，与 CDP 空字符串语义一致
     const reset = subArgs.includes('--reset')
     const value = reset ? '' : subArgs.join(' ').trim()
@@ -518,6 +558,7 @@ async function handleNetwork(rest: string[], context: CommandContext): Promise<n
       contentType: routeArgs.contentType,
       headers: routeArgs.headers,
       removeHeaders: routeArgs.removeHeaders,
+      ...(routeArgs.resourceTypes !== undefined ? { resourceTypes: routeArgs.resourceTypes } : {}),
     })
     return 0
   }

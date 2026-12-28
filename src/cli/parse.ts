@@ -17,6 +17,13 @@ import {
 } from '../core/command-definitions.js'
 import { optionHintSuffix } from './option-hints.js'
 import type { MockResponseOptions } from '../core/mock-response.js'
+import { PDF_FORMATS, normalizePdfFormat, type PdfPrintOptions } from '../core/pdf-options.js'
+import {
+  NETWORK_CONNECTION_TYPES,
+  NETWORK_RESOURCE_TYPES,
+  matchNetworkConnectionType,
+  matchNetworkResourceType,
+} from '../core/network-options.js'
 
 // 参数白名单只用于"报错时给最近邻"，不参与校验本身
 const NETWORK_REQUEST_OPTIONS = [
@@ -425,6 +432,7 @@ interface NetworkRouteArgs extends MockResponseOptions {
   body?: unknown
   /** 响应体 JSON 的文件路径；实际读取在命令层完成，解析层保持同步与无 I/O */
   bodyFile?: string
+  resourceTypes?: string[]
 }
 
 export function parseNetworkRouteArgs(rest: string[]): NetworkRouteArgs {
@@ -518,6 +526,25 @@ export function parseNetworkRouteArgs(rest: string[]): NetworkRouteArgs {
       continue
     }
 
+    if (value === '--resource-type') {
+      const rawType = rest[index + 1]
+      if (rawType === undefined || rawType.startsWith('--')) {
+        throw new Error('missing resource-type value')
+      }
+      const matchedType = matchNetworkResourceType(rawType)
+      if (!matchedType) {
+        throw new Error(
+          `invalid resource type ${JSON.stringify(rawType)}: expected one of ${NETWORK_RESOURCE_TYPES.join(', ')}`,
+        )
+      }
+      result.resourceTypes = result.resourceTypes ?? []
+      if (!result.resourceTypes.includes(matchedType)) {
+        result.resourceTypes.push(matchedType)
+      }
+      index += 1
+      continue
+    }
+
     if (value === '--remove-headers') {
       const rawRemoveHeaders = rest[index + 1]
       if (rawRemoveHeaders === undefined) {
@@ -547,6 +574,18 @@ export function parseNetworkRouteArgs(rest: string[]): NetworkRouteArgs {
     }
 
     throw new Error(`unexpected extra network argument: ${value}`)
+  }
+
+  if (
+    result.resourceTypes !== undefined &&
+    result.resourceTypes.length > 0 &&
+    !result.abort &&
+    result.body === undefined &&
+    result.bodyFile === undefined
+  ) {
+    throw new Error(
+      '--resource-type requires --abort or --body/--body-file so matched requests have an action',
+    )
   }
 
   return result
@@ -1408,4 +1447,412 @@ export const WAIT_UNTIL_VALUES = [
 
 export function isValidWaitUntil(value: string | undefined): boolean {
   return WAIT_UNTIL_VALUES.some((allowed) => allowed === value)
+}
+
+function readOptionValue(rest: string[], index: number, flag: string): string {
+  const raw = rest[index + 1]
+  if (raw === undefined || raw.startsWith('--')) {
+    throw new Error(`missing value for ${flag}`)
+  }
+  return raw
+}
+
+function parsePositiveNumber(value: string | undefined, label: string): number {
+  const parsed = parseNumberArg(value, label, { min: 0 })
+  if (parsed <= 0) {
+    throw new Error(`invalid ${label} ${JSON.stringify(value)}: expected > 0`)
+  }
+  return parsed
+}
+
+/** `--offline`/`--bypass-service-worker` 支持裸 flag=true 或紧跟 true|false 显式布尔值。 */
+function readBooleanSwitch(
+  rest: string[],
+  index: number,
+  flag: string,
+): { value: boolean; nextIndex: number } {
+  const next = rest[index + 1]
+  if (next === 'true' || next === 'false') {
+    return { value: next === 'true', nextIndex: index + 1 }
+  }
+  if (next !== undefined && !next.startsWith('--')) {
+    throw new Error(
+      `invalid value for ${flag}: expected true or false, got ${JSON.stringify(next)}`,
+    )
+  }
+  return { value: true, nextIndex: index }
+}
+
+export interface SetUaCliArgs {
+  value: string
+  platform?: string
+  acceptLanguage?: string
+}
+
+export function parseSetUaArgs(rest: string[]): SetUaCliArgs {
+  const seen = new Set<string>()
+  const uaTokens: string[] = []
+  let platform: string | undefined
+  let acceptLanguage: string | undefined
+  let reset = false
+  let literalOnly = false
+
+  for (let index = 0; index < rest.length; index += 1) {
+    const token = rest[index]!
+    if (literalOnly) {
+      uaTokens.push(token)
+      continue
+    }
+    if (token === '--') {
+      literalOnly = true
+      continue
+    }
+    if (token === '--reset') {
+      if (seen.has(token)) throw new Error(`duplicate option: ${token}`)
+      seen.add(token)
+      reset = true
+      continue
+    }
+    if (token === '--platform' || token === '--accept-language') {
+      if (seen.has(token)) throw new Error(`duplicate option: ${token}`)
+      seen.add(token)
+      const raw = readOptionValue(rest, index, token)
+      if (!raw.trim()) throw new Error(`missing value for ${token}`)
+      if (token === '--platform') platform = raw
+      else acceptLanguage = raw
+      index += 1
+      continue
+    }
+    if (token.startsWith('--')) {
+      throw new Error(`unsupported set ua option: ${token}`)
+    }
+    uaTokens.push(token)
+  }
+
+  if (reset) {
+    if (uaTokens.length > 0 || platform !== undefined || acceptLanguage !== undefined) {
+      throw new Error('--reset cannot be combined with user agent text or other set ua options')
+    }
+    return { value: '' }
+  }
+
+  return {
+    value: uaTokens.join(' ').trim(),
+    ...(platform !== undefined ? { platform } : {}),
+    ...(acceptLanguage !== undefined ? { acceptLanguage } : {}),
+  }
+}
+
+export interface SetNetworkCliArgs {
+  offline?: boolean
+  latency?: number
+  downloadThroughput?: number
+  uploadThroughput?: number
+  connectionType?: string
+  bypassServiceWorker?: boolean
+  reset?: boolean
+}
+
+export function parseSetNetworkArgs(rest: string[]): SetNetworkCliArgs {
+  const seen = new Set<string>()
+  const result: SetNetworkCliArgs = {}
+  const markSeen = (key: string, token: string): void => {
+    if (seen.has(key)) throw new Error(`duplicate option: ${token}`)
+    seen.add(key)
+  }
+
+  for (let index = 0; index < rest.length; index += 1) {
+    const token = rest[index]!
+    if (token === '--latency') {
+      markSeen('latency', token)
+      result.latency = parseNumberArg(readOptionValue(rest, index, token), 'latency', { min: 0 })
+      index += 1
+      continue
+    }
+    if (token === '--download-throughput' || token === '--download') {
+      markSeen('downloadThroughput', token)
+      result.downloadThroughput = parseNumberArg(
+        readOptionValue(rest, index, token),
+        'download throughput',
+        { min: -1 },
+      )
+      index += 1
+      continue
+    }
+    if (token === '--upload-throughput' || token === '--upload') {
+      markSeen('uploadThroughput', token)
+      result.uploadThroughput = parseNumberArg(
+        readOptionValue(rest, index, token),
+        'upload throughput',
+        { min: -1 },
+      )
+      index += 1
+      continue
+    }
+    if (token === '--connection-type') {
+      markSeen('connectionType', token)
+      const raw = readOptionValue(rest, index, token)
+      const matched = matchNetworkConnectionType(raw)
+      if (!matched) {
+        throw new Error(
+          `invalid connection type ${JSON.stringify(raw)}: expected one of ${NETWORK_CONNECTION_TYPES.join(', ')}`,
+        )
+      }
+      result.connectionType = matched
+      index += 1
+      continue
+    }
+    if (token === '--offline' || token === '--bypass-service-worker') {
+      const key = token === '--offline' ? 'offline' : 'bypassServiceWorker'
+      markSeen(key, token)
+      const parsedSwitch = readBooleanSwitch(rest, index, token)
+      if (key === 'offline') result.offline = parsedSwitch.value
+      else result.bypassServiceWorker = parsedSwitch.value
+      index = parsedSwitch.nextIndex
+      continue
+    }
+    if (token === '--reset') {
+      markSeen('reset', token)
+      result.reset = true
+      continue
+    }
+    if (token.startsWith('--')) {
+      throw new Error(`unsupported set network option: ${token}`)
+    }
+    throw new Error(`unexpected argument for set network: ${token}`)
+  }
+
+  if (
+    result.reset === true &&
+    (result.offline !== undefined ||
+      result.latency !== undefined ||
+      result.downloadThroughput !== undefined ||
+      result.uploadThroughput !== undefined ||
+      result.connectionType !== undefined ||
+      result.bypassServiceWorker !== undefined)
+  ) {
+    throw new Error('--reset cannot be combined with other set network options')
+  }
+
+  return result
+}
+
+export interface SetCacheCliArgs {
+  enabled?: boolean
+}
+
+export function parseSetCacheArgs(rest: string[]): SetCacheCliArgs {
+  if (rest.length === 0) return {}
+  if (rest.length > 1) {
+    throw new Error(`unexpected extra arguments for set cache: ${rest.slice(1).join(' ')}`)
+  }
+  const token = rest[0]!
+  if (token === 'on' || token === 'true' || token === 'reset' || token === '--reset') {
+    return { enabled: true }
+  }
+  if (token === 'off' || token === 'false') {
+    return { enabled: false }
+  }
+  throw new Error(`invalid set cache value ${JSON.stringify(token)}: expected on|off|--reset`)
+}
+
+export interface SetBlockUrlsCliArgs {
+  urls?: string[]
+}
+
+export function parseSetBlockUrlsArgs(rest: string[]): SetBlockUrlsCliArgs {
+  const patterns: string[] = []
+  let reset = false
+  let literalOnly = false
+
+  for (const token of rest) {
+    if (!literalOnly && token === '--') {
+      literalOnly = true
+      continue
+    }
+    if (!literalOnly && token === '--reset') {
+      if (reset) throw new Error('duplicate option: --reset')
+      reset = true
+      continue
+    }
+    if (!literalOnly && token.startsWith('--')) {
+      throw new Error(`unsupported set block-urls option: ${token}`)
+    }
+    if (!token.trim()) throw new Error('blocked URL pattern must not be empty')
+    if (!patterns.includes(token)) patterns.push(token)
+  }
+
+  if (reset && patterns.length > 0) {
+    throw new Error('--reset cannot be combined with URL patterns')
+  }
+  if (reset) return { urls: [] }
+  if (patterns.length === 0) return {}
+  return { urls: patterns }
+}
+
+export interface PdfCliArgs {
+  outputPath: string | null
+  options: PdfPrintOptions
+}
+
+export function parsePdfArgs(rest: string[]): PdfCliArgs {
+  const seen = new Set<string>()
+  const markSeen = (flag: string): void => {
+    if (seen.has(flag)) throw new Error(`duplicate option: ${flag}`)
+    seen.add(flag)
+  }
+
+  let outputPath: string | null = null
+  let literalOnly = false
+  let format: string | undefined
+  let paperWidth: number | undefined
+  let paperHeight: number | undefined
+  let scale: number | undefined
+  let marginAll: number | undefined
+  let marginTop: number | undefined
+  let marginBottom: number | undefined
+  let marginLeft: number | undefined
+  let marginRight: number | undefined
+  let pageRanges: string | undefined
+  let printBackground: boolean | undefined
+  let landscape: boolean | undefined
+  let preferCSSPageSize: boolean | undefined
+  let displayHeaderFooter: boolean | undefined
+  let headerTemplate: string | undefined
+  let footerTemplate: string | undefined
+
+  for (let index = 0; index < rest.length; index += 1) {
+    const token = rest[index]!
+    if (!literalOnly && token === '--') {
+      literalOnly = true
+      continue
+    }
+    if (literalOnly || !token.startsWith('--')) {
+      if (outputPath !== null) throw new Error(`unexpected extra argument for pdf: ${token}`)
+      if (!token.trim()) throw new Error('pdf output path must not be empty')
+      outputPath = token
+      continue
+    }
+
+    markSeen(token)
+    switch (token) {
+      case '--path':
+        throw new Error(
+          'unsupported pdf option --path: pass output path as positional argument: autobrowser pdf [output-path]',
+        )
+      case '--format': {
+        const raw = readOptionValue(rest, index, token)
+        const normalized = normalizePdfFormat(raw)
+        if (!normalized) {
+          throw new Error(
+            `invalid pdf format ${JSON.stringify(raw)}: expected one of ${PDF_FORMATS.join(', ')}`,
+          )
+        }
+        format = normalized
+        index += 1
+        break
+      }
+      case '--paper-width':
+        paperWidth = parsePositiveNumber(readOptionValue(rest, index, token), 'paper width')
+        index += 1
+        break
+      case '--paper-height':
+        paperHeight = parsePositiveNumber(readOptionValue(rest, index, token), 'paper height')
+        index += 1
+        break
+      case '--scale':
+        scale = parseNumberArg(readOptionValue(rest, index, token), 'scale', { min: 0.1, max: 2 })
+        index += 1
+        break
+      case '--margin':
+        marginAll = parseNumberArg(readOptionValue(rest, index, token), 'margin', { min: 0 })
+        index += 1
+        break
+      case '--margin-top':
+        marginTop = parseNumberArg(readOptionValue(rest, index, token), 'margin-top', { min: 0 })
+        index += 1
+        break
+      case '--margin-bottom':
+        marginBottom = parseNumberArg(readOptionValue(rest, index, token), 'margin-bottom', {
+          min: 0,
+        })
+        index += 1
+        break
+      case '--margin-left':
+        marginLeft = parseNumberArg(readOptionValue(rest, index, token), 'margin-left', { min: 0 })
+        index += 1
+        break
+      case '--margin-right':
+        marginRight = parseNumberArg(readOptionValue(rest, index, token), 'margin-right', {
+          min: 0,
+        })
+        index += 1
+        break
+      case '--page-ranges': {
+        const raw = readOptionValue(rest, index, token)
+        if (!raw.trim()) throw new Error('page-ranges value must not be blank')
+        pageRanges = raw
+        index += 1
+        break
+      }
+      case '--landscape':
+        landscape = true
+        break
+      case '--print-background':
+        if (seen.has('--no-print-background')) {
+          throw new Error('--print-background cannot be combined with --no-print-background')
+        }
+        printBackground = true
+        break
+      case '--no-print-background':
+        if (seen.has('--print-background')) {
+          throw new Error('--no-print-background cannot be combined with --print-background')
+        }
+        printBackground = false
+        break
+      case '--prefer-css-page-size':
+        preferCSSPageSize = true
+        break
+      case '--display-header-footer':
+        displayHeaderFooter = true
+        break
+      case '--header-template':
+        headerTemplate = readOptionValue(rest, index, token)
+        index += 1
+        break
+      case '--footer-template':
+        footerTemplate = readOptionValue(rest, index, token)
+        index += 1
+        break
+      default:
+        throw new Error(`unsupported pdf option: ${token}`)
+    }
+  }
+
+  if (format !== undefined && (paperWidth !== undefined || paperHeight !== undefined)) {
+    throw new Error('--format cannot be combined with --paper-width or --paper-height')
+  }
+
+  const options: PdfPrintOptions = {}
+  if (format !== undefined) options.format = format
+  if (paperWidth !== undefined) options.paperWidth = paperWidth
+  if (paperHeight !== undefined) options.paperHeight = paperHeight
+  if (scale !== undefined) options.scale = scale
+  const effectiveMarginTop = marginTop ?? marginAll
+  const effectiveMarginBottom = marginBottom ?? marginAll
+  const effectiveMarginLeft = marginLeft ?? marginAll
+  const effectiveMarginRight = marginRight ?? marginAll
+  if (effectiveMarginTop !== undefined) options.marginTop = effectiveMarginTop
+  if (effectiveMarginBottom !== undefined) options.marginBottom = effectiveMarginBottom
+  if (effectiveMarginLeft !== undefined) options.marginLeft = effectiveMarginLeft
+  if (effectiveMarginRight !== undefined) options.marginRight = effectiveMarginRight
+  if (pageRanges !== undefined) options.pageRanges = pageRanges
+  if (printBackground !== undefined) options.printBackground = printBackground
+  if (landscape !== undefined) options.landscape = landscape
+  if (preferCSSPageSize !== undefined) options.preferCSSPageSize = preferCSSPageSize
+  if (displayHeaderFooter !== undefined) options.displayHeaderFooter = displayHeaderFooter
+  if (headerTemplate !== undefined) options.headerTemplate = headerTemplate
+  if (footerTemplate !== undefined) options.footerTemplate = footerTemplate
+
+  return { outputPath, options }
 }

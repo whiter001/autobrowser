@@ -13,6 +13,7 @@ import type { CommandArgs, ExtensionState, TabInput } from './types.js'
 interface NetworkRouteCommandOptions extends MockResponseOptions {
   abort?: boolean
   body?: unknown
+  resourceTypes?: string[]
 }
 
 export interface NetworkDomain {
@@ -65,6 +66,7 @@ export function createNetworkCommandHandler({ state, network }: NetworkCommandDe
         return network.listRoutes(pageIdx, pageSize, limit, cursor)
       }
       const removeHeaders = readStringArrayArg(args, 'removeHeaders')
+      const resourceTypes = readStringArrayArg(args, 'resourceTypes')
       const status = typeof args.status === 'number' ? args.status : undefined
       const contentType = readOptionalStringArg(args, 'contentType')
       const headers = readObjectArg(args, 'headers') as Record<string, string> | undefined
@@ -75,6 +77,7 @@ export function createNetworkCommandHandler({ state, network }: NetworkCommandDe
         ...(contentType !== undefined ? { contentType } : {}),
         ...(headers !== undefined ? { headers } : {}),
         ...(removeHeaders.length > 0 ? { removeHeaders } : {}),
+        ...(resourceTypes.length > 0 ? { resourceTypes } : {}),
       })
     }
     if (action === 'unroute') {

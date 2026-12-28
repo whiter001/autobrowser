@@ -8,7 +8,26 @@ import {
   readNumberField,
   readBooleanField,
   readObjectOrArrayField,
+  readStringArrayField,
 } from './helpers.js'
+import { isRecord } from '../record.js'
+import { NETWORK_CONNECTION_TYPES, matchNetworkConnectionType } from '../network-options.js'
+
+function readOptionalNumberAtLeast(
+  args: Record<string, unknown>,
+  key: string,
+  command: string,
+  min: number,
+): number | undefined {
+  const value = readNumberField(args, key, command, { required: false })
+  if (value !== undefined && value < min) {
+    throw createCommandArgsValidationError(command, `${key} must be >= ${min}`, {
+      field: key,
+      value,
+    })
+  }
+  return value
+}
 
 const STATE_COMMANDS: ReadonlySet<string> = new Set([
   'cookies',
@@ -86,10 +105,80 @@ export function validateStateArgs(
           throw createCommandArgsValidationError(command, `unsupported ${type} value`, { value })
       } else if (type === 'device') {
         readStringField(normalizedArgs, 'value', command, { required: false, allowEmpty: true })
+      } else if (type === 'network') {
+        const latency = readOptionalNumberAtLeast(normalizedArgs, 'latency', command, 0)
+        const downloadThroughput = readOptionalNumberAtLeast(
+          normalizedArgs,
+          'downloadThroughput',
+          command,
+          -1,
+        )
+        const uploadThroughput = readOptionalNumberAtLeast(
+          normalizedArgs,
+          'uploadThroughput',
+          command,
+          -1,
+        )
+        const offline = readBooleanField(normalizedArgs, 'offline', command)
+        const bypassServiceWorker = readBooleanField(normalizedArgs, 'bypassServiceWorker', command)
+        const reset = readBooleanField(normalizedArgs, 'reset', command)
+        const rawConnectionType = readStringField(normalizedArgs, 'connectionType', command, {
+          required: false,
+        })
+        const connectionType =
+          rawConnectionType !== undefined
+            ? matchNetworkConnectionType(rawConnectionType)
+            : undefined
+        if (rawConnectionType !== undefined && connectionType === undefined) {
+          throw createCommandArgsValidationError(command, 'unsupported connectionType', {
+            field: 'connectionType',
+            value: rawConnectionType,
+            allowedValues: [...NETWORK_CONNECTION_TYPES],
+          })
+        }
+        if (
+          reset === true &&
+          (latency !== undefined ||
+            downloadThroughput !== undefined ||
+            uploadThroughput !== undefined ||
+            offline !== undefined ||
+            bypassServiceWorker !== undefined ||
+            rawConnectionType !== undefined)
+        ) {
+          throw createCommandArgsValidationError(
+            command,
+            'reset cannot be combined with other network condition fields',
+            { field: 'reset' },
+          )
+        }
+      } else if (type === 'cache') {
+        readBooleanField(normalizedArgs, 'enabled', command)
+      } else if (type === 'block-urls') {
+        const urls = readStringArrayField(normalizedArgs, 'urls', command, { required: false })
+        const reset = readBooleanField(normalizedArgs, 'reset', command)
+        if (reset === true && urls !== undefined && urls.length > 0) {
+          throw createCommandArgsValidationError(
+            command,
+            'reset cannot be combined with non-empty urls',
+            { field: 'reset' },
+          )
+        }
       } else if (type === 'permission') {
         readStringField(normalizedArgs, 'name', command)
         readBooleanField(normalizedArgs, 'reset', command)
-      } else if (type === 'ua' || type === 'timezone' || type === 'locale') {
+      } else if (type === 'ua') {
+        // 空字符串表示恢复默认值，因此允许空串
+        readStringField(normalizedArgs, 'value', command, { required: false, allowEmpty: true })
+        readStringField(normalizedArgs, 'platform', command, { required: false })
+        readStringField(normalizedArgs, 'acceptLanguage', command, { required: false })
+        const metadata = normalizedArgs.userAgentMetadata
+        if (metadata !== undefined && metadata !== null && !isRecord(metadata)) {
+          throw createCommandArgsValidationError(command, 'userAgentMetadata must be an object', {
+            field: 'userAgentMetadata',
+            value: metadata,
+          })
+        }
+      } else if (type === 'timezone' || type === 'locale') {
         // 空字符串表示恢复默认值，因此允许空串
         readStringField(normalizedArgs, 'value', command, { required: false, allowEmpty: true })
       }

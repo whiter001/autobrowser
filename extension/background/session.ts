@@ -1,4 +1,13 @@
 import { getDevicePreset } from '../../src/core/devices.js'
+import { buildPrintToPDFParams, type PdfPrintOptions } from '../../src/core/pdf-options.js'
+import {
+  deriveUserAgentOverrideHints,
+  type UserAgentOverrideHints,
+} from '../../src/core/ua-metadata.js'
+import type {
+  NetworkConditionValues,
+  NetworkConditionsPatch,
+} from '../../src/core/network-options.js'
 import { DIALOG_HANDLE_TIMEOUT_MS } from '../../src/core/timeouts.js'
 import { toTextValue } from '../../src/core/text.js'
 import { withFrameSelectorOptions } from './targeting.js'
@@ -353,23 +362,143 @@ export function createSessionDomain({
     return { viewport: { width, height, deviceScaleFactor, mobile } }
   }
 
-  async function setOffline(tabId: TabInput, enabled: boolean) {
-    const tab = await getTargetTab(tabId)
-    await sendDebuggerCommand(tab.id, 'Network.emulateNetworkConditions', {
-      offline: enabled,
-      latency: 0,
-      downloadThroughput: -1,
-      uploadThroughput: -1,
+  type EffectiveNetworkConditions = NetworkConditionValues & { offline: boolean }
+
+  function readNetworkConditionState(tabId: number): EffectiveNetworkConditions {
+    const overrides = state.session.emulation.get(tabId)
+    return {
+      offline: overrides?.offline === true,
+      latency: overrides?.network?.latency ?? 0,
+      downloadThroughput: overrides?.network?.downloadThroughput ?? -1,
+      uploadThroughput: overrides?.network?.uploadThroughput ?? -1,
+      ...(overrides?.network?.connectionType !== undefined
+        ? { connectionType: overrides.network.connectionType }
+        : {}),
+    }
+  }
+
+  async function applyNetworkConditions(
+    tabId: number,
+    next: EffectiveNetworkConditions,
+  ): Promise<void> {
+    await sendDebuggerCommand(tabId, 'Network.emulateNetworkConditions', {
+      offline: next.offline,
+      latency: next.latency,
+      downloadThroughput: next.downloadThroughput,
+      uploadThroughput: next.uploadThroughput,
+      ...(next.connectionType !== undefined ? { connectionType: next.connectionType } : {}),
     })
-    // offline:false 即恢复联网默认值，不再视为生效中的覆盖
-    updateEmulation(state, tab.id, (overrides) => {
-      if (enabled) {
+    updateEmulation(state, tabId, (overrides) => {
+      if (next.offline) {
         overrides.offline = true
       } else {
         delete overrides.offline
       }
+      // 全默认限速时不留 network 子对象，保持 set offline 单独使用时的 meta 形状不变
+      if (
+        next.latency !== 0 ||
+        next.downloadThroughput !== -1 ||
+        next.uploadThroughput !== -1 ||
+        next.connectionType !== undefined
+      ) {
+        overrides.network = {
+          latency: next.latency,
+          downloadThroughput: next.downloadThroughput,
+          uploadThroughput: next.uploadThroughput,
+          ...(next.connectionType !== undefined ? { connectionType: next.connectionType } : {}),
+        }
+      } else {
+        delete overrides.network
+      }
     })
+  }
+
+  async function setOffline(tabId: TabInput, enabled: boolean) {
+    const tab = await getTargetTab(tabId)
+    const current = readNetworkConditionState(tab.id)
+    await applyNetworkConditions(tab.id, { ...current, offline: enabled })
     return { offline: enabled }
+  }
+
+  async function setNetwork(tabId: TabInput, patch?: NetworkConditionsPatch) {
+    const tab = await getTargetTab(tabId)
+    const hasConditionField =
+      patch?.offline !== undefined ||
+      patch?.latency !== undefined ||
+      patch?.downloadThroughput !== undefined ||
+      patch?.uploadThroughput !== undefined ||
+      patch?.connectionType !== undefined
+    if (patch?.reset === true || hasConditionField) {
+      const base: EffectiveNetworkConditions = patch?.reset
+        ? { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }
+        : readNetworkConditionState(tab.id)
+      const connectionType = patch?.connectionType ?? base.connectionType
+      await applyNetworkConditions(tab.id, {
+        offline: patch?.offline ?? base.offline,
+        latency: patch?.latency ?? base.latency,
+        downloadThroughput: patch?.downloadThroughput ?? base.downloadThroughput,
+        uploadThroughput: patch?.uploadThroughput ?? base.uploadThroughput,
+        ...(connectionType !== undefined ? { connectionType } : {}),
+      })
+    }
+
+    const bypass =
+      patch?.bypassServiceWorker !== undefined
+        ? patch.bypassServiceWorker
+        : patch?.reset === true
+          ? false
+          : undefined
+    if (bypass !== undefined) {
+      await sendDebuggerCommand(tab.id, 'Network.setBypassServiceWorker', { bypass })
+      updateEmulation(state, tab.id, (overrides) => {
+        if (bypass) {
+          overrides.bypassServiceWorker = true
+        } else {
+          delete overrides.bypassServiceWorker
+        }
+      })
+    }
+
+    return {
+      ...readNetworkConditionState(tab.id),
+      bypassServiceWorker: state.session.emulation.get(tab.id)?.bypassServiceWorker === true,
+    }
+  }
+
+  async function setCache(tabId: TabInput, enabled?: boolean) {
+    const tab = await getTargetTab(tabId)
+    const currentDisabled = state.session.emulation.get(tab.id)?.cacheDisabled === true
+    if (enabled === undefined) {
+      return { cacheEnabled: !currentDisabled, cacheDisabled: currentDisabled }
+    }
+    await sendDebuggerCommand(tab.id, 'Network.enable', NETWORK_ENABLE_PARAMS)
+    await sendDebuggerCommand(tab.id, 'Network.setCacheDisabled', { cacheDisabled: !enabled })
+    updateEmulation(state, tab.id, (overrides) => {
+      if (!enabled) {
+        overrides.cacheDisabled = true
+      } else {
+        delete overrides.cacheDisabled
+      }
+    })
+    return { cacheEnabled: enabled, cacheDisabled: !enabled }
+  }
+
+  async function setBlockedUrls(tabId: TabInput, urls?: string[]) {
+    const tab = await getTargetTab(tabId)
+    if (urls === undefined) {
+      return { urls: [...(state.session.emulation.get(tab.id)?.blockedUrls ?? [])] }
+    }
+    const nextUrls = [...urls]
+    await sendDebuggerCommand(tab.id, 'Network.enable', NETWORK_ENABLE_PARAMS)
+    await sendDebuggerCommand(tab.id, 'Network.setBlockedURLs', { urls: nextUrls })
+    updateEmulation(state, tab.id, (overrides) => {
+      if (nextUrls.length > 0) {
+        overrides.blockedUrls = [...nextUrls]
+      } else {
+        delete overrides.blockedUrls
+      }
+    })
+    return { urls: [...nextUrls] }
   }
 
   async function setFocus(tabId: TabInput, enabled: boolean) {
@@ -517,12 +646,27 @@ export function createSessionDomain({
     return { permission: name, setting: reset ? 'default' : 'granted', origin: origin ?? null }
   }
 
-  async function setUserAgent(tabId: TabInput, userAgent: string | null | undefined) {
+  async function setUserAgent(
+    tabId: TabInput,
+    userAgent: string | null | undefined,
+    hints?: UserAgentOverrideHints,
+  ) {
     const tab = await getTargetTab(tabId)
-    // CDP 语义：空字符串即恢复默认 UA
-    await sendDebuggerCommand(tab.id, 'Emulation.setUserAgentOverride', {
-      userAgent: userAgent || '',
-    })
+    // CDP 语义：空字符串即恢复默认 UA（不传 metadata 让 UA-CH 覆盖一并复位）
+    if (!userAgent) {
+      await sendDebuggerCommand(tab.id, 'Emulation.setUserAgentOverride', { userAgent: '' })
+    } else {
+      const derived = deriveUserAgentOverrideHints(userAgent)
+      const metadata = hints?.userAgentMetadata ?? derived.userAgentMetadata
+      const platform = hints?.platform ?? derived.platform
+      const acceptLanguage = hints?.acceptLanguage
+      await sendDebuggerCommand(tab.id, 'Emulation.setUserAgentOverride', {
+        userAgent,
+        ...(platform ? { platform } : {}),
+        ...(acceptLanguage ? { acceptLanguage } : {}),
+        ...(metadata ? { userAgentMetadata: metadata } : {}),
+      })
+    }
     updateEmulation(state, tab.id, (overrides) => {
       if (userAgent) {
         overrides.ua = true
@@ -563,13 +707,13 @@ export function createSessionDomain({
     return { locale: locale || null }
   }
 
-  async function generatePdf(tabId: TabInput) {
+  async function generatePdf(tabId: TabInput, options?: PdfPrintOptions) {
     const tab = await getTargetTab(tabId)
-    const result = await sendDebuggerCommand<{ data: string }>(tab.id, 'Page.printToPDF', {
-      printBackground: true,
-      paperWidth: 8.5,
-      paperHeight: 11,
-    })
+    const result = await sendDebuggerCommand<{ data: string }>(
+      tab.id,
+      'Page.printToPDF',
+      buildPrintToPDFParams(options ?? {}),
+    )
     return {
       tabId: tab.id,
       mimeType: 'application/pdf',
@@ -842,5 +986,8 @@ export function createSessionDomain({
     storageDelete,
     storageGet,
     storageSet,
+    setBlockedUrls,
+    setCache,
+    setNetwork,
   }
 }

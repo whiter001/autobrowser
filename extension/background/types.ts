@@ -1,6 +1,7 @@
 import type { CommandExecutionContext, DebuggerCommandCallOptions } from './operation-types.js'
 import type { PersistenceTracker } from './state-persistence.js'
 import type { WorkspaceState } from '../../src/core/workspaces.js'
+import type { NetworkConditionValues } from '../../src/core/network-options.js'
 import type {
   CommandErrorInfo,
   ConnectionErrorInfo,
@@ -54,6 +55,8 @@ export interface NetworkRoute {
   headers?: Record<string, string>
   /** 放行请求前要从请求头删除的字段名 */
   removeHeaders?: string[]
+  /** 只匹配这些 CDP 资源类型（canonical 大小写，如 Image/Font）；缺省或空数组匹配全部 */
+  resourceTypes?: string[]
   createdAt?: string
 }
 
@@ -217,6 +220,14 @@ export interface EmulationOverrides {
   media?: true
   device?: string
   headers?: string[]
+  /** 非默认的网络限速细节；offline 单独由 offline 键表示，便于 set offline 与 set network 共享 */
+  network?: NetworkConditionValues
+  /** 已通过 Network.setCacheDisabled 禁用浏览器缓存 */
+  cacheDisabled?: true
+  /** 已通过 Network.setBlockedURLs 生效的 URL glob 列表 */
+  blockedUrls?: string[]
+  /** 已通过 Network.setBypassServiceWorker 绕过 Service Worker */
+  bypassServiceWorker?: true
 }
 
 export interface MediaEmulationState {

@@ -198,10 +198,16 @@ function findMatchingNetworkRoute(
   state: ExtensionState,
   tabId: number,
   url: string,
+  resourceType?: string,
 ): NetworkRoute | null {
   return (
     state.network.routes.find(
-      (route) => routeAppliesToTab(route, tabId) && matchesNetworkRoute(route.pattern, url),
+      (route) =>
+        routeAppliesToTab(route, tabId) &&
+        matchesNetworkRoute(route.pattern, url) &&
+        (!route.resourceTypes ||
+          route.resourceTypes.length === 0 ||
+          (resourceType !== undefined && route.resourceTypes.includes(resourceType))),
     ) || null
   )
 }
@@ -387,7 +393,12 @@ export function createNetworkInterceptionController({
     let settled = false
 
     try {
-      const route = findMatchingNetworkRoute(state, tabId, String(request.url || ''))
+      const route = findMatchingNetworkRoute(
+        state,
+        tabId,
+        String(request.url || ''),
+        typeof payload.resourceType === 'string' ? payload.resourceType : undefined,
+      )
       const requestId = networkId || fetchRequestId
       const key = createNetworkRequestKey(tabId, requestId)
       const requestBodySummary =

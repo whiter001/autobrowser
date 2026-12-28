@@ -5,12 +5,14 @@
 import {
   createCommandArgsValidationError,
   readStringField,
+  readNumberField,
   readOptionalNonNegativeIntegerField,
   readOptionalNonNegativeNumberField,
   readOptionalPositiveIntegerField,
   readBooleanField,
   rejectActionScopedField,
 } from './helpers.js'
+import { PDF_FORMATS, normalizePdfFormat } from '../pdf-options.js'
 
 /** goto/reload 的导航作用于整个标签页，frame 只影响事后等待，不接受显式 frame 造成在 iframe 内导航的错觉。 */
 function rejectNavigationFrameField(
@@ -117,9 +119,65 @@ export function validateNavigationArgs(
     case 'close':
       readBooleanField(normalizedArgs, 'all', command)
       return
-    case 'pdf':
-      // PDF 导出只消费通用控制字段；不接收 reload 的导航/等待参数
+    case 'pdf': {
+      readOptionalNonNegativeNumberField(normalizedArgs, 'timeoutMs', command)
+      const format = readStringField(normalizedArgs, 'format', command, { required: false })
+      const paperWidth = readNumberField(normalizedArgs, 'paperWidth', command, { required: false })
+      const paperHeight = readNumberField(normalizedArgs, 'paperHeight', command, {
+        required: false,
+      })
+      if (format !== undefined && normalizePdfFormat(format) === undefined) {
+        throw createCommandArgsValidationError(command, 'unsupported pdf format', {
+          field: 'format',
+          value: format,
+          allowedValues: [...PDF_FORMATS],
+        })
+      }
+      if (format !== undefined && (paperWidth !== undefined || paperHeight !== undefined)) {
+        throw createCommandArgsValidationError(
+          command,
+          'format cannot be combined with paperWidth or paperHeight',
+          { field: 'format' },
+        )
+      }
+      for (const [key, value] of [
+        ['paperWidth', paperWidth],
+        ['paperHeight', paperHeight],
+      ] as const) {
+        if (value !== undefined && value <= 0) {
+          throw createCommandArgsValidationError(command, `${key} must be > 0`, {
+            field: key,
+            value,
+          })
+        }
+      }
+      const scale = readNumberField(normalizedArgs, 'scale', command, { required: false })
+      if (scale !== undefined && (scale < 0.1 || scale > 2)) {
+        throw createCommandArgsValidationError(command, 'scale must be between 0.1 and 2', {
+          field: 'scale',
+          value: scale,
+        })
+      }
+      readOptionalNonNegativeNumberField(normalizedArgs, 'marginTop', command)
+      readOptionalNonNegativeNumberField(normalizedArgs, 'marginBottom', command)
+      readOptionalNonNegativeNumberField(normalizedArgs, 'marginLeft', command)
+      readOptionalNonNegativeNumberField(normalizedArgs, 'marginRight', command)
+      readStringField(normalizedArgs, 'pageRanges', command, { required: false })
+      readBooleanField(normalizedArgs, 'landscape', command)
+      readBooleanField(normalizedArgs, 'printBackground', command)
+      readBooleanField(normalizedArgs, 'preferCSSPageSize', command)
+      readBooleanField(normalizedArgs, 'displayHeaderFooter', command)
+      readStringField(normalizedArgs, 'headerTemplate', command, {
+        required: false,
+        allowEmpty: true,
+      })
+      readStringField(normalizedArgs, 'footerTemplate', command, {
+        required: false,
+        allowEmpty: true,
+      })
+      // PDF 导出只消费打印参数与通用请求预算；不接收 reload 的导航/等待参数
       return
+    }
     case 'back':
     case 'forward':
       // 历史后退/前进只消费通用控制字段，不读取 timeoutMs/waitFor

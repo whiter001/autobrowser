@@ -11,6 +11,8 @@
 
 - `set media [dark|light]` 控制配色方案；`set media-type [print|screen]` 控制打印/屏幕媒体。`set reduced-motion`、`set forced-colors`、`set contrast` 分别控制对应媒体特性，省略值或传 `--reset` 只重置当前项，保留其他媒体覆盖。
 - `set device iphone-15|pixel-10|desktop-chrome` 一次设置 viewport、DPR、mobile 和 UA；`set device --reset` 同时清除设备尺寸和 UA 覆盖。预设名非法时返回 `INVALID_DEVICE_PRESET`，不要改用未经验证的参数组合猜测结果。媒体与设备覆盖按 tab 跟踪，CDP 仿真在导航后保持生效。
+- `set device` 与 `set ua` 会根据浏览器形态 UA 自动同步 UA-CH（`userAgentMetadata` 的 brands/fullVersionList/platform/model/mobile）与 `navigator.platform`（CDP 顶层 platform 参数），避免 UA 与 `sec-ch-ua`/`navigator.platform` 不一致：Chromium 预设带 Chromium/Google Chrome brand（Pixel 10 带 `model: "Pixel 10"`），iOS Safari 等非 Chromium UA 清空 brands；自定义非浏览器 UA 只覆盖 userAgent。`set ua` 可用 `--platform`、`--accept-language` 覆盖推导值，`--reset` 恢复默认并一并复位 UA-CH。
+- `set network` 模拟延迟、上下行吞吐（bytes/sec，-1 不限速）、连接类型、离线与绕过 Service Worker；只合并显式给出的字段（显式 false 生效），无参查询当前条件，`--reset` 重置全部网络条件并把 bypass Service Worker 重置为 false。`set cache [on|off|--reset]` 切换或查询当前 tab 的缓存开关（设置时先 `Network.enable` 再 `Network.setCacheDisabled`）。`set block-urls [pattern...] [--reset]` 按 URL glob 通过 `Network.setBlockedURLs` 在浏览器网络栈屏蔽请求，与 Playwright 接管 Fetch 不冲突；三条命令都按 tab 生效并记入 meta.emulation。
 
 ## WebMCP 页面工具（实验能力）
 
