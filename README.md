@@ -14,7 +14,10 @@ bun install
 bun run build:cli
 bun run build:chrome
 bun run link:bun
+autobrowser server restart
 ```
+
+后台 relay 在进程启动时加载 CLI 构建的代码与参数校验表，`autobrowser extension reload` 只重载扩展、不会重启 relay；升级或重新构建 CLI 后需要执行 `autobrowser server restart` 让 relay 加载新代码，否则旧 relay 可能把新命令报成 `unsupported command`。本机没有运行中的 relay 时（例如 Windows 文件锁场景已先 `autobrowser server stop`）`server restart` 会提示无运行服务，可跳过该步或改用 `autobrowser server` 启动。
 
 `link:bun` 默认在 macOS/Linux 等 POSIX 平台安装指向仓库 `dist/autobrowser.js` 的可执行 symlink（Bun + JS，无原生 autobrowser CDHash），`bun run build:cli` 后自动使用新 JS；Windows 默认安装 Bun + JS native launcher（内嵌 Bun 与 dist 路径，保留 Windows 参数/引号语义）。Windows 用 `autobrowser.exe`，其他平台用 `autobrowser`；确保 Bun 的 bin 目录在 `PATH` 中。需要完整单文件时显式运行 `bun run link:bun -- --aot`：所有平台把完整 CLI（含 build-info、`.agents/skills/autobrowser` 资产与 Playwright）编译成单文件 Bun AOT 可执行文件，之后不再依赖仓库 `dist/`，日常运行不需要另一个 Bun。`bun run link:bun -- --go` 保留 Go fallback（Go 启动器调用 Bun 运行当前仓库 `dist/autobrowser.js`）；npm/release 启动器行为不变。
 

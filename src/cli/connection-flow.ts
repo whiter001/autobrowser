@@ -7,12 +7,15 @@ import {
   commandSupportsTabTargetForAction,
   validateCommandArgs,
 } from '../core/command-spec.js'
+import { normalizeBuildInfo } from '../core/build-info.js'
+import { readCliBuildInfo } from './build-info.js'
 import {
   getStatus,
   requestCommandRaw,
   shouldTriggerAutoConnect,
   type CommandResponse,
 } from './client.js'
+import { annotateRelayBuildMismatch } from './relay-build-skew.js'
 import {
   buildCommandExecutionUnknownResponse,
   createConnectionRecoveryHints,
@@ -391,7 +394,7 @@ export function createConnectionFlow(options: ConnectionFlowOptions): Connection
     return commandToken
   }
 
-  async function requestCommandWithToken(
+  async function sendCommandWithToken(
     baseUrl: string,
     command: string,
     args: Record<string, unknown>,
@@ -416,6 +419,41 @@ export function createConnectionFlow(options: ConnectionFlowOptions): Connection
     }
 
     return await requestCommandRaw(baseUrl, command, args, { token: target.token })
+  }
+
+  // 只在本地 relay 返回 INVALID_COMMAND_ARGS 时额外查 /status：成功路径不增加请求；
+  // 只做诊断标注，绝不自动重启共享 relay，也绝不重放已经失败的命令。
+  async function annotateLocalRelayBuildMismatch(
+    baseUrl: string,
+    payload: CommandResponse,
+  ): Promise<CommandResponse> {
+    if (
+      payload.ok !== false ||
+      payload.error?.code !== 'INVALID_COMMAND_ARGS' ||
+      !targetsLocalControlServer(baseUrl, flags.ipcPort)
+    ) {
+      return payload
+    }
+
+    try {
+      const status = await getStatus(baseUrl).catch(() => null)
+      const readCli = dependencies.readCliBuildInfo ?? readCliBuildInfo
+      const cli = await readCli()
+      const relay = normalizeBuildInfo(status?.buildInfo)
+      return annotateRelayBuildMismatch(payload, cli, relay)
+    } catch {
+      // 诊断查询失败只影响能否解释错配，不能改变主命令回执。
+      return payload
+    }
+  }
+
+  async function requestCommandWithToken(
+    baseUrl: string,
+    command: string,
+    args: Record<string, unknown>,
+  ): Promise<CommandResponse> {
+    const payload = await sendCommandWithToken(baseUrl, command, args)
+    return await annotateLocalRelayBuildMismatch(baseUrl, payload)
   }
 
   async function requestCommandInternal(

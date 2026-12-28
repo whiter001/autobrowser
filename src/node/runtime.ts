@@ -1,5 +1,7 @@
 import { ResponseAssembler } from '../core/response-transfer.js'
 import { DEFAULT_HEARTBEAT_TIMEOUT_MS } from '../core/timeouts.js'
+import type { BuildInfo } from '../core/build-info.js'
+import { readRuntimeBuildInfo } from './build-info.js'
 import { createExtensionConnection } from './runtime-connection.js'
 import { createRuntimeTransfer } from './runtime-transfer.js'
 import {
@@ -71,6 +73,7 @@ export interface Runtime {
     startedAt: string
     snapshot: Snapshot
     extensionConnected: boolean
+    buildInfo: BuildInfo
   }
 }
 
@@ -85,6 +88,7 @@ export interface Runtime {
  */
 export async function createRuntime(options: RuntimeOptions = {}): Promise<Runtime> {
   const heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS
+  const buildInfo = await readRuntimeBuildInfo()
 
   const { runtime, snapshot } = await loadRuntimeState(options)
   const {
@@ -229,6 +233,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
       startedAt: runtime.startedAt,
       snapshot,
       extensionConnected: runtime.extensionSocket?.readyState === WebSocket.OPEN,
+      buildInfo,
     }),
   }
 }

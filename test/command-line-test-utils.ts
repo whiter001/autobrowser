@@ -59,6 +59,8 @@ interface RunCliOptions {
   killProcess?: (pid: number, signal?: NodeJS.Signals | number) => boolean
   /** 为 true 时不改写 AUTOBROWSER_WORKSPACE，用于验证默认 auto 或自定义环境变量 */
   preserveWorkspaceEnv?: boolean
+  /** 透传/扩展 CLI 依赖（例如注入 readCliBuildInfo）；默认 openUrl 替身仍生效 */
+  dependencies?: Partial<CliDependencies>
 }
 
 export interface RunCliResult {
@@ -269,7 +271,7 @@ export async function runCli(
             ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
           },
           async ({ fetchCalls, stdout, stderr }) => {
-            const dependencies: CliDependencies = {}
+            const dependencies: CliDependencies = { ...options.dependencies }
             const openUrlImpl = options.openUrl
             const spawnImpl = options.spawnDetachedProcess
 

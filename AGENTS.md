@@ -73,7 +73,10 @@ bun install
 bun run build:cli
 bun run build:chrome
 bun run link:bun
+autobrowser server restart
 ```
+
+后台 relay 在进程启动时加载 `dist/autobrowser.js` 的代码与参数校验表，`autobrowser extension reload` 只会重载浏览器扩展、不会重启 relay；升级或重新构建 CLI 后不执行 `autobrowser server restart`，仍在运行的旧 relay 可能用旧校验规则把新命令拦截为 `unsupported command`。若本机当前还没有运行中的 relay（例如 Windows 文件锁场景已先 `autobrowser server stop`），`autobrowser server restart` 会提示无运行服务，可跳过该步或改用 `autobrowser server` 启动。server restart 完成后再按下面流程执行 `autobrowser extension reload`，并用 `autobrowser status` 确认连接、`autobrowser version` 核对 CLI、扩展与 relay 构建一致。
 
 `link:bun` 默认在 macOS/Linux 等 POSIX 平台安装指向仓库 `dist/autobrowser.js` 的可执行 symlink（Bun + JS，无原生 autobrowser CDHash），`bun run build:cli` 后自动使用新 JS；Windows 默认安装 Bun + JS native launcher（内嵌 Bun 与 dist 路径，保留 Windows 参数/引号语义），放到全局 PATH 可访问的位置（Bun 旁边）。Windows 任意目录使用 `autobrowser.exe`，其他平台使用 `autobrowser`。需要完整单文件时显式运行 `bun run link:bun -- --aot`（所有平台把完整 CLI、build-info、`.agents/skills/autobrowser` 资产与 Playwright 编译成单文件 Bun AOT，日常运行不需要另一个 Bun）；`bun run link:bun -- --go` 保留 Go fallback。Windows 上升级时，正在运行的 `autobrowser.exe`（例如 `--aot` 安装后的 standalone relay，或仍在执行的 CLI 命令）会锁住目标文件，导致 `link:bun` 无法替换；遇到这种失败先运行 `autobrowser server stop`（会停止本机默认/相关 autobrowser relay，影响正在使用它的 workspace），等待进程退出后重新执行 `bun run link:bun`，安装完成后再用原命令恢复 relay。安装或升级后用 `autobrowser extension reload` 重载扩展（`build:chrome` 只重建磁盘上的 `chrome/` 目录，浏览器里已加载的扩展不会自动更新；回执 `reloading:true` 只代表异步开始，稍后用 `autobrowser status` 确认 `extension: connected`），再用 `autobrowser version` 与 `autobrowser extension info` 核对 CLI、扩展和仓库 HEAD 的 commit 一致（`extension` 是命令组，必须带上子命令，否则会被当成扩展端命令而报 unsupported command）。
 

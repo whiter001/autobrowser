@@ -1,4 +1,5 @@
 import { resolveExtensionId } from '../../node/config.js'
+import { compareRelayBuilds, normalizeBuildInfo } from '../../core/build-info.js'
 import {
   getConfigPath,
   getHomeDir,
@@ -79,6 +80,19 @@ export function formatStatusSummary(status: Record<string, unknown>, brief = fal
     )
     if (typeof versionSkew.hint === 'string' && versionSkew.hint) {
       lines.push(`warning: ${versionSkew.hint}`)
+    }
+  }
+
+  // relay 与 CLI 构建错配时直接点名：旧 relay 会用旧校验表把新命令报成 unsupported command
+  const relayVersionSkew = isRecord(status.relayVersionSkew) ? status.relayVersionSkew : null
+  if (relayVersionSkew && relayVersionSkew.consistent === false) {
+    lines.push(
+      relayVersionSkew.reason === 'commit'
+        ? `relay version: same ${String(relayVersionSkew.cli)}, different commits`
+        : `relay version: CLI ${String(relayVersionSkew.cli)} != relay ${String(relayVersionSkew.relay)}`,
+    )
+    if (typeof relayVersionSkew.hint === 'string' && relayVersionSkew.hint) {
+      lines.push(`warning: ${relayVersionSkew.hint}`)
     }
   }
 
@@ -355,12 +369,17 @@ async function attachVersionSkew(
   // 读取扩展构建信息内部已吞掉请求失败，诊断不改变 status/doctor 的成败。
   const extension = await readExtensionBuildInfo(context, status)
   const versionSkew = compareBuilds(cli, extension)
-  return versionSkew.consistent === null ? status : { ...status, versionSkew }
+  const relayVersionSkew = compareRelayBuilds(cli, normalizeBuildInfo(status.buildInfo))
+  const skews = {
+    ...(versionSkew.consistent !== null ? { versionSkew } : {}),
+    ...(relayVersionSkew.consistent !== null ? { relayVersionSkew } : {}),
+  }
+  return Object.keys(skews).length === 0 ? status : { ...status, ...skews }
 }
 
 type DoctorCheckStatus = 'ok' | 'warn' | 'fail' | 'skip'
 interface DoctorCheck {
-  name: 'runtime' | 'extension' | 'connection' | 'version' | 'target'
+  name: 'runtime' | 'extension' | 'connection' | 'version' | 'relay' | 'target'
   status: DoctorCheckStatus
   message: string
   suggestedAction?: string
@@ -433,6 +452,21 @@ function connectedDoctorChecks(status: Record<string, unknown>): DoctorCheck[] {
       name: 'version',
       status: 'skip',
       message: 'CLI or extension build metadata is unavailable',
+    })
+  }
+
+  const relayVersionSkew = isRecord(status.relayVersionSkew) ? status.relayVersionSkew : null
+  if (relayVersionSkew?.consistent === false) {
+    checks.push({
+      name: 'relay',
+      status: 'warn',
+      message:
+        relayVersionSkew.reason === 'commit'
+          ? `same ${String(relayVersionSkew.cli)}, different commits`
+          : `CLI ${String(relayVersionSkew.cli)} != relay ${String(relayVersionSkew.relay)}`,
+      ...(typeof relayVersionSkew.hint === 'string' && relayVersionSkew.hint
+        ? { suggestedAction: relayVersionSkew.hint }
+        : {}),
     })
   }
 

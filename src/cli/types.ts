@@ -1,4 +1,5 @@
 import type { BrowserLaunchConfig } from '../node/config.js'
+import type { BuildInfo } from '../core/build-info.js'
 import type { DetachedProcessHandle } from './server-control.js'
 import type { ResponseFormat } from './response-format.js'
 
@@ -53,4 +54,6 @@ export interface CliDependencies {
   ) => DetachedProcessHandle | Promise<DetachedProcessHandle>
   findProcessIdByPort?: (port: number) => Promise<number | null>
   killProcess?: (pid: number, signal?: NodeJS.Signals | number) => boolean
+  /** 读取 CLI 构建信息（默认读 dist/ 同目录 build-info.json）；测试可注入替身 */
+  readCliBuildInfo?: () => Promise<BuildInfo>
 }

@@ -113,6 +113,7 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     [
       '普通 dist/npm 安装读取 CLI 同目录下旁置的 build-info.json，standalone AOT 读取可执行文件内嵌的 build-info 资产；开发模式运行（bun src/cli.ts）缺少该文件时相关字段为 null。',
       '比较 version 与 commit：版本不一致，或同一版本由不同 commit 构建，都说明有一方已过期；在依赖特定版本的行为之前，请重新构建/重载扩展或升级 CLI。',
+      '同时对比正在运行的后台 relay 的构建信息：错配说明 relay 仍是旧构建，需执行 `autobrowser server restart` 让 relay 加载新代码（`extension reload` 不会重启 relay）。',
       'buildTime 仅作参考，不用于判断两次构建是否一致。',
     ],
   ],
@@ -138,6 +139,9 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
   'extension.reload': [
     '不带 id 时构建完成后从磁盘重新加载 autobrowser 自身代码（含 manifest），在收到确认后异步执行；用 status 确认重连，再用 extension info 确认版本/构建。带 extension-id 时重载其他已启用的 development 未打包扩展（禁用→启用，等待完成；不重读 manifest 变更；目标需 enabled 且可禁用）。',
     'autobrowser extension reload [extension-id]',
+    [
+      '重载扩展不会重启后台 relay；升级或重新构建 CLI 后需先执行 `autobrowser server restart` 让 relay 加载新代码，再执行 `extension reload` 并用 `status` 确认连接；否则仍在运行的旧 relay 可能把新命令报成 unsupported command。',
+    ],
   ],
   'extension.reconnect': [
     '仅重建 relay 连接，不重新加载代码；在收到确认后执行。用 status 确认结果。',
