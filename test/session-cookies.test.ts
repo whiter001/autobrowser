@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { createSessionDomain } from '../extension/background/session.js'
+import type { ContentSettingHandleLike } from '../extension/background/session.js'
 import type {
   EvaluateInTabContext,
   ExtensionState,
@@ -225,6 +226,7 @@ describe('session cookiesSet', () => {
 
 interface SessionEvalHarnessOptions {
   tabUrl?: string
+  contentSettingsApi?: Record<string, ContentSettingHandleLike | undefined> | undefined
 }
 
 function createSessionEvalHarness(options: SessionEvalHarnessOptions = {}) {
@@ -253,6 +255,9 @@ function createSessionEvalHarness(options: SessionEvalHarnessOptions = {}) {
     },
     storageLocalGet: stubStorageLocalGet(async () => ({})),
     storageLocalSet: async () => {},
+    ...(options.contentSettingsApi !== undefined
+      ? { contentSettingsApi: options.contentSettingsApi }
+      : {}),
   })
 
   return { session, evalCalls, debuggerCalls }
@@ -312,27 +317,70 @@ describe('session storage --session', () => {
 
 describe('session set permission/ua/timezone/locale', () => {
   test('setPermission 授权到当前 tab origin', async () => {
+    const locationSetCalls: Array<{ primaryPattern: string; setting: string }> = []
+    const locationGetCalls: Array<{ primaryUrl: string }> = []
     const { session, debuggerCalls } = createSessionEvalHarness({
       tabUrl: 'https://app.example.com/path?q=1',
+      contentSettingsApi: {
+        location: {
+          set: (details) => {
+            locationSetCalls.push(details)
+            return Promise.resolve()
+          },
+          get: (details) => {
+            locationGetCalls.push(details)
+            return Promise.resolve({ setting: 'ask' })
+          },
+        },
+      },
     })
 
-    await session.setPermission(7, 'geolocation')
+    const result = await session.setPermission(7, 'geolocation')
 
-    const call = debuggerCalls.find((item) => item.method === 'Browser.setPermission')
-    expect(call?.params).toEqual({
-      permission: { name: 'geolocation' },
+    expect(locationSetCalls).toEqual([
+      { primaryPattern: 'https://app.example.com/*', setting: 'allow' },
+    ])
+    expect(locationGetCalls).toEqual([])
+    expect(debuggerCalls.some((item) => item.method === 'Browser.setPermission')).toBeFalse()
+    expect(result).toEqual({
+      permission: 'geolocation',
       setting: 'granted',
+      contentSetting: 'allow',
       origin: 'https://app.example.com',
     })
   })
 
   test('setPermission --reset 恢复默认设置', async () => {
-    const { session, debuggerCalls } = createSessionEvalHarness()
+    const clipboardSetCalls: Array<{ primaryPattern: string; setting: string }> = []
+    const clipboardGetCalls: Array<{ primaryUrl: string }> = []
+    const { session, debuggerCalls } = createSessionEvalHarness({
+      contentSettingsApi: {
+        clipboard: {
+          set: (details) => {
+            clipboardSetCalls.push(details)
+            return Promise.resolve()
+          },
+          get: (details) => {
+            clipboardGetCalls.push(details)
+            return Promise.resolve({ setting: 'ask' })
+          },
+        },
+      },
+    })
 
-    await session.setPermission(7, 'clipboard-read', true)
+    const result = await session.setPermission(7, 'clipboard-read', true)
 
-    const call = debuggerCalls.find((item) => item.method === 'Browser.setPermission')
-    expect(call?.params?.setting).toBe('default')
+    expect(clipboardSetCalls).toEqual([
+      { primaryPattern: 'https://app.example.com/*', setting: 'ask' },
+    ])
+    expect(clipboardGetCalls).toEqual([])
+    expect(debuggerCalls.some((item) => item.method === 'Browser.setPermission')).toBeFalse()
+    expect(result).toEqual({
+      permission: 'clipboard-read',
+      setting: 'default',
+      contentSetting: 'ask',
+      origin: 'https://app.example.com',
+    })
   })
 
   test('setUserAgent 空字符串恢复默认', async () => {

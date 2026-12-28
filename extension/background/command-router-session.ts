@@ -11,6 +11,8 @@ import {
   type CommandRunScope,
 } from './command-router-context.js'
 import type { ExtensionState, FrameSelector, SavedStateData, TabInput } from './types.js'
+import { matchCookieSameSite, type CookieSetOptions } from '../../src/core/cookie-options.js'
+import type { PermissionSetOptions } from './session.js'
 import type { PdfPrintOptions } from '../../src/core/pdf-options.js'
 import type { UserAgentMetadata, UserAgentOverrideHints } from '../../src/core/ua-metadata.js'
 import {
@@ -30,9 +32,18 @@ export interface SessionDomain {
   setDialogAutoAccept: (enabled: boolean) => { autoAccept: boolean }
   cookiesGet: (
     tabId: TabInput,
-    filters?: { domain?: string | undefined; path?: string | undefined },
+    filters?: {
+      domain?: string | undefined
+      path?: string | undefined
+      all?: boolean | undefined
+    },
   ) => Promise<unknown>
-  cookiesSet: (tabId: TabInput, name: string, value: string, domain?: string) => Promise<unknown>
+  cookiesSet: (
+    tabId: TabInput,
+    name: string,
+    value: string,
+    options?: string | CookieSetOptions,
+  ) => Promise<unknown>
   cookiesClear: (tabId: TabInput) => Promise<unknown>
   cookiesDelete: (tabId: TabInput, name: string) => Promise<unknown>
   storageGet: (
@@ -89,7 +100,11 @@ export interface SessionDomain {
     value: string | null | undefined,
   ) => Promise<unknown>
   setDevice: (tabId: TabInput, name: string | null | undefined) => Promise<unknown>
-  setPermission: (tabId: TabInput, name: string, reset?: boolean) => Promise<unknown>
+  setPermission: (
+    tabId: TabInput,
+    name: string,
+    options?: boolean | PermissionSetOptions,
+  ) => Promise<unknown>
   setUserAgent: (
     tabId: TabInput,
     userAgent: string | null | undefined,
@@ -100,7 +115,11 @@ export interface SessionDomain {
   generatePdf: (tabId: TabInput, options?: PdfPrintOptions) => Promise<unknown>
   clipboardRead: (tabId: TabInput) => Promise<unknown>
   clipboardWrite: (tabId: TabInput, text: string) => Promise<unknown>
-  saveState: (tabId: TabInput, name: string) => Promise<unknown>
+  saveState: (
+    tabId: TabInput,
+    name: string,
+    options?: { allCookies?: boolean; indexedDB?: boolean },
+  ) => Promise<unknown>
   loadState: (tabId: TabInput, stateData: SavedStateData) => Promise<unknown>
   loadStateByName: (tabId: TabInput, name: string) => Promise<unknown>
 }
@@ -153,10 +172,36 @@ export function createSessionCommandHandler({ state, session }: SessionCommandDe
           return await session.cookiesGet(tabId, {
             domain: readOptionalStringArg(args, 'domain'),
             path: readOptionalStringArg(args, 'path'),
+            ...(readBooleanArg(args, 'all', false) ? { all: true } : {}),
           })
         }
         if (action === 'set') {
-          return await session.cookiesSet(tabId, name, value, domain)
+          const cookieOptions: CookieSetOptions = {}
+          const pathArg = readOptionalStringArg(args, 'path')
+          const urlArg = readOptionalStringArg(args, 'url')
+          const expiresArg = readOptionalNumberArg(args, 'expires')
+          const httpOnlyArg = readOptionalBooleanArg(args, 'httpOnly')
+          const secureArg = readOptionalBooleanArg(args, 'secure')
+          const sameSiteArg = readOptionalStringArg(args, 'sameSite')
+          const sameSite = sameSiteArg !== undefined ? matchCookieSameSite(sameSiteArg) : undefined
+          if (domain !== undefined) cookieOptions.domain = domain
+          if (pathArg !== undefined) cookieOptions.path = pathArg
+          if (urlArg !== undefined) cookieOptions.url = urlArg
+          if (expiresArg !== undefined) cookieOptions.expires = expiresArg
+          if (httpOnlyArg !== undefined) cookieOptions.httpOnly = httpOnlyArg
+          if (secureArg !== undefined) cookieOptions.secure = secureArg
+          if (sameSite !== undefined) cookieOptions.sameSite = sameSite
+          const rawPartition = args.partitionKey
+          if (rawPartition && typeof rawPartition === 'object' && !Array.isArray(rawPartition)) {
+            const partitionRecord = rawPartition as Record<string, unknown>
+            cookieOptions.partitionKey = {
+              topLevelSite: readStringArg(partitionRecord, 'topLevelSite'),
+              ...(typeof partitionRecord.hasCrossSiteAncestor === 'boolean'
+                ? { hasCrossSiteAncestor: partitionRecord.hasCrossSiteAncestor }
+                : {}),
+            }
+          }
+          return await session.cookiesSet(tabId, name, value, cookieOptions)
         }
         if (action === 'clear') {
           return await session.cookiesClear(tabId)
@@ -289,7 +334,20 @@ export function createSessionCommandHandler({ state, session }: SessionCommandDe
           return await session.setDevice(tabId, value || null)
         }
         if (readStringArg(args, 'type') === 'permission') {
-          return await session.setPermission(tabId, name, readBooleanArg(args, 'reset', false))
+          const originArg = readOptionalStringArg(args, 'origin')
+          const reset = readBooleanArg(args, 'reset', false)
+          const deny = readBooleanArg(args, 'deny', false)
+          const query = readBooleanArg(args, 'query', false)
+          // 旧形态（默认授权 / --reset）继续传 boolean，兼容旧 SessionDomain 实现与测试替身
+          if (originArg === undefined && !deny && !query) {
+            return await session.setPermission(tabId, name, reset)
+          }
+          const permOptions: PermissionSetOptions = {}
+          if (originArg !== undefined) permOptions.origin = originArg
+          if (reset) permOptions.reset = true
+          if (deny) permOptions.deny = true
+          if (query) permOptions.query = true
+          return await session.setPermission(tabId, name, permOptions)
         }
         if (readStringArg(args, 'type') === 'ua') {
           const platform = readOptionalStringArg(args, 'platform')
@@ -362,7 +420,10 @@ export function createSessionCommandHandler({ state, session }: SessionCommandDe
         const name = readStringArg(args, 'name', 'default')
         const savedStateData = readSavedStateArg(args, 'data')
         if (action === 'save') {
-          return await session.saveState(tabId, name)
+          return await session.saveState(tabId, name, {
+            allCookies: readBooleanArg(args, 'allCookies', false),
+            indexedDB: readBooleanArg(args, 'indexedDB', false),
+          })
         }
         if (action === 'load') {
           if (savedStateData) {

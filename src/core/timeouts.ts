@@ -76,6 +76,7 @@ export const DEBUGGER_RECOVERY_TIMEOUT_MS = 5_000
 export const NETWORK_BODY_FETCH_TIMEOUT_MS = 30_000
 export const PLAYWRIGHT_CDP_START_IDLE_WAIT_TIMEOUT_MS = 30_000
 export const DIALOG_HANDLE_TIMEOUT_MS = 10_000
+export const INDEXEDDB_SNAPSHOT_OPEN_TIMEOUT_MS = 10_000
 export const TRACING_COMPLETION_TIMEOUT_MS = 30_000
 export const VIDEO_DEFAULT_MAX_DURATION_MS = 10 * 60_000
 /** 视频录制 offscreen 侧的安全兜底：后台计时器随 SW 失效时，maxDurationMs 之后再等多久自动停录。 */

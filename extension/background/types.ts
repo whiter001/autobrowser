@@ -2,6 +2,7 @@ import type { CommandExecutionContext, DebuggerCommandCallOptions } from './oper
 import type { PersistenceTracker } from './state-persistence.js'
 import type { WorkspaceState } from '../../src/core/workspaces.js'
 import type { NetworkConditionValues } from '../../src/core/network-options.js'
+import type { IndexedDbSnapshotData } from '../../src/core/indexeddb-snapshot.js'
 import type {
   CommandErrorInfo,
   ConnectionErrorInfo,
@@ -363,6 +364,11 @@ export interface SavedStateData {
   name: string
   cookies: SavedStateCookie[]
   storage: Record<string, string | null>
+  /** 可选附加快照字段：旧版 JSON 不含这些字段时 load 行为保持原样。 */
+  sessionStorage?: Record<string, string | null>
+  /** 标记 cookies 来自单 tab 上下文还是整个浏览器 profile。 */
+  cookiesScope?: 'tab' | 'profile'
+  indexedDB?: IndexedDbSnapshotData
 }
 
 export type SavedStatesMap = Record<string, SavedStateData>

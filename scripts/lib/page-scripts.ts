@@ -147,6 +147,12 @@ const WRAPPED_SCRIPTS: readonly WrappedScriptSpec[] = [
     accessor: 'getPageWaitConditionHelperSource',
     bindings: ['matchesWaitUrlPattern', 'waitForPageCondition', 'watchPageUrlChanges'],
   },
+  {
+    constant: 'INDEXEDDB_STATE_HELPER_SOURCE',
+    entry: 'scripts/page-script-entries/indexeddb-state-helper.ts',
+    accessor: 'getIndexedDbStateHelperSource',
+    bindings: ['dumpIndexedDbSnapshot', 'restoreIndexedDbSnapshot'],
+  },
 ]
 
 /**

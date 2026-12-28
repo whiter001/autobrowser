@@ -24,6 +24,11 @@ import {
   matchNetworkConnectionType,
   matchNetworkResourceType,
 } from '../core/network-options.js'
+import {
+  COOKIE_SAME_SITE_VALUES,
+  matchCookieSameSite,
+  type CookieSameSite,
+} from '../core/cookie-options.js'
 
 // 参数白名单只用于"报错时给最近邻"，不参与校验本身
 const NETWORK_REQUEST_OPTIONS = [
@@ -1855,4 +1860,288 @@ export function parsePdfArgs(rest: string[]): PdfCliArgs {
   if (footerTemplate !== undefined) options.footerTemplate = footerTemplate
 
   return { outputPath, options }
+}
+
+function isHttpUrlValue(value: string): boolean {
+  try {
+    const parsed = new URL(value)
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.origin !== 'null'
+  } catch {
+    return false
+  }
+}
+
+/** --expires 接受 Unix 秒（纯数字）或 ISO 8601 时间，统一换算成秒级时间戳。 */
+function parseCookieExpiresValue(raw: string): number {
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    throw new Error(
+      `invalid expires ${JSON.stringify(raw)}: expected Unix seconds or an ISO 8601 time`,
+    )
+  }
+  if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(trimmed)) {
+    const seconds = Number(trimmed)
+    if (!Number.isFinite(seconds) || seconds <= 0) {
+      throw new Error(
+        `invalid expires ${JSON.stringify(raw)}: expected a positive Unix timestamp in seconds`,
+      )
+    }
+    return seconds
+  }
+  const parsedMs = Date.parse(trimmed)
+  if (!Number.isFinite(parsedMs) || parsedMs <= 0) {
+    throw new Error(
+      `invalid expires ${JSON.stringify(raw)}: expected Unix seconds or an ISO 8601 time`,
+    )
+  }
+  return Math.floor(parsedMs / 1000)
+}
+
+export interface CookiesGetCliArgs {
+  domain?: string
+  path?: string
+  all?: true
+}
+
+/** cookies get/list 的过滤参数：--domain/--path 过滤结果，--all 读取整个 profile 的 cookie。 */
+export function parseCookiesGetArgs(rest: string[], action = 'get'): CookiesGetCliArgs {
+  const result: CookiesGetCliArgs = {}
+  const seen = new Set<string>()
+  for (let index = 0; index < rest.length; index += 1) {
+    const token = rest[index]!
+    if (token === '--domain' || token === '--path') {
+      if (seen.has(token)) throw new Error(`duplicate option: ${token}`)
+      seen.add(token)
+      const raw = readOptionValue(rest, index, token)
+      if (token === '--domain') result.domain = raw
+      else result.path = raw
+      index += 1
+      continue
+    }
+    if (token === '--all') {
+      if (seen.has('--all')) throw new Error('duplicate option: --all')
+      seen.add('--all')
+      result.all = true
+      continue
+    }
+    throw new Error(`unexpected cookies ${action} argument: ${token}`)
+  }
+  return result
+}
+
+export interface CookiesSetCliArgs {
+  name?: string
+  value?: string
+  domain?: string
+  path?: string
+  url?: string
+  expires?: number
+  httpOnly?: boolean
+  secure?: boolean
+  sameSite?: CookieSameSite
+  partitionKey?: { topLevelSite: string }
+}
+
+/**
+ * cookies set 的位置参数 [name] [value] [domain] 与选项混合解析：选项顺序无关，
+ * -- 之后全部按位置字面量处理；位置 domain 与 --domain 同时给出时要求值一致。
+ */
+export function parseCookiesSetArgs(rest: string[]): CookiesSetCliArgs {
+  const result: CookiesSetCliArgs = {}
+  const seen = new Set<string>()
+  const positionals: string[] = []
+  let literalOnly = false
+  const markSeen = (key: string, token: string): void => {
+    if (seen.has(key)) throw new Error(`duplicate option: ${token}`)
+    seen.add(key)
+  }
+
+  for (let index = 0; index < rest.length; index += 1) {
+    const token = rest[index]!
+    if (!literalOnly && token === '--') {
+      literalOnly = true
+      continue
+    }
+    if (literalOnly || !token.startsWith('--')) {
+      positionals.push(token)
+      continue
+    }
+    if (token === '--domain' || token === '--path') {
+      markSeen(token, token)
+      const raw = readOptionValue(rest, index, token)
+      if (token === '--domain') result.domain = raw
+      else result.path = raw
+      index += 1
+      continue
+    }
+    if (token === '--url') {
+      markSeen('url', token)
+      const raw = readOptionValue(rest, index, token)
+      if (!isHttpUrlValue(raw)) {
+        throw new Error(`invalid url ${JSON.stringify(raw)}: expected an http(s) URL`)
+      }
+      result.url = raw
+      index += 1
+      continue
+    }
+    if (token === '--expires') {
+      markSeen('expires', token)
+      result.expires = parseCookieExpiresValue(readOptionValue(rest, index, token))
+      index += 1
+      continue
+    }
+    if (token === '--http-only') {
+      markSeen('httpOnly', token)
+      result.httpOnly = true
+      continue
+    }
+    if (token === '--secure') {
+      markSeen('secure', token)
+      result.secure = true
+      continue
+    }
+    if (token === '--same-site') {
+      markSeen('sameSite', token)
+      const raw = readOptionValue(rest, index, token)
+      const matched = matchCookieSameSite(raw)
+      if (!matched) {
+        throw new Error(
+          `invalid same-site ${JSON.stringify(raw)}: expected one of ${COOKIE_SAME_SITE_VALUES.join(', ')}`,
+        )
+      }
+      result.sameSite = matched
+      index += 1
+      continue
+    }
+    if (token === '--partition-key') {
+      markSeen('partitionKey', token)
+      const raw = readOptionValue(rest, index, token)
+      if (!raw.trim()) throw new Error('missing value for --partition-key')
+      result.partitionKey = { topLevelSite: raw }
+      index += 1
+      continue
+    }
+    throw new Error(`unexpected cookies set argument: ${token}`)
+  }
+
+  if (result.sameSite === 'None' && result.secure !== true) {
+    throw new Error('--same-site None requires --secure')
+  }
+
+  const [name, value, positionalDomain, ...extra] = positionals
+  if (extra.length > 0) {
+    throw new Error(`unexpected cookies set argument: ${extra[0]}`)
+  }
+  if (name !== undefined) result.name = name
+  if (value !== undefined) result.value = value
+  if (positionalDomain !== undefined) {
+    if (result.domain !== undefined && result.domain !== positionalDomain) {
+      throw new Error(
+        `conflicting domain: positional ${JSON.stringify(positionalDomain)} and --domain ${JSON.stringify(result.domain)}`,
+      )
+    }
+    result.domain = positionalDomain
+  }
+  return result
+}
+
+export interface SetPermissionCliArgs {
+  name?: string
+  reset?: true
+  deny?: true
+  query?: true
+  origin?: string
+}
+
+export function parseSetPermissionArgs(rest: string[]): SetPermissionCliArgs {
+  const result: SetPermissionCliArgs = {}
+  const seen = new Set<string>()
+  const positionals: string[] = []
+  let grant = false
+  const markSeen = (key: string, token: string): void => {
+    if (seen.has(key)) throw new Error(`duplicate option: ${token}`)
+    seen.add(key)
+  }
+  for (let index = 0; index < rest.length; index += 1) {
+    const token = rest[index]!
+    if (token === '--deny') {
+      markSeen('deny', token)
+      result.deny = true
+      continue
+    }
+    if (token === '--grant' || token === '--allow') {
+      markSeen('grant', token)
+      grant = true
+      continue
+    }
+    if (token === '--query') {
+      markSeen('query', token)
+      result.query = true
+      continue
+    }
+    if (token === '--reset') {
+      markSeen('reset', token)
+      result.reset = true
+      continue
+    }
+    if (token === '--origin') {
+      markSeen('origin', token)
+      const raw = readOptionValue(rest, index, token)
+      if (!isHttpUrlValue(raw)) {
+        throw new Error(`invalid origin ${JSON.stringify(raw)}: expected an http(s) origin or URL`)
+      }
+      result.origin = raw
+      index += 1
+      continue
+    }
+    if (token.startsWith('--')) {
+      throw new Error(`unsupported set permission option: ${token}`)
+    }
+    positionals.push(token)
+  }
+  if (positionals.length > 1) {
+    throw new Error(`unexpected extra argument for set permission: ${positionals[1]}`)
+  }
+  if (positionals[0] !== undefined) result.name = positionals[0]
+  if (result.deny && grant) throw new Error('--deny cannot be combined with --grant')
+  if (result.deny && result.reset) throw new Error('--deny cannot be combined with --reset')
+  if (result.query && result.deny) throw new Error('--query cannot be combined with --deny')
+  if (result.query && result.reset) throw new Error('--query cannot be combined with --reset')
+  if (grant && result.reset) throw new Error('--grant cannot be combined with --reset')
+  if (grant && result.query) throw new Error('--grant cannot be combined with --query')
+  return result
+}
+
+export interface StateSaveCliArgs {
+  name?: string
+  allCookies?: true
+  indexedDB?: true
+}
+
+/** state save 的可选位置参数 name 与 --all-cookies/--indexeddb 布尔开关；-- 后按字面量处理。 */
+export function parseStateSaveArgs(rest: string[]): StateSaveCliArgs {
+  const result: StateSaveCliArgs = {}
+  const seen = new Set<string>()
+  let literalOnly = false
+  for (const token of rest) {
+    if (!literalOnly && token === '--') {
+      literalOnly = true
+      continue
+    }
+    if (!literalOnly && (token === '--all-cookies' || token === '--indexeddb')) {
+      if (seen.has(token)) throw new Error(`duplicate option: ${token}`)
+      seen.add(token)
+      if (token === '--all-cookies') result.allCookies = true
+      else result.indexedDB = true
+      continue
+    }
+    if (!literalOnly && token.startsWith('--')) {
+      throw new Error(`unsupported state save option: ${token}`)
+    }
+    if (result.name !== undefined) {
+      throw new Error(`unexpected state save argument: ${token}`)
+    }
+    result.name = token
+  }
+  return result
 }

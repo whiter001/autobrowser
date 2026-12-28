@@ -43,6 +43,10 @@ export function getPageWaitConditionHelperSource(): string {
   return pageScriptSources.PAGE_WAIT_CONDITION_HELPER_SOURCE
 }
 
+export function getIndexedDbStateHelperSource(): string {
+  return pageScriptSources.INDEXEDDB_STATE_HELPER_SOURCE
+}
+
 export function getReadPageScanHelpersSource(): string {
   return pageScriptSources.READ_PAGE_SCAN_HELPERS_SOURCE
 }
@@ -86,4 +90,14 @@ export function buildFeedAdaptersExpression(adapterIds: readonly string[]): stri
   if (adapterIds.length === 0) return '[]'
   const selections = adapterIds.map((id) => `__autobrowserResult.${feedAdapterExportKey(id)}`)
   return wrapFeedAdapterBundle(`[${selections.join(', ')}]`)
+}
+
+/** 组装 IndexedDB 快照导出表达式：helper 源码只活在 async IIFE 函数体内，不污染页面全局。 */
+export function buildIndexedDbSnapshotExpression(options: Record<string, unknown> = {}): string {
+  return `(async () => {\n${getIndexedDbStateHelperSource()}\nreturn await dumpIndexedDbSnapshot(${JSON.stringify(options)});\n})()`
+}
+
+/** 组装 IndexedDB 快照恢复表达式：目标库与 store 已由 helper 核对存在，不建库不改版本。 */
+export function buildIndexedDbRestoreExpression(snapshotData: unknown): string {
+  return `(async () => {\n${getIndexedDbStateHelperSource()}\nreturn await restoreIndexedDbSnapshot(${JSON.stringify(snapshotData)});\n})()`
 }

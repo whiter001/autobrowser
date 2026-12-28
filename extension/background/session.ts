@@ -1,5 +1,19 @@
 import { getDevicePreset } from '../../src/core/devices.js'
 import { buildPrintToPDFParams, type PdfPrintOptions } from '../../src/core/pdf-options.js'
+import { matchCookieSameSite, type CookieSetOptions } from '../../src/core/cookie-options.js'
+import {
+  SUPPORTED_SITE_PERMISSION_NAMES,
+  mapContentSettingState,
+  resolveContentSettingSpec,
+} from '../../src/core/site-permissions.js'
+import type {
+  IndexedDbRestoreResult,
+  IndexedDbSnapshotData,
+} from '../../src/core/indexeddb-snapshot.js'
+import {
+  buildIndexedDbRestoreExpression,
+  buildIndexedDbSnapshotExpression,
+} from './page-script-sources.js'
 import {
   deriveUserAgentOverrideHints,
   type UserAgentOverrideHints,
@@ -41,6 +55,8 @@ interface SessionDomainDependencies {
     keys: string | string[] | null,
   ) => Promise<T>
   storageLocalSet: (items: Record<string, unknown>) => Promise<void>
+  /** 可选注入站点 contentSettings API；缺省在调用时从全局 chrome.contentSettings 读取（便于单测替身）。 */
+  contentSettingsApi?: Record<string, ContentSettingHandleLike | undefined>
 }
 
 function resolveTabHostname(tabUrl: string | undefined): string {
@@ -92,6 +108,22 @@ function updateEmulation(
   }
 }
 
+export interface PermissionSetOptions {
+  reset?: boolean
+  deny?: boolean
+  query?: boolean
+  origin?: string
+}
+
+export interface ContentSettingHandleLike {
+  set(details: { primaryPattern: string; setting: string }): Promise<void>
+  get(details: { primaryUrl: string }): Promise<{ setting: string }>
+}
+
+function originFromUrl(parsed: URL): string | null {
+  return parsed.origin === 'null' ? null : parsed.origin
+}
+
 /**
  * 创建会话域命令：保存与恢复登录态（cookies、storage）。
  */
@@ -102,6 +134,7 @@ export function createSessionDomain({
   sendDebuggerCommand,
   storageLocalGet,
   storageLocalSet,
+  contentSettingsApi,
 }: SessionDomainDependencies) {
   const persistenceTracker = getPersistenceTracker(state)
 
@@ -148,12 +181,16 @@ export function createSessionDomain({
 
   async function cookiesGet(
     tabId: TabInput,
-    filters: { domain?: string | undefined; path?: string | undefined } = {},
+    filters: {
+      domain?: string | undefined
+      path?: string | undefined
+      all?: boolean | undefined
+    } = {},
   ) {
     const tab = await getTargetTab(tabId)
     const result = await sendDebuggerCommand<{ cookies?: unknown[] }>(
       tab.id,
-      'Network.getCookies',
+      filters.all === true ? 'Network.getAllCookies' : 'Network.getCookies',
       {},
     )
     const domainFilter = String(filters.domain || '')
@@ -216,22 +253,39 @@ export function createSessionDomain({
     return { deleted, name, domain: hostname }
   }
 
-  async function cookiesSet(tabId: TabInput, name: string, value: string, domain?: string) {
+  async function cookiesSet(
+    tabId: TabInput,
+    name: string,
+    value: string,
+    domainOrOptions?: string | CookieSetOptions,
+  ) {
     const tab = await getTargetTab(tabId)
-    // 未显式给 domain 时使用 tab 的 HTTP(S) URL，
-    // 让协议推导 cookie 作用域，避免无作用域设置失败
+    const options: CookieSetOptions =
+      typeof domainOrOptions === 'string' ? { domain: domainOrOptions } : (domainOrOptions ?? {})
+    const domain = options.domain
+    // 未显式给 domain/url 时使用 tab 的 HTTP(S) URL 推导 cookie 作用域，避免无作用域设置失败
     const scope = resolveCookieScopeUrl(tab.url)
-    if (!domain && !scope) {
+    if (!domain && !options.url && !scope) {
       throw new Error(
         `cannot set cookie ${name} without domain: tab url ${tab.url || '(unknown)'} is not an HTTP(S) page`,
       )
     }
 
-    const cookie: { name: string; value: string; domain?: string; url?: string } = { name, value }
-    if (domain) {
-      cookie.domain = domain
-    } else {
-      cookie.url = scope!.href
+    const cookie: Record<string, unknown> = { name, value }
+    if (domain) cookie.domain = domain
+    if (options.url) cookie.url = options.url
+    if (!domain && !options.url) cookie.url = scope!.href
+    if (options.path !== undefined) cookie.path = options.path
+    if (options.expires !== undefined) cookie.expires = options.expires
+    if (options.httpOnly !== undefined) cookie.httpOnly = options.httpOnly
+    if (options.secure !== undefined) cookie.secure = options.secure
+    const sameSite = options.sameSite ? matchCookieSameSite(options.sameSite) : undefined
+    if (sameSite) cookie.sameSite = sameSite
+    if (options.partitionKey) {
+      cookie.partitionKey = {
+        topLevelSite: options.partitionKey.topLevelSite,
+        hasCrossSiteAncestor: options.partitionKey.hasCrossSiteAncestor ?? false,
+      }
     }
 
     const result = await sendDebuggerCommand<{ success?: boolean }>(
@@ -243,7 +297,15 @@ export function createSessionDomain({
     if (result?.success === false) {
       throw new Error(`cannot set cookie ${name}: Network.setCookie returned success:false`)
     }
-    return { set: true, name, value, domain: domain || scope!.hostname }
+    let fallbackHost = ''
+    if (options.url) {
+      try {
+        fallbackHost = new URL(options.url).hostname
+      } catch {
+        fallbackHost = options.url
+      }
+    }
+    return { set: true, name, value, domain: domain || scope?.hostname || fallbackHost }
   }
 
   async function cookiesClear(tabId: TabInput) {
@@ -628,22 +690,212 @@ export function createSessionDomain({
     return { device: name || null, preset: preset || null }
   }
 
-  async function setPermission(tabId: TabInput, name: string, reset = false) {
+  function resolveHttpOrigin(raw: string): string | null {
+    try {
+      const parsed = new URL(raw.trim())
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+      return parsed.origin === 'null' ? null : parsed.origin
+    } catch {
+      return null
+    }
+  }
+
+  function getContentSettingHandle(apiKey: string): ContentSettingHandleLike {
+    const rawApi: unknown =
+      contentSettingsApi ??
+      (globalThis as { chrome?: { contentSettings?: unknown } }).chrome?.contentSettings
+    if (!rawApi || typeof rawApi !== 'object') {
+      throw createCodedError(
+        'chrome.contentSettings API is unavailable; reload the autobrowser extension and grant the "contentSettings" permission',
+        'CONTENT_SETTINGS_UNAVAILABLE',
+        { retryable: false, details: { apiKey } },
+      )
+    }
+    const handle = (rawApi as Record<string, unknown>)[apiKey]
+    if (
+      !handle ||
+      typeof handle !== 'object' ||
+      typeof (handle as { set?: unknown }).set !== 'function' ||
+      typeof (handle as { get?: unknown }).get !== 'function'
+    ) {
+      throw createCodedError(
+        `chrome.contentSettings.${apiKey} is unavailable; check the "contentSettings" permission and Chrome version`,
+        'CONTENT_SETTINGS_UNAVAILABLE',
+        { retryable: false, details: { apiKey } },
+      )
+    }
+    const typed = handle as ContentSettingHandleLike
+    return {
+      set: (details) => typed.set.call(handle, details),
+      get: (details) => typed.get.call(handle, details),
+    }
+  }
+
+  async function queryPermissionViaPage(
+    tabId: number,
+    name: string,
+    targetOrigin: string,
+  ): Promise<{ permission: string; origin: string; state: string; setting: string }> {
+    let queried: string | null = null
+    try {
+      const result = await evaluateInTabContext<string | null>(
+        tabId,
+        `navigator.permissions.query({ name: ${JSON.stringify(name)} }).then((status) => status.state)`,
+      )
+      queried = result.value
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      throw createCodedError(
+        `cannot query permission ${name} on ${targetOrigin}: ${reason} (navigator.permissions.query only supports standard web permission names such as geolocation, camera, microphone, notifications, clipboard-read)`,
+        'PERMISSION_QUERY_FAILED',
+        { retryable: false, details: { permission: name, origin: targetOrigin } },
+      )
+    }
+    const state = queried || 'prompt'
+    return {
+      permission: name,
+      origin: targetOrigin,
+      state,
+      setting: state === 'prompt' ? 'default' : state,
+    }
+  }
+
+  async function setPermission(
+    tabId: TabInput,
+    name: string,
+    resetOrOptions: boolean | PermissionSetOptions = false,
+  ) {
     const tab = await getTargetTab(tabId)
-    let origin: string | undefined
+    const options: PermissionSetOptions =
+      typeof resetOrOptions === 'boolean' ? { reset: resetOrOptions } : resetOrOptions
+    const explicitOrigin =
+      options.origin !== undefined ? resolveHttpOrigin(options.origin) : undefined
+    if (options.origin !== undefined && explicitOrigin === null) {
+      throw createCodedError(
+        `invalid permission origin: ${options.origin} (expected an http(s) origin or URL)`,
+        'INVALID_COMMAND_ARGS',
+        { retryable: false, details: { field: 'origin', value: options.origin } },
+      )
+    }
+    let tabOrigin: string | undefined
     try {
       const parsed = new URL(tab.url || '')
-      origin = parsed.origin === 'null' ? undefined : parsed.origin
+      tabOrigin = originFromUrl(parsed) ?? undefined
     } catch {
-      // chrome:// 等无法解析的 URL 不带 origin，授权退化为浏览器级默认上下文
+      // chrome:// 等无法解析的 URL 不带 origin
     }
 
-    await sendDebuggerCommand(tab.id, 'Browser.setPermission', {
-      permission: { name },
-      setting: reset ? 'default' : 'granted',
-      ...(origin ? { origin } : {}),
-    })
-    return { permission: name, setting: reset ? 'default' : 'granted', origin: origin ?? null }
+    if (options.query && (options.reset || options.deny)) {
+      throw createCodedError(
+        'query cannot be combined with deny or reset',
+        'INVALID_COMMAND_ARGS',
+        {
+          retryable: false,
+        },
+      )
+    }
+    if (options.reset && options.deny) {
+      throw createCodedError(
+        'permission deny and reset cannot be combined',
+        'INVALID_COMMAND_ARGS',
+        {
+          retryable: false,
+        },
+      )
+    }
+
+    const spec = resolveContentSettingSpec(name)
+    if (options.query) {
+      const targetOrigin = explicitOrigin ?? tabOrigin
+      if (!targetOrigin) {
+        throw createCodedError(
+          'permission query requires an http(s) origin via --origin or an http(s) page',
+          'INVALID_COMMAND_ARGS',
+          { retryable: false, details: { field: 'origin' } },
+        )
+      }
+      if (spec) {
+        // contentSettings.get 支持任意 primaryUrl，因此映射权限可按 --origin 跨 origin 查询
+        const handle = getContentSettingHandle(spec.apiKey)
+        let result: { setting: string }
+        try {
+          result = await handle.get({ primaryUrl: targetOrigin })
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error)
+          throw createCodedError(
+            `chrome.contentSettings get failed for ${spec.apiKey} on ${targetOrigin}: ${reason}`,
+            'CONTENT_SETTINGS_OPERATION_FAILED',
+            {
+              retryable: false,
+              details: { permission: name, origin: targetOrigin, apiKey: spec.apiKey },
+            },
+          )
+        }
+        const mapped = mapContentSettingState(String(result.setting || ''))
+        return { permission: name, origin: targetOrigin, ...mapped }
+      }
+      // 非映射的 Web 权限回退到页面 navigator.permissions.query（仅反映当前页 origin）
+      if (explicitOrigin && tabOrigin !== explicitOrigin) {
+        throw createCodedError(
+          `permission query --origin ${explicitOrigin} differs from current tab origin ${tabOrigin}; navigator.permissions.query only reads the current page origin, use --tab to switch`,
+          'INVALID_COMMAND_ARGS',
+          {
+            retryable: false,
+            details: { field: 'origin', targetOrigin: explicitOrigin, tabOrigin },
+          },
+        )
+      }
+      return await queryPermissionViaPage(tab.id, name, targetOrigin)
+    }
+
+    if (!spec) {
+      // Chrome 扩展 debugger 屏蔽 Browser.setPermission；只开放映射到 contentSettings 的权限写入
+      throw createCodedError(
+        `unsupported permission for set: ${name}. Chrome blocks Browser.setPermission from extension debugger sessions; supported contentSettings-backed names: ${SUPPORTED_SITE_PERMISSION_NAMES.join(', ')}`,
+        'INVALID_COMMAND_ARGS',
+        {
+          retryable: false,
+          details: {
+            field: 'name',
+            value: name,
+            allowedValues: [...SUPPORTED_SITE_PERMISSION_NAMES],
+          },
+        },
+      )
+    }
+
+    const origin = explicitOrigin ?? tabOrigin
+    if (!origin) {
+      throw createCodedError(
+        'set permission requires an http(s) origin via --origin or an http(s) page (never writes browser-wide content setting)',
+        'INVALID_COMMAND_ARGS',
+        { retryable: false, details: { field: 'origin' } },
+      )
+    }
+
+    const rawSetting = options.deny ? 'block' : options.reset ? spec.resetSetting : 'allow'
+    const handle = getContentSettingHandle(spec.apiKey)
+    try {
+      // Chrome contentSettings pattern 不允许空 path（裸 origin 会报 "Empty path."），必须带 /* 覆盖该 origin 全路径
+      await handle.set({ primaryPattern: `${origin}/*`, setting: rawSetting })
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      throw createCodedError(
+        `chrome.contentSettings set failed for ${spec.apiKey} on ${origin}: ${reason}`,
+        'CONTENT_SETTINGS_OPERATION_FAILED',
+        {
+          retryable: false,
+          details: { permission: name, origin, apiKey: spec.apiKey, contentSetting: rawSetting },
+        },
+      )
+    }
+
+    return {
+      permission: name,
+      setting: options.deny ? 'denied' : options.reset ? 'default' : 'granted',
+      contentSetting: rawSetting,
+      origin,
+    }
   }
 
   async function setUserAgent(
@@ -759,18 +1011,35 @@ export function createSessionDomain({
     return { written: true, text }
   }
 
-  async function saveState(tabId: TabInput, name: string) {
+  async function saveState(
+    tabId: TabInput,
+    name: string,
+    options?: { allCookies?: boolean; indexedDB?: boolean },
+  ) {
     const tab = await getTargetTab(tabId)
     const cookiesResult = await sendDebuggerCommand<{ cookies?: unknown[] }>(
       tab.id,
-      'Network.getCookies',
+      options?.allCookies ? 'Network.getAllCookies' : 'Network.getCookies',
       {},
     )
     const storage = await readAllLocalStorage(tab.id)
+    const sessionStorage = await readAllStorage(tab.id, true)
     const savedState: SavedStateData = {
       name,
       cookies: (cookiesResult.cookies || []) as SavedStateData['cookies'],
       storage,
+      sessionStorage: sessionStorage || {},
+      cookiesScope: options?.allCookies ? 'profile' : 'tab',
+    }
+    if (options?.indexedDB) {
+      const { value } = await evaluateInTabContext<IndexedDbSnapshotData | null>(
+        tab.id,
+        buildIndexedDbSnapshotExpression(),
+      )
+      if (!value || typeof value !== 'object') {
+        throw new Error('indexedDB snapshot evaluation did not return snapshot data')
+      }
+      savedState.indexedDB = value
     }
     const savedStates = await getSavedStates()
     try {
@@ -855,6 +1124,23 @@ export function createSessionDomain({
           `localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(value)})`,
         )
       }
+    }
+
+    if (stateData.sessionStorage) {
+      for (const [key, value] of Object.entries(stateData.sessionStorage)) {
+        await evaluateInTabContext(
+          tab.id,
+          `sessionStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(value)})`,
+        )
+      }
+    }
+
+    if (stateData.indexedDB) {
+      const { value } = await evaluateInTabContext<IndexedDbRestoreResult | null>(
+        tab.id,
+        buildIndexedDbRestoreExpression(stateData.indexedDB),
+      )
+      if (value) return { loaded: true, name: stateData.name, indexedDB: value }
     }
 
     return { loaded: true, name: stateData.name }

@@ -889,16 +889,38 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
   ],
   cookies: ['查看或更新 cookie。', 'autobrowser cookies <list|get|set|clear|delete>'],
   'cookies.list': [
-    '列出 cookie，可按域名与路径过滤。',
-    'autobrowser cookies list [--domain <domain>] [--path <path>]',
-    ['cookies get 的别名', '--domain <domain>', '--path <path>'],
+    '列出 cookie，可按域名与路径过滤；默认只读取当前 tab 上下文可见的 cookie。',
+    'autobrowser cookies list [--domain <domain>] [--path <path>] [--all]',
+    [
+      'cookies get 的别名',
+      '--domain <domain>  按域名后缀过滤结果',
+      '--path <path>  按路径精确过滤结果',
+      '--all  读取整个浏览器 profile 的全部 cookie（默认只读当前 tab 上下文可见的 cookie）；--domain/--path 在结果上过滤',
+    ],
   ],
   'cookies.get': [
-    '列出 cookie，可按域名与路径过滤。',
-    'autobrowser cookies get [--domain <domain>] [--path <path>]',
-    ['--domain <domain>', '--path <path>'],
+    '列出 cookie，可按域名与路径过滤；默认只读取当前 tab 上下文可见的 cookie。',
+    'autobrowser cookies get [--domain <domain>] [--path <path>] [--all]',
+    [
+      '--domain <domain>  按域名后缀过滤结果',
+      '--path <path>  按路径精确过滤结果',
+      '--all  读取整个浏览器 profile 的全部 cookie（默认只读当前 tab 上下文可见的 cookie）；--domain/--path 在结果上过滤',
+    ],
   ],
-  'cookies.set': ['设置一个 cookie。', 'autobrowser cookies set <name> <value> [domain]'],
+  'cookies.set': [
+    '设置一个 cookie；省略 --expires 为会话 cookie。',
+    'autobrowser cookies set <name> <value> [domain] [--domain <domain>] [--path <path>] [--url <url>] [--expires <seconds|iso>] [--http-only] [--secure] [--same-site <Strict|Lax|None>] [--partition-key <topLevelSite>]',
+    [
+      '--domain <domain>  显式 cookie 域名；与位置参数 [domain] 同时出现时必须一致',
+      '--path <path>  cookie 路径',
+      '--url <url>  目标 http(s) URL；未指定 domain/url 时用当前 tab 的 HTTP(S) URL 推导作用域',
+      '--expires <seconds|iso>  过期时间：Unix 秒或 ISO 8601 时间；省略为会话 cookie',
+      '--http-only  HttpOnly 标记',
+      '--secure  Secure 标记；--same-site None 时必须同时传 --secure',
+      '--same-site <Strict|Lax|None>  SameSite 属性（大小写不敏感）',
+      '--partition-key <topLevelSite>  分区 cookie 的 partitionKey.topLevelSite；wire 上发 { topLevelSite }，hasCrossSiteAncestor 默认 false，如需 true 可通过协议 partitionKey 对象传',
+    ],
+  ],
   'cookies.clear': ['清除当前站点的 cookie。', 'autobrowser cookies clear'],
   'cookies.delete': ['按名称删除当前站点的 cookie。', 'autobrowser cookies delete <name>'],
   storage: [
@@ -1012,9 +1034,16 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     'autobrowser set device [iphone-15|pixel-10|desktop-chrome|--reset]',
   ],
   'set.permission': [
-    '为当前标签页来源授予或重置权限。',
-    'autobrowser set permission <name> [--reset]',
-    ['--reset  移除覆盖设置并恢复默认值'],
+    '为指定 origin 授予、拒绝、查询或重置站点权限。底层使用 chrome.contentSettings（扩展需持有 contentSettings 权限；Chrome 扩展 debugger 屏蔽 Browser.setPermission，因此不走 CDP）。',
+    'autobrowser set permission <name> [--deny|--grant] [--query] [--reset] [--origin <origin>]',
+    [
+      '--grant  授予权限（默认行为），写入 allow；--allow 为同义别名；与 --deny 互斥',
+      '--deny  拒绝权限，写入 block；与 --grant 互斥',
+      '--reset  把该 origin 恢复为该内容类型默认值（geolocation/camera/microphone/notifications/clipboard/automaticDownloads 恢复 ask，popups/javascript/images/cookies 恢复 allow）；不调用 clear，因此不清除其它 origin 的规则；规则持久化在浏览器 profile 中，需要恢复时显式 --reset',
+      '--query  对支持的映射权限走 contentSettings.get（支持任意 --origin 跨 origin 查询，返回 contentSetting 原始值与 state/setting）；未映射的标准 Web 权限名回退页面 navigator.permissions.query（要求 --origin 与当前 tab origin 一致，只返回 state/setting）；与 --deny/--reset 互斥',
+      '--origin <origin>  指定 http(s) origin 或 URL（归一化为 origin）；不传则用当前 tab origin；任何写入/查询都必须有 http(s) origin，否则拒绝执行，绝不写全局 <all_urls>',
+      '支持的 <name>：geolocation、camera、microphone、notifications、clipboard、popups、javascript、images、automaticDownloads、cookies（支持 location、clipboard-read 等常用别名）；写入不支持的 <name> 报 INVALID_COMMAND_ARGS 并附 allowedValues；缺少 contentSettings 权限报 CONTENT_SETTINGS_UNAVAILABLE（去 chrome://extensions 重载扩展并接受新权限）',
+    ],
   ],
   'set.ua': [
     '覆盖 user agent；传空值或使用 --reset 即恢复默认值。浏览器形态 UA（含 Mozilla/、Chrome/、Safari/、Firefox/、Edg/ 标识）会自动同步 UA-CH（userAgentMetadata 与 navigator.platform），非 Chromium UA 清空 brands 避免 sec-ch-ua 与 UA 不一致。',
@@ -1095,8 +1124,19 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
   'clipboard.read': ['读取剪贴板。', 'autobrowser clipboard read'],
   'clipboard.write': ['写入剪贴板；显式的空字符串是合法值。', 'autobrowser clipboard write <text>'],
   state: ['保存或加载浏览器状态。', 'autobrowser state <save|load>'],
-  'state.save': ['保存状态。', 'autobrowser state save [name]'],
-  'state.load': ['按名称或 JSON 载荷加载状态。', 'autobrowser state load [name|json]'],
+  'state.save': [
+    '保存当前页面的登录态快照（cookies、localStorage；sessionStorage 默认随 localStorage 一起保存）。',
+    'autobrowser state save [name] [--all-cookies] [--indexeddb]',
+    [
+      '--all-cookies  保存整个浏览器 profile 的全量 cookie（跨子域 SSO 用），默认只保存当前 tab 上下文可见的 cookie；恢复时逐个 Network.setCookie',
+      '--indexeddb  额外抓取当前 origin 的 IndexedDB（默认上限 20 个库 / 每 store 1000 条 / 总约 4MiB；支持 Blob/二进制/Date/Map/Set 等编码；循环引用或不支持类型的单条记录跳过并计入 skippedRecords/skipReasons；超出上限标 truncated:true）',
+      '快照写入扩展 chrome.storage.local（总配额约 10MiB）；数据太大导致配额错误时需减小数据量，或改用 state load <json> 方式传递',
+    ],
+  ],
+  'state.load': [
+    '按名称或 JSON 载荷加载状态，恢复快照中的 cookies、localStorage，以及（若快照含）sessionStorage 与 IndexedDB。storage 按 key 合并写入，不删除其它已有键；IndexedDB 只恢复目标 origin 已存在的库中已存在且 keyPath 一致的 store（不新建库、不改版本、不清空旧记录；单库事务失败整体回滚该库），结果附 indexedDB 恢复统计。',
+    'autobrowser state load [name|json]',
+  ],
   bookmark: [
     '查看、搜索、新增、修改与删除浏览器收藏夹。',
     'autobrowser bookmark <list|search|get|folders|add|update|delete>',

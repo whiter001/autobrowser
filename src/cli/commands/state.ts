@@ -1,5 +1,7 @@
 import { isRecord } from '../client.js'
 import {
+  parseCookiesGetArgs,
+  parseCookiesSetArgs,
   parseNetworkHarStartArgs,
   parseNetworkRequestsArgs,
   parseNetworkRouteArgs,
@@ -8,7 +10,9 @@ import {
   parseSetBlockUrlsArgs,
   parseSetCacheArgs,
   parseSetNetworkArgs,
+  parseSetPermissionArgs,
   parseSetUaArgs,
+  parseStateSaveArgs,
 } from '../parse.js'
 import { buildNetworkRequestsJsonl } from '../network-export.js'
 import { getCommandActions, isCommandAction, SET_RESETTABLE_VALUE_TYPES } from './actions.js'
@@ -137,21 +141,10 @@ const handleCookies = createActionCommand({
   allowed: getCommandActions('cookies'),
   handle: async (rest, context, action) => {
     if (action === 'list' || action === 'get') {
-      const filters: Record<string, string> = {}
-      for (let index = 0; index < rest.length; index += 1) {
-        const value = rest[index]
-        if (value === '--domain' || value === '--path') {
-          const rawValue = rest[index + 1]
-          if (rawValue === undefined) {
-            return throwCommandError(`missing value for ${value}`)
-          }
-          filters[value.slice(2)] = rawValue
-          index += 1
-          continue
-        }
-        return throwCommandError(`unexpected cookies ${action} argument: ${value}`)
+      if (helpRequested(rest[0], context, ['cookies', action])) {
+        return 0
       }
-
+      const filters = parseOrThrow(() => parseCookiesGetArgs(rest, action))
       await requestAndWrite(context, 'cookies', { action: 'get', ...filters })
       return 0
     }
@@ -174,7 +167,8 @@ const handleCookies = createActionCommand({
     if (helpRequested(rest[0], context, ['cookies', 'set'])) {
       return 0
     }
-    const [name, value, domain] = rest
+    const parsed = parseOrThrow(() => parseCookiesSetArgs(rest))
+    const { name, value } = parsed
     if (!name) {
       return context.writeHelp(['cookies', 'set'])
     }
@@ -186,7 +180,14 @@ const handleCookies = createActionCommand({
       action,
       name,
       value,
-      domain,
+      ...(parsed.domain !== undefined ? { domain: parsed.domain } : {}),
+      ...(parsed.path !== undefined ? { path: parsed.path } : {}),
+      ...(parsed.url !== undefined ? { url: parsed.url } : {}),
+      ...(parsed.expires !== undefined ? { expires: parsed.expires } : {}),
+      ...(parsed.httpOnly !== undefined ? { httpOnly: parsed.httpOnly } : {}),
+      ...(parsed.secure !== undefined ? { secure: parsed.secure } : {}),
+      ...(parsed.sameSite !== undefined ? { sameSite: parsed.sameSite } : {}),
+      ...(parsed.partitionKey !== undefined ? { partitionKey: parsed.partitionKey } : {}),
     })
     return 0
   },
@@ -341,8 +342,8 @@ async function handleSet(rest: string[], context: CommandContext): Promise<numbe
   }
 
   if (type === 'permission') {
-    const reset = subArgs.includes('--reset')
-    const name = subArgs.filter((value) => value !== '--reset')[0]
+    const permissionArgs = parseOrThrow(() => parseSetPermissionArgs(subArgs))
+    const { name } = permissionArgs
     if (!name) {
       return context.writeHelp(['set', 'permission'])
     }
@@ -350,7 +351,10 @@ async function handleSet(rest: string[], context: CommandContext): Promise<numbe
     await requestAndWrite(context, 'set', {
       type: 'permission',
       name,
-      ...(reset ? { reset: true } : {}),
+      ...(permissionArgs.reset ? { reset: true } : {}),
+      ...(permissionArgs.deny ? { deny: true } : {}),
+      ...(permissionArgs.query ? { query: true } : {}),
+      ...(permissionArgs.origin !== undefined ? { origin: permissionArgs.origin } : {}),
     })
     return 0
   }
@@ -459,9 +463,15 @@ const handleState = createActionCommand({
   allowed: getCommandActions('state'),
   handle: async (rest, context, action) => {
     if (action === 'save') {
+      if (helpRequested(rest[0], context, ['state', 'save'])) {
+        return 0
+      }
+      const saveArgs = parseOrThrow(() => parseStateSaveArgs(rest))
       await requestAndWrite(context, 'state', {
         action,
-        name: rest[0] || 'default',
+        name: saveArgs.name || 'default',
+        ...(saveArgs.allCookies ? { allCookies: true } : {}),
+        ...(saveArgs.indexedDB ? { indexedDB: true } : {}),
       })
       return 0
     }

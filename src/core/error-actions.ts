@@ -50,6 +50,21 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     action:
       'Use a Chromium target or a command the current engine supports; capability rejection is not transient.',
   },
+  CONTENT_SETTINGS_UNAVAILABLE: {
+    retryable: false,
+    action:
+      'The extension does not hold the "contentSettings" permission yet or chrome.contentSettings is unavailable. Reload it from chrome://extensions and accept the new permission in the prompt (or run autobrowser extension reload), then retry the permission command.',
+  },
+  CONTENT_SETTINGS_OPERATION_FAILED: {
+    retryable: false,
+    action:
+      'chrome.contentSettings rejected the rule for the target origin (unsupported pattern or permission name). Check the error details and --origin (http/https origin only); --reset restores the content type default rather than clearing all extension rules.',
+  },
+  PERMISSION_QUERY_FAILED: {
+    retryable: false,
+    action:
+      'navigator.permissions.query failed for this permission name on the current page origin. Use standard web permission names (geolocation, notifications, camera, microphone, clipboard-read, persistent-storage) or use one of the contentSettings-backed permission names with --query.',
+  },
   BOOKMARKS_UNAVAILABLE: {
     retryable: false,
     action:

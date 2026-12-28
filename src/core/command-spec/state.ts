@@ -12,6 +12,16 @@ import {
 } from './helpers.js'
 import { isRecord } from '../record.js'
 import { NETWORK_CONNECTION_TYPES, matchNetworkConnectionType } from '../network-options.js'
+import { COOKIE_SAME_SITE_VALUES, matchCookieSameSite } from '../cookie-options.js'
+
+function isHttpUrlString(value: string): boolean {
+  try {
+    const parsed = new URL(value)
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.origin !== 'null'
+  } catch {
+    return false
+  }
+}
 
 function readOptionalNumberAtLeast(
   args: Record<string, unknown>,
@@ -53,6 +63,70 @@ export function validateStateArgs(
       })
       readStringField(normalizedArgs, 'domain', command, { required: false })
       readStringField(normalizedArgs, 'path', command, { required: false })
+      if (action === 'list' || action === 'get') {
+        readBooleanField(normalizedArgs, 'all', command)
+        return
+      }
+      if (action === 'set') {
+        const url = readStringField(normalizedArgs, 'url', command, { required: false })
+        if (url !== undefined && !isHttpUrlString(url)) {
+          throw createCommandArgsValidationError(command, 'cookie url must be an http(s) URL', {
+            field: 'url',
+            value: url,
+          })
+        }
+        const expires = readNumberField(normalizedArgs, 'expires', command, { required: false })
+        if (expires !== undefined && expires <= 0) {
+          throw createCommandArgsValidationError(
+            command,
+            'expires must be a positive Unix timestamp in seconds',
+            { field: 'expires', value: expires },
+          )
+        }
+        readBooleanField(normalizedArgs, 'httpOnly', command)
+        const secure = readBooleanField(normalizedArgs, 'secure', command)
+        const sameSiteRaw = readStringField(normalizedArgs, 'sameSite', command, {
+          required: false,
+        })
+        const sameSite = sameSiteRaw !== undefined ? matchCookieSameSite(sameSiteRaw) : undefined
+        if (sameSiteRaw !== undefined && sameSite === undefined) {
+          throw createCommandArgsValidationError(command, 'unsupported cookie sameSite', {
+            field: 'sameSite',
+            value: sameSiteRaw,
+            allowedValues: [...COOKIE_SAME_SITE_VALUES],
+          })
+        }
+        if (sameSite === 'None' && secure !== true) {
+          throw createCommandArgsValidationError(command, 'sameSite=None requires secure=true', {
+            field: 'secure',
+            sameSite: 'None',
+          })
+        }
+        const partitionKey: unknown = normalizedArgs.partitionKey
+        if (partitionKey !== undefined && partitionKey !== null) {
+          if (!isRecord(partitionKey)) {
+            throw createCommandArgsValidationError(command, 'partitionKey must be an object', {
+              field: 'partitionKey',
+            })
+          }
+          const topLevelSite = partitionKey.topLevelSite
+          if (typeof topLevelSite !== 'string' || !topLevelSite.trim()) {
+            throw createCommandArgsValidationError(
+              command,
+              'partitionKey.topLevelSite must be a non-empty string',
+              { field: 'partitionKey' },
+            )
+          }
+          const crossSite = partitionKey.hasCrossSiteAncestor
+          if (crossSite !== undefined && typeof crossSite !== 'boolean') {
+            throw createCommandArgsValidationError(
+              command,
+              'partitionKey.hasCrossSiteAncestor must be a boolean',
+              { field: 'partitionKey.hasCrossSiteAncestor' },
+            )
+          }
+        }
+      }
       return
     }
     case 'storage': {
@@ -165,7 +239,28 @@ export function validateStateArgs(
         }
       } else if (type === 'permission') {
         readStringField(normalizedArgs, 'name', command)
-        readBooleanField(normalizedArgs, 'reset', command)
+        const reset = readBooleanField(normalizedArgs, 'reset', command)
+        const deny = readBooleanField(normalizedArgs, 'deny', command)
+        const query = readBooleanField(normalizedArgs, 'query', command)
+        const origin = readStringField(normalizedArgs, 'origin', command, { required: false })
+        if (origin !== undefined && !isHttpUrlString(origin)) {
+          throw createCommandArgsValidationError(command, 'origin must be an http(s) URL', {
+            field: 'origin',
+            value: origin,
+          })
+        }
+        if (deny === true && reset === true) {
+          throw createCommandArgsValidationError(command, 'deny and reset cannot be combined', {
+            field: 'deny',
+          })
+        }
+        if (query === true && (deny === true || reset === true)) {
+          throw createCommandArgsValidationError(
+            command,
+            'query cannot be combined with deny or reset',
+            { field: 'query' },
+          )
+        }
       } else if (type === 'ua') {
         // 空字符串表示恢复默认值，因此允许空串
         readStringField(normalizedArgs, 'value', command, { required: false, allowEmpty: true })
@@ -203,11 +298,16 @@ export function validateStateArgs(
       }
       return
     }
-    case 'state':
-      readStringField(normalizedArgs, 'action', command)
+    case 'state': {
+      const action = readStringField(normalizedArgs, 'action', command)
       readStringField(normalizedArgs, 'name', command, { required: false })
       readObjectOrArrayField(normalizedArgs, 'data', command)
+      if (action === 'save') {
+        readBooleanField(normalizedArgs, 'allCookies', command)
+        readBooleanField(normalizedArgs, 'indexedDB', command)
+      }
       return
+    }
   }
   return true
 }
