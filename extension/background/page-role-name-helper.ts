@@ -15,6 +15,8 @@ import { collapseWhitespace, splitWhitespaceTokens } from './page-context-helper
 export interface PageRoleNameNode {
   tagName?: string | undefined
   id?: string | undefined
+  /** 真实 DOM 的 className 是字符串；部分测试替身只设置 className 属性或 class 特性，读取时两者兼容 */
+  className?: string | undefined
   value?: unknown
   innerText?: string | undefined
   textContent?: string | undefined
@@ -154,8 +156,26 @@ export function getAccessibleName(node: PageRoleNameNode, options: PageRoleNameO
 }
 
 /**
+ * 常见 UI 组件库下拉/选择选项没有显式 role，但语义上就是 option。
+ * 只按明确的组件选项类名匹配，避免把裸 li 误判为 option 制造噪音。
+ * 快照模板里的候选选择器必须与这里保持同一组类名（模板用标签限定，防止残缺 DOM 桩把裸类选择器当成全匹配）。
+ */
+const SELECT_OPTION_CLASS_TOKENS = ['el-select-dropdown__item', 'ant-select-item-option'] as const
+
+/** 读取节点 class token：真实 DOM 与测试替身可能只设置 className 属性或只设置 class 特性。 */
+function readClassTokens(node: PageRoleNameNode): string[] {
+  const raw = typeof node.className === 'string' ? node.className : node.getAttribute('class') || ''
+  return raw.split(/\s+/).filter(Boolean)
+}
+
+function hasSelectOptionClass(node: PageRoleNameNode): boolean {
+  const tokens = readClassTokens(node)
+  return SELECT_OPTION_CLASS_TOKENS.some((token) => tokens.includes(token))
+}
+
+/**
  * 角色推断：显式 role 统一按 find 现状归一化（折叠空白并转小写），
- * 然后按 Ant TreeSelect 语义、标签名与 input type 兜底。
+ * 然后按 Ant TreeSelect 语义、组件下拉选项语义、标签名与 input type 兜底。
  */
 export function inferRole(node: PageRoleNameNode, options: PageRoleNameOptions): string | null {
   const explicitRole = collapseWhitespace(node.getAttribute('role'))
@@ -164,6 +184,10 @@ export function inferRole(node: PageRoleNameNode, options: PageRoleNameOptions):
   }
 
   if (node.matches(options.antTreeNodeSelector)) return 'treeitem'
+
+  // Element UI / Element Plus / Ant Design Vue 的下拉选项通常没有显式 role，
+  // 按 option 语义兜底后 --role option 与 role 定位才能发现它们；显式 role 仍然优先。
+  if (hasSelectOptionClass(node)) return 'option'
 
   const tagName = String(node.tagName || '').toLowerCase()
   if (tagName === 'a' && node.getAttribute('href')) return 'link'

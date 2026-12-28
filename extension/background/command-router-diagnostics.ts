@@ -21,6 +21,7 @@ import {
   truncateDiagnoseText,
 } from '../../src/core/diagnose.js'
 import { utf8ByteLength } from '../../src/core/text.js'
+import { isRecord } from '../../src/core/record.js'
 import { getPersistenceTracker, type PersistenceDiagnosticsSnapshot } from './state-persistence.js'
 import type { CommandQueue } from './command-queue.js'
 import type { Lazy } from './lazy.js'
@@ -107,6 +108,78 @@ function optionalText(value: unknown, max: number): string | null {
   return truncateDiagnoseText(value, max)
 }
 
+/**
+ * 读取目标 tab 的加载态与 pendingUrl：listTabs 摘要已有 status；
+ * pendingUrl 在摘要缺失时回读 chrome.tabs.get（无 chrome 环境或失败时降级，不影响 diagnose）。
+ */
+async function readTabLoadingState(
+  tabId: number,
+  summary: { status?: string | undefined; pendingUrl?: string | undefined },
+): Promise<{ tabStatus: string | null; pendingUrl: string | null }> {
+  let status = typeof summary.status === 'string' && summary.status ? summary.status : null
+  let pendingUrl =
+    typeof summary.pendingUrl === 'string' && summary.pendingUrl ? summary.pendingUrl : null
+  if (typeof chrome !== 'undefined' && chrome.tabs && typeof chrome.tabs.get === 'function') {
+    try {
+      const liveTab = (await chrome.tabs.get(tabId)) as
+        | { status?: unknown; pendingUrl?: unknown }
+        | undefined
+      if (status === null && typeof liveTab?.status === 'string' && liveTab.status) {
+        status = liveTab.status
+      }
+      if (pendingUrl === null && typeof liveTab?.pendingUrl === 'string' && liveTab.pendingUrl) {
+        pendingUrl = liveTab.pendingUrl
+      }
+    } catch {
+      // 实时查询失败时降级为摘要信息，diagnose 本身不能因此失败
+    }
+  }
+  return { tabStatus: status, pendingUrl }
+}
+
+/**
+ * goto/open 出现未提交/挂起/代理线索时给出 PAC 排查提示；其它命令与普通错误不触发。
+ * DiagnoseCause 集合保持不变，这里只追加人可读的 hints。
+ */
+function buildNavigationProxyHints(input: {
+  command: string | undefined
+  result: unknown
+  navigationUncommitted?: boolean
+  entryNavigationError?: string | null
+  error: string | null
+  errorCode: string | null | undefined
+  actionErrors: string[]
+  current: Record<string, unknown>
+}): string[] {
+  const command = typeof input.command === 'string' ? input.command : ''
+  if (command !== 'goto' && command !== 'open') return []
+  const result = isRecord(input.result) ? input.result : null
+  const navigationError =
+    input.entryNavigationError ??
+    (result && typeof result.navigationError === 'string' ? result.navigationError : null)
+  const resultUncommitted =
+    input.navigationUncommitted === true || (result !== null && result.committed === false)
+  const loading = input.current.tabStatus === 'loading'
+  const pendingUrl =
+    typeof input.current.pendingUrl === 'string' && input.current.pendingUrl
+      ? input.current.pendingUrl
+      : null
+  const errorEvidence = [input.error ?? '', input.errorCode ?? '', ...input.actionErrors].join(' ')
+  const attachOrDeadline = /attach got no CDP response|CDP_DEADLINE_EXCEEDED/i.test(errorEvidence)
+  if (!navigationError && !resultUncommitted && !loading && !pendingUrl && !attachOrDeadline) {
+    return []
+  }
+  const details: string[] = []
+  if (navigationError) details.push(`Page.navigate reported ${navigationError}`)
+  if (loading) details.push("current tab status is 'loading'")
+  if (pendingUrl) details.push(`pendingUrl is ${pendingUrl}`)
+  if (resultUncommitted) details.push('the recorded goto result has committed: false')
+  if (attachOrDeadline) details.push('the command hit an attach timeout / CDP deadline')
+  return [
+    `Navigation may still be pending or not committed (${details.join('; ')}). Run 'proxy get' and 'tab list' first: PAC/proxy may route loopback 127.0.0.1/localhost via a remote proxy; add loopback to PAC bypass or use an isolated session, confirm current URL, then retry goto.`,
+  ]
+}
+
 /** 诊断报告的形状；字段上限由构造处保证，这里只描述结构。 */
 interface DiagnoseReportShape {
   command: Record<string, unknown>
@@ -127,6 +200,8 @@ interface DiagnoseReportShape {
   }
   /** 所有持久化点共用的持久化诊断快照（追加字段） */
   persistence: PersistenceDiagnosticsSnapshot
+  /** 针对性的下一步线索（追加字段，例如 goto 未提交/代理/PAC 排查提示）；无提示时省略 */
+  hints?: string[]
 }
 
 function parseTimestamp(value: string | null | undefined): number | null {
@@ -296,6 +371,18 @@ export function createDiagnosticsCommandHandler({
     }))
 
     const persistence = getPersistenceTracker(state).snapshot()
+    const current = await readDiagnoseCurrentState(targetTabId)
+    const hints = buildNavigationProxyHints({
+      command: entry.command,
+      result: entry.result,
+      navigationUncommitted: entry.navigationUncommitted === true,
+      entryNavigationError:
+        typeof entry.navigationError === 'string' ? entry.navigationError : null,
+      error: entry.error,
+      errorCode: entry.errorCode,
+      actionErrors: sameCommandActions.map((action) => action.error ?? ''),
+      current,
+    }).map((hint) => truncateDiagnoseText(hint, DIAGNOSE_MAX_TEXT_LENGTH))
     const report = {
       command: {
         id: optionalText(entry.id, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
@@ -326,7 +413,7 @@ export function createDiagnosticsCommandHandler({
         pageErrors,
         networkErrors,
       },
-      current: await readDiagnoseCurrentState(targetTabId),
+      current,
       truncated: {
         actions: allActions.length > actions.length,
         consoleErrors:
@@ -356,6 +443,7 @@ export function createDiagnosticsCommandHandler({
       },
       // 所有持久化点共用的最后失败（错误码/消息/时间）与因 SW 重启丢弃的运行期状态
       persistence,
+      ...(hints.length > 0 ? { hints } : {}),
     }
 
     return boundDiagnoseReport(report)
@@ -433,6 +521,7 @@ export function createDiagnosticsCommandHandler({
       }
 
       const dialog = state.session.dialogs.get(tabId)
+      const { tabStatus, pendingUrl } = await readTabLoadingState(tabId, tab)
       return {
         available: true,
         tabId,
@@ -440,6 +529,8 @@ export function createDiagnosticsCommandHandler({
         url: sanitizeDiagnoseUrl(tab.url, DIAGNOSE_MAX_URL_LENGTH),
         title: optionalText(tab.title, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
         pageEpoch: getPageEpoch(state, tabId),
+        tabStatus: optionalText(tabStatus, DIAGNOSE_MAX_SHORT_TEXT_LENGTH),
+        pendingUrl: sanitizeDiagnoseUrl(pendingUrl, DIAGNOSE_MAX_URL_LENGTH),
         dialog: dialog
           ? {
               open: true,

@@ -752,12 +752,20 @@ describe('clickSelector --verify-delivery', () => {
     ).toBe(true)
     expect(harness.evaluateCalls.some((source) => source.includes('click.delivery'))).toBe(false)
 
-    const fallbackHarness = createClickHarness()
-    fallbackHarness.target.rect = { left: 0, top: 0, width: 0, height: 0 }
+    // CDP 无观测事件但目标可点击时，默认路径仍保留 DOM 回退（且不跑 verify-delivery 探针）
+    const fallbackHarness = createClickHarness({ mode: 'none' })
     const fallback = (await fallbackHarness.click(false)) as Record<string, unknown>
-    // 旧行为：坐标拿不到时直接 node.click()，结果不带 domFallback（只有 CDP 路径才会标）
-    expect(fallback).toEqual({ found: true, selector: '#btn' })
+    expect(fallback).toMatchObject({ found: true, selector: '#btn', domFallback: true })
     expect(fallbackHarness.target.clicked).toBe(1)
+    expect(fallbackHarness.evaluateCalls.some((source) => source.includes('click.delivery'))).toBe(
+      false,
+    )
+
+    // 零尺寸不可测量目标不再盲目 node.click()，明确拒绝并返回 not_ready
+    const zeroSizeHarness = createClickHarness({ mode: 'none' })
+    zeroSizeHarness.target.rect = { left: 0, top: 0, width: 0, height: 0 }
+    await expect(zeroSizeHarness.click(false)).rejects.toMatchObject({ code: 'CLICK_NOT_READY' })
+    expect(zeroSizeHarness.target.clicked).toBe(0)
   })
 })
 

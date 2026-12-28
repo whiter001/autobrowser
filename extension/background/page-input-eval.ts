@@ -1,4 +1,5 @@
 import { withFrameSelectorOptions } from './targeting.js'
+import { isRecord } from '../../src/core/record.js'
 import type { CommandExecutionContext } from './command-queue.js'
 import type { ErrorWithCode, FrameSelector, TabInput } from './types.js'
 import type { PageInputContext } from './page-input-context.js'
@@ -23,6 +24,38 @@ interface EvaluateScriptOptions extends EvalPaginationRequest {
 }
 
 const NAVIGATION_FAILED_RESULT = '__autobrowserNavigationFailed'
+
+// 脚本按 classic script 编译失败（Runtime.compileScript 拒绝）意味着脚本一行都没执行：
+// 最常见的真实原因是通过 CLI 内联 --expr/位置参数传入时被 shell 展开了 $变量/反引号/引号。
+const SYNTAX_PARSE_FAILED_ACTION =
+  "Check the original script: it failed to parse as JavaScript (syntax error), so no part of it ran. If the script was passed inline via --expr or a positional argument, the shell may have expanded $variables (like $options), backticks, or quotes before autobrowser saw it; pass the source with eval --stdin (bash heredoc: autobrowser eval --stdin <<'EOF' ... EOF; or a PowerShell here-string) or eval --file <path> so it reaches the page unchanged, then fix the syntax error and retry."
+
+// 取消/超时/导航/结果预检等错误与脚本语法无关，不能被语法提示覆盖
+const NON_SYNTAX_FAILURE_CODES = new Set([
+  'NAVIGATION_FAILED',
+  'EVALUATION_TIMEOUT',
+  'EVAL_CONTEXT_DESTROYED',
+  'EVAL_RESULT_UNSERIALIZABLE',
+  'EVAL_RESULT_TOO_LARGE',
+  'EVAL_RESULT_TOO_COMPLEX',
+  'COMMAND_CANCELLED',
+  'COMMAND_DEADLINE_EXCEEDED',
+])
+
+/** 确认脚本是编译期失败时补充语法提示；保留错误原有 code 等字段，只覆盖 suggestedAction 并补 details。 */
+function markScriptCompileFailure(error: unknown): void {
+  if (!error || typeof error !== 'object') return
+  const failure = error as ErrorWithCode
+  if (failure.code && NON_SYNTAX_FAILURE_CODES.has(failure.code)) return
+  failure.suggestedAction = SYNTAX_PARSE_FAILED_ACTION
+  if (failure.details === undefined || isRecord(failure.details)) {
+    failure.details = {
+      ...(isRecord(failure.details) ? failure.details : {}),
+      syntaxError: true,
+      compileFailed: true,
+    }
+  }
+}
 
 // args 会作为 JS 字面量拼进源码，JSON.stringify 后仍需转义行分隔符：
 // 它们在 JSON 字符串里合法，但直接落进源码会被部分引擎当成换行。
@@ -139,6 +172,8 @@ export function createEvalCommands(pageContext: PageInputContext) {
       return paginated
     }
 
+    // 记录 classic script 编译检查结果：false 说明脚本一行都没执行（换求值路径不会重复副作用）
+    let compiledAsClassic: boolean | null = null
     // 第一级：direct eval。直接以全局脚本执行会把顶层 const/let 留在页面词法环境，
     // 第二次运行同一脚本即报 "already declared"。包进函数作用域的 direct eval：仍返回
     // completion value（简单表达式的值不变），声明与函数只在 wrapper 内可见，可原样重复执行。
@@ -174,6 +209,7 @@ return eval(${JSON.stringify(effectiveScript)}) })()`,
       } catch {
         compiled = true
       }
+      compiledAsClassic = compiled
       if (compiled) throw error
     }
 
@@ -201,12 +237,21 @@ return eval(${JSON.stringify(effectiveScript)}) })()`,
     // 第三级：async IIFE。replMode 同样不接受顶层 return（"Illegal return statement"），
     // 这类脚本必须自己带 return，因此完成值由脚本的 return 给出，不会像顶层 await 那样丢值。
     // args 走形参而不是 const 声明，脚本自己写 `const args` 时不会撞名。
-    const { value } = await evaluateInTabContext(
-      tabId,
-      `(async (args) => {\n${effectiveScript}\n})(${argsLiteral})`,
-      options,
-    )
-    return finish(value)
+    try {
+      const { value } = await evaluateInTabContext(
+        tabId,
+        `(async (args) => {\n${effectiveScript}\n})(${argsLiteral})`,
+        options,
+      )
+      return finish(value)
+    } catch (error) {
+      // 走到最终抛错且 classic 编译失败、又没有运行期调用栈：脚本在解析阶段就被拒绝（未执行），
+      // 给用户明确提示 shell 可能展开了内联脚本里的 $变量/反引号/引号，并给出 --stdin/--file 替代方式。
+      if (compiledAsClassic === false && (error as ErrorWithCode).hasRuntimeStack !== true) {
+        markScriptCompileFailure(error)
+      }
+      throw error
+    }
   }
 
   async function generateLocator(tabId: TabInput, selector: string, frameSelector: FrameSelector) {

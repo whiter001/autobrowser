@@ -116,9 +116,15 @@ export function createCommandMetaBuilder({ state, getTargetTab }: CommandMetaDep
     if (!isRecord(result)) {
       return result
     }
-    // 导航类命令（goto/open）结果体里带新 url，覆盖 buildCommandMeta 从 tabsGet 拿到的旧值
-    const effectiveUrl =
-      typeof result.observedUrl === 'string'
+    // 导航类命令（goto/open）结果体里带新 url，覆盖 buildCommandMeta 从 tabsGet 拿到的旧值；
+    // 但 committed === false 的 partial 导航绝不能用 result.url（请求目标）覆盖 meta.url：
+    // observedUrl 非空时如实反映浏览器当前地址，observedUrl 为 null 时保留 tabsGet 读到的当前地址。
+    const navigationUncommitted = result.committed === false
+    const effectiveUrl = navigationUncommitted
+      ? typeof result.observedUrl === 'string' && result.observedUrl
+        ? result.observedUrl
+        : null
+      : typeof result.observedUrl === 'string'
         ? result.observedUrl
         : typeof result.url === 'string'
           ? result.url

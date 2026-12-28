@@ -7,6 +7,7 @@ import {
 import type { CommandExecutionContext } from './command-queue.js'
 import { isDeadlineExceeded, withHardDeadline } from './operation-context.js'
 import { isForeignExtensionFrameError } from './debugger-attach-error.js'
+import { isRecord } from '../../src/core/record.js'
 import type { TabInput } from './types.js'
 import type { PageInputContext } from './page-input-context.js'
 import {
@@ -34,6 +35,82 @@ interface WaitForPageSettledOptions {
   timeoutMs?: number | undefined
   waitUntil?: string | undefined
   domQuietMs?: number | undefined
+}
+
+/** 导航指令（Page.navigate / Page.reload / navigateToHistoryEntry）的分发结果。 */
+interface NavigationDispatchInfo {
+  dispatchTimedOut: boolean
+  usedTabsApi: boolean
+  /** Page.navigate 返回的非空 errorText（Chromium 导航立即失败，如 net::ERR_...）；空串视为无错误 */
+  navigationError?: string
+}
+
+function readNavigationErrorText(response: unknown): string | undefined {
+  if (!isRecord(response)) return undefined
+  const errorText = response.errorText
+  return typeof errorText === 'string' && errorText.trim() ? errorText : undefined
+}
+
+function isLoopbackTarget(url: string | null | undefined): boolean {
+  if (typeof url !== 'string' || !url) return false
+  try {
+    const host = new URL(url).hostname.toLowerCase()
+    return (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '[::1]' ||
+      host === '::1' ||
+      host.endsWith('.localhost')
+    )
+  } catch {
+    return /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i.test(url)
+  }
+}
+
+interface UncommittedNavigationGuidance {
+  warnings: string[]
+  suggestedAction: string
+}
+
+/**
+ * 未提交（committed === false）的导航不能裸返回 ok:true：给出明确 warning 与下一步，
+ * 覆盖 PAC/代理把回环地址送进远程代理导致本地服务导航挂起、一直不提交的典型场景。
+ */
+function buildUncommittedNavigationGuidance(input: {
+  requestedUrl: string
+  observedUrl: string | null
+  navigationError?: string | undefined
+  existingSuggestedAction?: string | undefined
+}): UncommittedNavigationGuidance {
+  const observedLabel = input.observedUrl ?? 'unavailable (tab query did not return a URL)'
+  const navigationError = input.navigationError
+  const warnings = [
+    navigationError
+      ? `Navigation did not commit to the target URL: Page.navigate failed with ${navigationError} (observed URL is still ${observedLabel}). pageEpoch increase may only reflect pre-navigation ref invalidation.`
+      : `Navigation did not commit to the target URL within the wait budget (observed URL is still ${observedLabel}). pageEpoch increase may only reflect pre-navigation ref invalidation.`,
+  ]
+  const parts: string[] = [
+    "Run 'tab list' first to confirm the tab's current URL and loading status; do not re-send goto blindly.",
+  ]
+  if (navigationError) {
+    parts.push(
+      `Page.navigate reported ${navigationError}: check the network connection and proxy settings with 'proxy get' (mode/pacScript) before retrying.`,
+    )
+  }
+  if (isLoopbackTarget(input.requestedUrl) || isLoopbackTarget(input.observedUrl)) {
+    parts.push(
+      "The target is a loopback address (127.0.0.1/localhost): if the browser uses a proxy or PAC script, the PAC may route loopback requests through a remote proxy instead of connecting directly. Run 'proxy get' to check mode/pacScript, add loopback addresses (127.0.0.1, localhost, ::1) to the PAC bypass list, test the local service from an isolated session/profile, or compare against an external HTTPS URL.",
+    )
+  } else {
+    parts.push(
+      "If the browser uses a proxy or PAC script, check proxy connectivity with 'proxy get' (mode/pacScript); loopback targets (127.0.0.1/localhost) can also hang or fail when the PAC does not bypass them to a direct connection. Run 'proxy get' and add loopback addresses to the PAC bypass list when testing local services.",
+    )
+  }
+  const guidanceAction = parts.join(' ')
+  const suggestedAction = input.existingSuggestedAction
+    ? `${input.existingSuggestedAction} ${guidanceAction}`
+    : guidanceAction
+  return { warnings, suggestedAction }
 }
 
 /**
@@ -313,29 +390,31 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     )
   }
 
-  // 返回 true 表示"指令已发出但没有拿到 CDP 回执"：此时导航通常已经发生，
+  // dispatchTimedOut 为 true 表示"指令已发出但没有拿到 CDP 回执"：此时导航通常已经发生，
   // 继续等 commit 比直接判失败更有信息量；其它异常（tab 已关闭等）仍按原样抛出。
+  // Page.navigate 返回的非空 errorText 会带回来（Chromium 导航立即失败，不必空等 commit 预算）。
   async function dispatchNavigation(
     tabId: number,
     method: string,
     params: Record<string, unknown>,
     budgetMs = NAVIGATION_DISPATCH_TIMEOUT_MS,
     context?: CommandExecutionContext,
-  ): Promise<boolean> {
+  ): Promise<{ dispatchTimedOut: boolean; navigationError?: string }> {
     const timeoutMs = Math.min(NAVIGATION_DISPATCH_TIMEOUT_MS, Math.max(1, budgetMs))
     try {
-      await abortAware(
+      const response = await abortAware(
         withHardDeadline(
-          sendDebuggerCommand(tabId, method, params, context, timeoutMs),
+          sendDebuggerCommand<unknown>(tabId, method, params, context, timeoutMs),
           timeoutMs,
           method,
         ),
         context,
       )
-      return false
+      const navigationError = readNavigationErrorText(response)
+      return { dispatchTimedOut: false, ...(navigationError ? { navigationError } : {}) }
     } catch (error) {
       if (!isDeadlineExceeded(error)) throw error
-      return true
+      return { dispatchTimedOut: true }
     }
   }
 
@@ -346,11 +425,11 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     budgetMs: number,
     fallback?: () => Promise<void>,
     context?: CommandExecutionContext,
-  ): Promise<{ dispatchTimedOut: boolean; usedTabsApi: boolean }> {
+  ): Promise<NavigationDispatchInfo> {
     try {
       await enablePageEvents(tabId, budgetMs, context)
-      const dispatchTimedOut = await dispatchNavigation(tabId, method, params, budgetMs, context)
-      return { dispatchTimedOut, usedTabsApi: false }
+      const dispatch = await dispatchNavigation(tabId, method, params, budgetMs, context)
+      return { ...dispatch, usedTabsApi: false }
     } catch (error) {
       // Chromium 会因页面嵌入其他扩展的 iframe 而拒绝 debugger.attach；tabs 导航不受此限制，
       // 先离开受限文档，后续稳定探测再重新 attach。只兜底这个明确错误，避免掩盖其它 CDP 故障。
@@ -383,10 +462,11 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     return false
   }
 
-  function dispatchNoteOf(dispatch: { dispatchTimedOut: boolean; usedTabsApi: boolean }) {
+  function dispatchNoteOf(dispatch: NavigationDispatchInfo) {
     return {
       ...(dispatch.dispatchTimedOut ? { dispatchTimedOut: true } : {}),
       ...(dispatch.usedTabsApi ? { dispatchChannel: 'tabs' } : {}),
+      ...(dispatch.navigationError ? { navigationError: dispatch.navigationError } : {}),
     }
   }
 
@@ -534,6 +614,11 @@ export function createNavigationCommands(pageContext: PageInputContext) {
           false,
           'relay deadline reached before navigation',
         ),
+        warnings: [
+          'Navigation was not dispatched before the wait budget ran out; the page has not been confirmed at the target URL.',
+        ],
+        suggestedAction:
+          "Run 'tab list' to confirm the tab's current URL and status, then retry goto with more remaining relay budget (or a smaller --timeout-ms). If the target is a loopback address (127.0.0.1/localhost) and the browser uses a proxy or PAC script, run 'proxy get' to check mode/pacScript and add loopback addresses to the PAC bypass list.",
       }
     }
     const dispatch = await dispatchWithTabsApiFallback(
@@ -550,7 +635,8 @@ export function createNavigationCommands(pageContext: PageInputContext) {
     )
     // 指令没回执时不改写 outcome，只在结果里留痕，避免把"可能已导航"伪装成"没发出去"
     const dispatchNote = dispatchNoteOf(dispatch)
-    // --wait false 恢复旧的"发完即返回"行为
+    const navigationError = dispatch.navigationError
+    // --wait false 恢复旧的"发完即返回"行为；明确 errorText 时仍附未提交提示，避免裸 ok:true
     if (waitUntil === 'none') {
       context?.throwIfCancelled()
       return {
@@ -559,19 +645,33 @@ export function createNavigationCommands(pageContext: PageInputContext) {
         url,
         requestedUrl: url,
         ...navigationTail('dispatched', 'dispatch'),
+        ...(navigationError
+          ? buildUncommittedNavigationGuidance({
+              requestedUrl: url,
+              observedUrl: null,
+              navigationError,
+            })
+          : {}),
       }
     }
 
-    // 先等导航 commit 再判稳定，避免旧 document 存活期间把旧页误判成新页面已加载
-    const { commit, commitDeadlineStop } = await awaitNavigationCommit(
-      tab,
-      dispatch,
-      commitTimeoutMs,
-      baselineEpoch,
-      url,
-      tab.url,
-      context,
-    )
+    // Page.navigate 返回非空 errorText 说明 Chromium 已立即判定导航失败（如 net::ERR_*），
+    // 不必空等整个 commit 预算：直接进入未提交 partial 并给出针对性提示。
+    let commit = false
+    let commitDeadlineStop = false
+    if (!navigationError) {
+      const awaited = await awaitNavigationCommit(
+        tab,
+        dispatch,
+        commitTimeoutMs,
+        baselineEpoch,
+        url,
+        tab.url,
+        context,
+      )
+      commit = awaited.commit
+      commitDeadlineStop = awaited.commitDeadlineStop
+    }
     if (!commit) {
       const observed = commitDeadlineStop ? null : await getTargetTab(tab.id).catch(() => null)
       if (!commitDeadlineStop) context?.throwIfCancelled()
@@ -588,6 +688,11 @@ export function createNavigationCommands(pageContext: PageInputContext) {
           false,
           commitDeadlineStop ? 'relay deadline reached' : 'navigation never committed',
         ),
+        ...buildUncommittedNavigationGuidance({
+          requestedUrl: url,
+          observedUrl: observed?.url || null,
+          ...(navigationError ? { navigationError } : {}),
+        }),
       }
     }
     // hash 变化是合法的同文档导航，不能强制 reload；但必须让调用方知道没有发生整页加载，
@@ -685,13 +790,14 @@ export function createNavigationCommands(pageContext: PageInputContext) {
       if (targetEntry) {
         invalidatePageRefs(state, tab.id)
         const baselineEpoch = getPageEpoch(state, tab.id)
-        const dispatchTimedOut = await dispatchNavigation(
+        const dispatch = await dispatchNavigation(
           tab.id,
           'Page.navigateToHistoryEntry',
           { entryId: targetEntry.id },
           NAVIGATION_DISPATCH_TIMEOUT_MS,
           context,
         )
+        const dispatchTimedOut = dispatch.dispatchTimedOut
         // 与 navigateTo 同理：先等导航 commit（epoch 变化）再判稳定，避免旧文档误判
         const commit = await waitForNavigationCommit(
           tab.id,

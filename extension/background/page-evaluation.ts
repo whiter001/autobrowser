@@ -74,22 +74,32 @@ function createPageEvaluationExceptionError(
       description,
     ) && /not a valid selector/i.test(description)
   const runtimeStack = error.hasRuntimeStack === true
+  // JSON.parse 专用：`Unexpected end of input` 是 JS 解析器的措辞，只有明确带 JSON 字样的才归这里
   const nonJsonParseError =
-    /not valid json|json parse error|unexpected token\s*<'?|unexpected end of (?:json )?input|unexpected end of data/i.test(
+    /not valid json|json parse error|unexpected token\s*<'?|unexpected end of json input|unexpected end of data/i.test(
       description,
     )
+  // 解析器风格的 JS 语法错误描述；运行期主动 throw new SyntaxError(...) 也会命中，所以文案用兼容措辞
+  const jsSyntaxError =
+    /syntaxerror:\s*(?:unexpected token|unexpected identifier|unexpected end of input|unexpected end of script|unexpected reserved word|unexpected keyword|unexpected numeric|unexpected string|unexpected eof|invalid or unexpected token|invalid left-hand side|missing \)|missing \]|missing \}|missing ;|missing formal parameter|missing variable name|await is only valid|illegal return statement|unterminated|identifier .+ has already been declared|invalid regular expression|invalid flags supplied to regexp|missing catch or finally)/i.test(
+      description,
+    )
+  const syntaxHint =
+    "Check the original script: this is a JavaScript syntax error, so the script usually failed to parse before running (a script that throws SyntaxError itself at runtime can also produce this). If the script was passed inline via --expr or a positional argument, the shell may have expanded $variables (like $options), backticks, or quotes before autobrowser saw it; for inline scripts containing $ or quotes, pass them with eval --stdin (heredoc: autobrowser eval --stdin <<'EOF' ... EOF, or a PowerShell here-string) or eval --file <path>, fix the syntax error, then retry."
   if (invalidCssSelector) {
     error.suggestedAction =
       'The script was parsed and ran, but the page rejected a CSS selector. Quote CSS attribute values (for example, a[href*="/status/"]); use eval --file <path> or eval --stdin for complex source to keep shell, JavaScript, and CSS quoting separate.'
   } else if (runtimeStack && nonJsonParseError) {
     error.suggestedAction =
       "The script already started running; JSON.parse (or response.json()) failed because the response body is not JSON — most often an HTML error/login/WAF page or an empty body. This is not a shell escaping issue, so --file/--stdin will not fix it. Use const text = await r.text() and try { JSON.parse(text) } catch (e) { return { ok: false, status: r.status, preview: text.slice(0, 200) } } so non-JSON responses come back as values; check status/content-type and 'network requests' to find the real endpoint."
+  } else if (jsSyntaxError && !nonJsonParseError) {
+    error.suggestedAction = syntaxHint
   } else if (runtimeStack) {
     error.suggestedAction =
       "The script parsed and started executing (runtime stack present) before throwing. Read the exception message and inspect page state ('snapshot', 'console', 'errors') to find the failing call or undefined value; do not treat it as shell escaping or switch frameworks. Guard page-dependent preconditions (such as page globals/config being ready or element presence) and return structured error details instead of throwing."
   } else {
     error.suggestedAction =
-      'Check the original script, pass complex or multiline source with eval --file <path> or eval --stdin to avoid shell escaping issues, diagnose page state with snapshot, console, or status, then retry around the original task goal.'
+      "Check the original script and the exception message, and inspect page state ('snapshot', 'console', 'errors'); pass complex source with eval --file <path> or eval --stdin. If an inline --expr/positional script contained $variables (like $options), backticks or quotes, the shell may also have expanded them before autobrowser saw it."
   }
   return error
 }

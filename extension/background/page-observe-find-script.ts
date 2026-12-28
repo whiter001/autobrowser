@@ -32,7 +32,8 @@ export function buildSemanticFindExpression(params: SemanticFindExpressionParams
         // 可点击判定与候选列表必须同时包含 TreeSelect 节点，否则 role/name 命中了却退回到普通文本节点。
         // actionable 上溯还要识别 label：Element Plus 等组件把原生 radio/checkbox 视觉隐藏进 label，
         // 真正承载点击/勾选语义的是 label，不能让内部 span 越过 label 上溯到 radiogroup 容器。
-        const actionableSelector = 'a[href],button,input:not([type="hidden"]),textarea,select,summary,label,[role],[tabindex]:not([tabindex="-1"]),' + antTreeNodeSelector;
+        const optionItemSelectors = 'li.el-select-dropdown__item,[class~="ant-select-item-option"]';
+        const actionableSelector = 'a[href],button,input:not([type="hidden"]),textarea,select,summary,label,[role],[tabindex]:not([tabindex="-1"]),' + antTreeNodeSelector + ',' + optionItemSelectors;
 
 ${getPageContextHelpersSource()}
 
@@ -57,10 +58,11 @@ ${getPageRoleNameHelperSource()}
         const requireUnique = ${params.requireUnique};
 
         const normalizeText = (value) => collapseWhitespace(value);
-        // antd 等组件常在两个 CJK 字符间插入空格（如“新 增”）；匹配判定忽略这类空格，
+        // antd 等组件常在两个 CJK 字符间插入空格（如“新 增”），部分来源还会夹入零宽空格 U+200B；
+        // 匹配判定忽略这类间隔（只删两个 CJK 字符之间的空白与 U+200B，保留英文词间空格），
         // 但展示给用户的 text/name 仍保留 normalizeText 的原样结果。
         const cjkCharClass = '[\\u3040-\\u30ff\\u3400-\\u4dbf\\u4e00-\\u9fff\\uf900-\\ufaff]';
-        const normalizedCjkGap = new RegExp('(' + cjkCharClass + ') (?=' + cjkCharClass + ')', 'g');
+        const normalizedCjkGap = new RegExp('(' + cjkCharClass + ')[\\\\s\\\\u200b]+(?=' + cjkCharClass + ')', 'g');
         const normalizeForMatch = (value) => {
           let normalized = normalizeText(value);
           let previous = '';
@@ -274,6 +276,8 @@ ${getPageRoleNameHelperSource()}
           '[role]',
           '[tabindex]:not([tabindex="-1"])',
           antTreeNodeSelector,
+          'li.el-select-dropdown__item',
+          '[class~="ant-select-item-option"]',
         ]);
 
         // 惰性计算：broadTextCandidates 需要逐节点 isPageContextVisible（强制同步布局），
@@ -401,14 +405,49 @@ ${getPageRoleNameHelperSource()}
           return false;
         };
 
-        // 名称或文本任一相同即视为同一目标文案；两者都空时不合并，避免误删无文案的真实目标
+        // 缺省 position 时的可点偏好：同名多分支里优先选「中心在视口内且 elementFromPoint
+        // 命中自身/后代」的活跃分支。没有 elementFromPoint 的假 DOM 一律判为不可点，
+        // 所有候选同分，因此仍保持原 DOM 顺序；显式 position 走独立分支，不经过这里。
+        const isCandidateCenterClickable = (node) => {
+          if (!node || (typeof node.nodeType === 'number' && node.nodeType !== 1)) return false;
+          if (typeof document.elementFromPoint !== 'function') return false;
+          const rect = typeof node.getBoundingClientRect === 'function'
+            ? node.getBoundingClientRect()
+            : null;
+          if (!rect || !(rect.width > 0) || !(rect.height > 0)) return false;
+          const x = rect.left + rect.width / 2;
+          const y = rect.top + rect.height / 2;
+          const view = node.ownerDocument && node.ownerDocument.defaultView
+            ? node.ownerDocument.defaultView
+            : null;
+          const viewportWidth = view && typeof view.innerWidth === 'number' ? view.innerWidth : 0;
+          const viewportHeight = view && typeof view.innerHeight === 'number' ? view.innerHeight : 0;
+          if (viewportWidth > 0 && viewportHeight > 0) {
+            if (x < 0 || y < 0 || x > viewportWidth || y > viewportHeight) return false;
+          }
+          const hit = document.elementFromPoint(x, y);
+          if (!hit) return false;
+          const target = pickActionableNode(node) || node;
+          return hit === target || isAncestorNode(target, hit);
+        };
+        const pickDefaultMatch = (candidates) => {
+          if (candidates.length <= 1) return candidates[0];
+          for (const candidate of candidates) {
+            const target = pickActionableNode(candidate.node) || candidate.node;
+            if (isCandidateCenterClickable(target)) return candidate;
+          }
+          return candidates[0];
+        };
+
+        // 名称或文本任一相同即视为同一目标文案；两者都空时不合并，避免误删无文案的真实目标。
+        // 比较用 normalizeForMatch 归一后的文本，CJK 间隔空格/零宽空格不会把同一目标拆成两个。
         const sharesCandidateText = (left, right) => {
-          const leftName = getAccessibleName(left);
-          if (leftName && leftName === getAccessibleName(right)) {
+          const leftName = normalizeForMatch(getAccessibleName(left));
+          if (leftName && leftName === normalizeForMatch(getAccessibleName(right))) {
             return true;
           }
-          const leftText = readText(left);
-          return Boolean(leftText) && leftText === readText(right);
+          const leftText = normalizeForMatch(readText(left));
+          return Boolean(leftText) && leftText === normalizeForMatch(readText(right));
         };
 
         // 原生可交互元素比纯 role/tabindex 包装更具体；同类时保留更深的那个
@@ -699,7 +738,10 @@ ${getPageRoleNameHelperSource()}
           if (position === 'last') {
             selected = matches[matches.length - 1].node;
           } else if (position === 'first') {
-            selected = matches[0].node;
+            // findSemanticTarget 把缺省 position 归一为 first；多候选时优先中心可点的活跃分支，
+            // 无命中或同分时按原 DOM 顺序（稳定）。显式 position 由 handlers/find.ts 归一为
+            // nth=N，仍严格按 DOM 顺序序列取值。
+            selected = pickDefaultMatch(matches).node;
           } else {
             const nthIndex = position.startsWith('nth=') ? Number(position.slice(4)) : NaN;
             if (!Number.isInteger(nthIndex) || nthIndex < 1 || nthIndex > matches.length) {

@@ -60,6 +60,10 @@ interface CommandQueueEntry {
   result?: unknown
   /** 迟到结果因超出保留上限被裁掉；条目本身仍可查询 */
   resultEvicted?: boolean
+  /** 导航 partial（completed 且 committed:false）只保留极小标记供 diagnose 识别，不存完整 result */
+  navigationUncommitted?: true
+  /** Page.navigate 立即失败时的 errorText（截断短文本，供 diagnose 提示代理/网络因素） */
+  navigationError?: string
   /** 收到该命令时的连接关联 id；旧记录或直连测试可能缺失 */
   connectionId?: string
 }
@@ -402,7 +406,22 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
     result?: unknown,
     errorCode?: string,
   ): void {
+    // 普通 completed 不持久化完整 result；对未提交导航 partial 只记几字节的布尔/短错误码供 diagnose 归因
+    const partialNavMeta =
+      result && typeof result === 'object' && !Array.isArray(result)
+        ? (() => {
+            const record = result as Record<string, unknown>
+            if (record.committed !== false) return {}
+            return {
+              navigationUncommitted: true as const,
+              ...(typeof record.navigationError === 'string' && record.navigationError
+                ? { navigationError: record.navigationError.slice(0, 200) }
+                : {}),
+            }
+          })()
+        : {}
     const entry: CommandQueueEntry = {
+      ...partialNavMeta,
       id: item.id,
       key: item.key,
       ...(item.command !== undefined ? { command: item.command } : {}),
@@ -513,7 +532,7 @@ export function createCommandQueue(options: CommandQueueOptions = {}): CommandQu
             item.settled = true
             itemsById.delete(item.id)
             item.resolve(result)
-            recordHistory(item, 'completed')
+            recordHistory(item, 'completed', null, result)
           } else if (item.state === 'cancelled') {
             recordHistory(item, 'completed_late', null, result, item.settledErrorCode)
           }

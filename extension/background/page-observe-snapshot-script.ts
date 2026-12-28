@@ -36,11 +36,68 @@ ${getPageRoleNameHelperSource()}
         const yieldToBrowser = () => document.hidden
           ? Promise.resolve()
           : new Promise(resolve => setTimeout(resolve, 0));
+        const selectors = [
+          'a[href]',
+          'button',
+          'input:not([type="hidden"])',
+          'textarea',
+          'select',
+          'summary',
+          '[role]',
+          '[tabindex]:not([tabindex="-1"])',
+          antTreeNodeSelector,
+          // 常见组件下拉选项没有显式 role，加入窄候选选择器后 inferRole 才能按 option 推断；
+          // 用标签限定避免残缺 DOM 桩把裸类选择器误判为全匹配。
+          'li.el-select-dropdown__item',
+          'div.ant-select-item-option',
+        ];
+        // 合并成单个选择器，候选与 frame 共用同一次收集：两者之间原本没有 await，
+        // 只有布局/属性读取，DOM 时点等价。
+        const actionableSelector = selectors.join(',');
+        // 仅在多匹配目标容器需要探测空壳时使用：inferRole 不依赖名称索引，给空索引即可，
+        // 避免在真正选中 scope 之前构建名称索引与 resolver。
+        const probeResolver = createRoleNameResolver({
+          nameIndex: { lookupId: () => null, lookupLabel: () => null },
+          antTreeNodeSelector,
+          normalizeAttribute: (value) => (value == null ? '' : String(value).trim()),
+          includeNativeLabels: false,
+        });
+        // 判断某个候选容器是否至少能采到 1 个可交互元素：只读可见性与 role，不写 ref、不改观察状态。
+        const scopeHasSelectedElements = (candidateScope) => {
+          const probeNodes = deepQuerySelectorAll(candidateScope, actionableSelector);
+          if (candidateScope instanceof HTMLElement && candidateScope.matches(actionableSelector)) {
+            probeNodes.unshift(candidateScope);
+          }
+          for (const node of probeNodes) {
+            if (!(node instanceof HTMLElement)) continue;
+            if (!isPageContextVisible(node)) continue;
+            const role = probeResolver.inferRole(node);
+            if (roles.length > 0 && (!role || !roles.includes(role))) continue;
+            return true;
+          }
+          return false;
+        };
         let scope = document;
+        let targetMatchedCount = 0;
+        let targetVisibleCount = 0;
+        let targetMergedFromFallback = false;
         if (targetRootSelector) {
           const targetMatches = deepQuerySelectorAll(document, targetRootSelector);
+          targetMatchedCount = targetMatches.length;
+          targetVisibleCount = targetMatches.filter(isPageContextVisible).length;
           // 关闭过渡中的旧弹窗与隐藏模板常与新弹窗同时命中同一选择器，优先取第一个可见子树
           scope = targetMatches.find(isPageContextVisible) || targetMatches[0] || null;
+          // 第一个可见匹配可能是空壳容器（例如内容还没渲染的 .el-main）；多匹配且默认容器
+          // 采不到任何可交互元素时，回退到第一个能产出元素的可见容器，避免返回空 elements。
+          if (scope && targetMatches.length > 1 && !scopeHasSelectedElements(scope)) {
+            const fallbackScope = targetMatches.find(
+              (match) => match !== scope && isPageContextVisible(match) && scopeHasSelectedElements(match),
+            );
+            if (fallbackScope) {
+              scope = fallbackScope;
+              targetMergedFromFallback = true;
+            }
+          }
         }
         if (!scope) {
           return { found: false, pageEpoch };
@@ -110,21 +167,6 @@ ${getPageRoleNameHelperSource()}
         // 元素/frame 的 document/epoch 高水位与 find 共用；删除节点不回收编号，
         // 子树和角色过滤不清理其它节点的 ref，也不会降低高水位。
 
-        const selectors = [
-          'a[href]',
-          'button',
-          'input:not([type="hidden"])',
-          'textarea',
-          'select',
-          'summary',
-          '[role]',
-          '[tabindex]:not([tabindex="-1"])',
-          antTreeNodeSelector,
-        ];
-
-        // 合并成单个选择器，候选与 frame 共用同一次收集：两者之间原本没有 await，
-        // 只有布局/属性读取，DOM 时点等价。
-        const actionableSelector = selectors.join(',');
         const sharedNodes = collectFresh(scope);
         const candidates = sharedNodes
           ? sharedNodes.filter((node) => matchesDeepSelector(node, actionableSelector))
@@ -145,6 +187,13 @@ ${getPageRoleNameHelperSource()}
           // 诊断字段只在确实遇到 shadow root 时出现，避免每次快照都改变输出形状。
           ...(shadowStats.shadowRootsVisited > 0 ? { shadowRootsVisited: shadowStats.shadowRootsVisited } : {}),
           ...(shadowStats.unvisitedShadowRoots > 0 ? { unvisitedShadowRoots: shadowStats.unvisitedShadowRoots } : {}),
+          // 目标子树元数据只在带 --target 时出现，普通整页快照不改变输出形状。
+          ...(targetRootSelector ? {
+            targetMatchedCount,
+            targetVisibleCount,
+            targetAmbiguous: targetMatchedCount > 1,
+            ...(targetMergedFromFallback ? { targetMergedFromFallback: true } : {}),
+          } : {}),
           elements: [], frames: [], headings: [], buttons: [],
         };
         let remaining = 120000 - size(result);
@@ -264,6 +313,26 @@ ${getPageRoleNameHelperSource()}
           truncated: true, totalElements, returnedElements: result.elements.length,
           suggestedAction: 'Narrow snapshot with selector/roles; use changed:true for undisclosed elements.',
         });
+        // 目标子树为空时给出可观测原因与下一步建议（不放宽可见性判定）：
+        // fade/transition 期间祖先 opacity:0 会让所有后代被过滤，盲目重试只会拿到同样的空结果。
+        if (targetRootSelector && selectedElements.length === 0) {
+          const emptyReason = targetVisibleCount === 0 ? 'TARGET_NOT_VISIBLE' : 'NO_MATCHING_ELEMENTS';
+          const emptyHint = targetVisibleCount === 0
+            ? 'Target matched ' + targetMatchedCount + ' container(s) but none is currently visible (fade/transition or display:none); do not blindly retry: wait or retry shortly, or use find auto-wait / a more specific visible container selector.'
+            : targetMatchedCount > 1
+              ? 'Target matched ' + targetMatchedCount + ' containers but no interactive elements were collected; narrow with a more specific CSS selector, an @eN ref, or --role.'
+              : 'Target container is visible but contains no interactive elements for the current selector/role filter; try a broader --role or a different selector.';
+          const warnings = [];
+          if (targetMergedFromFallback) {
+            warnings.push('Target matched ' + targetMatchedCount + ' elements; first visible match had no snapshot elements, used another visible match instead.');
+          }
+          warnings.push(emptyHint);
+          result.emptyReason = emptyReason;
+          result.warnings = warnings;
+          if (!result.suggestedAction) result.suggestedAction = emptyHint;
+        } else if (targetRootSelector && targetMergedFromFallback) {
+          result.warnings = ['Target matched ' + targetMatchedCount + ' elements; first visible match had no snapshot elements, used another visible match instead.'];
+        }
         // 大 DOM 的多趟遍历之间主动让出事件循环，避免渲染与 CDP 回执被连续计算饿死。
         await yieldToBrowser();
         return truncateSnapshotToByteLimit(result, ${params.maxJsonBytes});

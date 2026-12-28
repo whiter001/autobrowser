@@ -1,4 +1,5 @@
 import { resolveAgentFrameSelector } from '../../src/core/agent-handles.js'
+import { isRecord } from '../../src/core/record.js'
 import { CLICK_DEFAULT_TIMEOUT_MS } from '../../src/core/timeouts.js'
 import {
   assertFreshFrameRef,
@@ -7,8 +8,9 @@ import {
   resolveEffectiveFrameSelector,
   withFrameSelectorOptions,
 } from './targeting.js'
+import { createCodedError } from './errors.js'
 import type { CommandExecutionContext } from './command-queue.js'
-import type { ExtensionState, FrameSelector, TabInput } from './types.js'
+import type { ErrorWithCode, ExtensionState, FrameSelector, TabInput } from './types.js'
 import type { ElementActionResult, ElementBox, PageInputContext } from './page-input-context.js'
 import { createElementNotFoundError, getKeyboardKeyDescriptor } from './page-input-helpers.js'
 import { MONACO_INPUT_HELPER_SOURCE } from './page-input-monaco.js'
@@ -75,6 +77,156 @@ const ANT_SELECT_PROBE_SOURCE = `
     return !!(typeof root.querySelector === 'function' && root.querySelector('[aria-expanded="true"]'));
   }
 `
+
+// DOM 回退前的可点性检查：目标必须仍是元素、未被禁用、样式可见，且矩形内的采样点
+// 在视口内并被 document.elementFromPoint 命中目标自身或后代。被遮罩/弹层挡住、离屏或
+// 零尺寸时不再执行 node.click() 冒充成功，而是回传 blocked 让上层抛结构化错误。
+// 这段源码会被插值进页面模板字符串执行，必须自包含：只引用函数入参、局部变量与页面
+// 全局（document/window），不能引用模块作用域变量；缺少 elementFromPoint /
+// getComputedStyle / innerWidth 的假 DOM（测试替身或旧文档）按不可验证跳过，保持兼容。
+const DOM_CLICK_PRECHECK_SOURCE = `
+  function describeClickBlocker(value) {
+    if (!value) return null;
+    const tag = typeof value.tagName === 'string'
+      ? value.tagName.toLowerCase()
+      : String(value.nodeName || '').toLowerCase();
+    const className = typeof value.className === 'string'
+      ? value.className.trim().split(/\\s+/).slice(0, 3).join(' ')
+      : '';
+    const text = typeof value.textContent === 'string'
+      ? value.textContent.replace(/\\s+/g, ' ').trim().slice(0, 80)
+      : '';
+    return { tag, id: value.id || null, className: className || null, text: text || null };
+  }
+
+  function clickHitReachesTarget(start, target) {
+    let current = start;
+    for (let depth = 0; current && depth < 50; depth += 1) {
+      if (current === target) return true;
+      if (typeof target.contains === 'function' && target.contains(current)) return true;
+      const root = typeof current.getRootNode === 'function' ? current.getRootNode() : null;
+      if (root && root.host) {
+        current = root.host;
+        continue;
+      }
+      current = current.parentNode || null;
+    }
+    return false;
+  }
+
+  function checkDomClickTarget(node) {
+    // 真浏览器里 deepQuerySelector 只会返回 Element（nodeType===1）；测试替身可能省略 nodeType，按未知跳过
+    if (!node || (typeof node.nodeType === 'number' && node.nodeType !== 1)) return { reason: 'not_element' };
+    if (node.isConnected === false) return { reason: 'detached' };
+    if (node.disabled === true || node.inert === true) return { reason: 'disabled' };
+    if (typeof node.getAttribute === 'function') {
+      if (node.getAttribute('disabled') !== null) return { reason: 'disabled' };
+      if (node.getAttribute('aria-disabled') === 'true') return { reason: 'disabled' };
+    }
+    if (typeof node.closest === 'function' && node.closest('[inert], [aria-disabled="true"], fieldset[disabled]')) {
+      return { reason: 'disabled' };
+    }
+    const doc = node.ownerDocument || (typeof document === 'undefined' ? null : document);
+    if (!doc) return { reason: 'detached' };
+    const view = doc.defaultView || (typeof window === 'undefined' ? null : window);
+    // opacity 不继承到 computed style，必须沿祖先链逐级检查 display/visibility/opacity
+    for (let current = node; current; ) {
+      const style = view && typeof view.getComputedStyle === 'function'
+        ? view.getComputedStyle(current)
+        : null;
+      if (style) {
+        if (
+          style.display === 'none' ||
+          style.visibility === 'hidden' ||
+          style.visibility === 'collapse' ||
+          Number(style.opacity || '1') === 0
+        ) {
+          return { reason: 'not_visible' };
+        }
+      }
+      let parent = current.parentElement || null;
+      if (!parent && typeof current.getRootNode === 'function') {
+        const root = current.getRootNode();
+        parent = root && root.host ? root.host : null;
+      }
+      current = parent;
+    }
+    const rect = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null;
+    if (!rect || !(rect.width > 0) || !(rect.height > 0)) return { reason: 'not_visible' };
+    const viewportWidth = view && typeof view.innerWidth === 'number' ? view.innerWidth : 0;
+    const viewportHeight = view && typeof view.innerHeight === 'number' ? view.innerHeight : 0;
+    const inViewport = (x, y) => viewportWidth > 0 && viewportHeight > 0
+      ? x >= 0 && y >= 0 && x <= viewportWidth && y <= viewportHeight
+      : true;
+    // 中心与 25%/75% 交叉采样：贴边弹层只挡住中心时，其余命中目标的点仍算可点，减少误杀
+    const sampleXs = [
+      rect.left + rect.width / 2,
+      rect.left + rect.width * 0.25,
+      rect.left + rect.width * 0.75,
+    ];
+    const sampleYs = [
+      rect.top + rect.height / 2,
+      rect.top + rect.height * 0.25,
+      rect.top + rect.height * 0.75,
+    ];
+    if (typeof doc.elementFromPoint !== 'function') {
+      return inViewport(sampleXs[0], sampleYs[0]) ? null : { reason: 'out_of_view' };
+    }
+    let sawInViewport = false;
+    let sawHit = false;
+    let blocker = null;
+    for (const x of sampleXs) {
+      for (const y of sampleYs) {
+        if (!inViewport(x, y)) continue;
+        sawInViewport = true;
+        const hit = doc.elementFromPoint(x, y);
+        if (!hit) continue;
+        sawHit = true;
+        if (hit === node || clickHitReachesTarget(hit, node)) return null;
+        if (!blocker) blocker = describeClickBlocker(hit);
+      }
+    }
+    if (!sawInViewport || !sawHit) return { reason: 'out_of_view' };
+    return { reason: 'obstructed', blocker };
+  }
+`
+
+function readClickBlocker(value: unknown): ClickBlockerInfo | null {
+  if (!isRecord(value)) return null
+  return {
+    tag: typeof value.tag === 'string' ? value.tag : 'unknown',
+    id: typeof value.id === 'string' ? value.id : null,
+    className: typeof value.className === 'string' ? value.className : null,
+    text: typeof value.text === 'string' ? value.text : null,
+  }
+}
+
+/**
+ * DOM 回退被可点性检查拦截时的结构化错误：不冒充成功，details.delivery 保持与
+ * --verify-delivery 相同的证据形状（status/reason/events/blocker），并给出可操作建议。
+ */
+function createDomFallbackBlockedError(
+  selector: string,
+  code: 'CLICK_NOT_READY' | 'CLICK_NOT_DELIVERED',
+  delivery: ClickDeliverySummary,
+): ErrorWithCode {
+  const notReady = code === 'CLICK_NOT_READY'
+  const message = notReady
+    ? `click target is not ready: ${selector}`
+    : `click input was not delivered to the target: ${selector}`
+  const blockerText = delivery.blocker
+    ? ` details.delivery.blocker is the covering element (${delivery.blocker.tag}${delivery.blocker.id ? '#' + delivery.blocker.id : ''}).`
+    : ''
+  const suggestedAction =
+    `The target center is covered by another element/overlay or is outside the clickable area (${delivery.reason}), so ` +
+    `${notReady ? 'no mouse input was sent' : 'the CDP mouse event did not land on the target'} and the unreliable DOM node.click() fallback was skipped.` +
+    blockerText +
+    ' Narrow to the active branch with --within or a more precise ref, or scroll the target into view and retry; add --verify-delivery when trusted-input verification is needed.'
+  return createCodedError(message, code, {
+    details: { selector, delivery },
+    suggestedAction,
+  })
+}
 
 function clickDownloadEvidence(
   state: ExtensionState,
@@ -331,6 +483,9 @@ export function createPointerCommands(
     domClicked: boolean
     antSelect?: boolean
     selectOpen?: boolean
+    domFallbackBlocked?: boolean
+    blockerReason?: string
+    blocker?: ClickBlockerInfo | null
   } | null> {
     const { value } = await evaluateInTabContext<{
       found: boolean
@@ -338,11 +493,15 @@ export function createPointerCommands(
       domClicked: boolean
       antSelect?: boolean
       selectOpen?: boolean
+      domFallbackBlocked?: boolean
+      blockerReason?: string
+      blocker?: ClickBlockerInfo | null
     }>(
       tabId,
       `(() => {
         ${MONACO_INPUT_HELPER_SOURCE}
         ${ANT_SELECT_PROBE_SOURCE}
+        ${DOM_CLICK_PRECHECK_SOURCE}
         const node = deepQuerySelector(document, ${JSON.stringify(selector)});
         if (!node) return { found: false, events: [], domClicked: false };
         const key = Symbol.for('autobrowser.click.observation');
@@ -353,6 +512,19 @@ export function createPointerCommands(
           delete node[key];
         }
         if (events.length > 0) return { found: true, events, domClicked: false };
+        // CDP 鼠标事件没命中目标时先确认目标仍可点（未被遮罩/禁用/离屏）；不可点就不执行
+        // node.click() 冒充成功，回传结构化原因由上层抛错。
+        const blocked = checkDomClickTarget(node);
+        if (blocked) {
+          return {
+            found: true,
+            events,
+            domClicked: false,
+            domFallbackBlocked: true,
+            blockerReason: blocked.reason,
+            ...(blocked.blocker ? { blocker: blocked.blocker } : {})
+          };
+        }
         // node.click() 不会像真实鼠标点击那样移动焦点；Monaco 的隐藏输入不聚焦就收不到后续按键
         const monaco = findMonacoInput(node);
         if (monaco) focusMonacoInput(monaco);
@@ -856,6 +1028,17 @@ export function createPointerCommands(
         // 已收到任一鼠标事件就不能再 DOM click；即使 CDP 回执丢失，也只能报告原错误。
         if (cdpError && (!observed?.found || observed.events.length > 0)) throw cdpError
         domFallback = observed?.domClicked === true
+        // CDP 鼠标事件没有命中目标且可点性检查判定目标不可达：不再用不可靠的 DOM click()
+        // 回退冒充成功，抛结构化错误并带上遮挡证据与可操作建议。
+        if (observed?.domFallbackBlocked === true) {
+          throw createDomFallbackBlockedError(selector, 'CLICK_NOT_DELIVERED', {
+            status: 'not_delivered',
+            reason: observed.blockerReason || 'obstructed',
+            events: observed.events,
+            blocker: readClickBlocker(observed.blocker),
+            dispatchedAt: { x: boxResult.x, y: boxResult.y },
+          })
+        }
         // AntD Select 的恢复严格限定在"observed DOM click 回退 + 目标位于 .ant-select"，
         // 其它 DOM 回退（Monaco、不可测量坐标、verify 路径）都不经过这里
         if (domFallback && observed?.antSelect === true) {
@@ -878,10 +1061,21 @@ export function createPointerCommands(
           tab.id,
           `(() => {
           ${MONACO_INPUT_HELPER_SOURCE}
+          ${DOM_CLICK_PRECHECK_SOURCE}
           const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
           if (!node) return { found: false };
           const downloadHint = node.hasAttribute('download') || (typeof node.href === 'string' && /\\/dl(?:\\/|$)|\\.(epub|mobi|pdf|zip|rar|7z|mp3|mp4)(?:$|[?#])/i.test(node.href));
           const downloadUrl = typeof node.href === 'string' ? node.href : undefined;
+          // 目标不可点（禁用/不可见/零尺寸/离屏/被遮挡）时不执行 node.click()，回传原因由上层报错
+          const blocked = checkDomClickTarget(node);
+          if (blocked) {
+            return {
+              found: true,
+              blocked: true,
+              blockerReason: blocked.reason,
+              ...(blocked.blocker ? { blocker: blocked.blocker } : {})
+            };
+          }
           // 同上：先补齐 Monaco 隐藏输入的焦点，再触发 DOM click
           const monaco = findMonacoInput(node);
           if (monaco) focusMonacoInput(monaco);
@@ -896,6 +1090,15 @@ export function createPointerCommands(
 
         if (!jsResult?.found) {
           throw createElementNotFoundError(selector)
+        }
+        if (jsResult.blocked === true) {
+          throw createDomFallbackBlockedError(selector, 'CLICK_NOT_READY', {
+            status: 'not_ready',
+            reason:
+              typeof jsResult.blockerReason === 'string' ? jsResult.blockerReason : 'not_visible',
+            events: [],
+            blocker: readClickBlocker(jsResult.blocker),
+          })
         }
         downloadHint ||= jsResult.downloadHint === true
         downloadUrl ||= typeof jsResult.downloadUrl === 'string' ? jsResult.downloadUrl : undefined

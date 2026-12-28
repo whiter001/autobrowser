@@ -661,12 +661,20 @@ describe('Monaco focus on DOM click fallback', () => {
     )
   }
 
-  function createMonacoHarness({ boxAvailable }: { boxAvailable: boolean }) {
+  function createMonacoHarness({
+    boxAvailable,
+    boxMeasuredLater = false,
+  }: {
+    boxAvailable: boolean
+    /** 首次测量返回 0 尺寸（boxResult 为空），后续可点性检查时已可见，用于覆盖 boxResult 为空回退分支 */
+    boxMeasuredLater?: boolean
+  }) {
     const clicks: string[] = []
     const debuggerCalls: string[] = []
     const rect = boxAvailable
       ? { x: 10, y: 20, width: 100, height: 50 }
       : { x: 0, y: 0, width: 0, height: 0 }
+    let rectCalls = 0
     const document: FakeDocument = {
       activeElement: { matches: () => false, closest: () => null },
       hasFocus: () => true,
@@ -687,7 +695,11 @@ describe('Monaco focus on DOM click fallback', () => {
       hasAttribute: () => false,
       addEventListener: () => {},
       removeEventListener: () => {},
-      getBoundingClientRect: () => rect,
+      getBoundingClientRect: () => {
+        rectCalls += 1
+        if (boxMeasuredLater && rectCalls === 1) return { x: 0, y: 0, width: 0, height: 0 }
+        return rect
+      },
       scrollIntoView: () => {},
       // 浏览器里 HTMLElement.click() 不移动焦点，只有 focus() 会
       click: () => clicks.push('click'),
@@ -723,8 +735,8 @@ describe('Monaco focus on DOM click fallback', () => {
     expect(h.clicks).toEqual(['click'])
   })
 
-  test('focuses the Monaco proxy input before the unmeasurable-box DOM fallback', async () => {
-    const h = createMonacoHarness({ boxAvailable: false })
+  test('focuses the Monaco proxy input before the unmeasurable-box DOM fallback once the target is clickable', async () => {
+    const h = createMonacoHarness({ boxAvailable: true, boxMeasuredLater: true })
 
     await expect(h.pageInput.clickSelector(1, MONACO_SELECTOR, null, 1000)).resolves.toEqual({
       found: true,
@@ -734,7 +746,19 @@ describe('Monaco focus on DOM click fallback', () => {
     expect(h.clicks).toEqual(['click'])
   })
 
-  test('does not focus a non-Monaco target during the DOM fallback', async () => {
+  test('blocks the unmeasurable-box DOM fallback when the target has no clickable box', async () => {
+    const h = createMonacoHarness({ boxAvailable: false })
+
+    await expect(h.pageInput.clickSelector(1, MONACO_SELECTOR, null, 1000)).rejects.toMatchObject({
+      code: 'CLICK_NOT_READY',
+      details: { delivery: { status: 'not_ready', reason: 'not_visible', events: [] } },
+      suggestedAction: expect.stringContaining('DOM node.click() fallback was skipped'),
+    })
+    expect(h.document.activeElement).not.toBe(h.input)
+    expect(h.clicks).toEqual([])
+  })
+
+  test('blocks a zero-size non-Monaco target instead of DOM clicking it', async () => {
     const clicks: string[] = []
     const focusCalls: string[] = []
     const button: FakeNode = {
@@ -754,11 +778,11 @@ describe('Monaco focus on DOM click fallback', () => {
     }
     const pageInput = createDomClickPageInput('#btn', document, async () => undefined)
 
-    await expect(pageInput.clickSelector(1, '#btn', null, 1000)).resolves.toEqual({
-      found: true,
-      selector: '#btn',
+    await expect(pageInput.clickSelector(1, '#btn', null, 1000)).rejects.toMatchObject({
+      code: 'CLICK_NOT_READY',
+      details: { delivery: { reason: 'not_visible', events: [] } },
     })
     expect(focusCalls).toEqual([])
-    expect(clicks).toEqual(['click'])
+    expect(clicks).toEqual([])
   })
 })

@@ -411,7 +411,7 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
   PAGE_EVALUATION_EXCEPTION: {
     retryable: false,
     action:
-      "Inspect the script with 'console' / 'errors' and the page state; fix the script instead of switching frameworks.",
+      "Inspect the script with 'console' / 'errors' and the page state; fix the script instead of switching frameworks. If the script was passed inline via --expr or a positional argument and contains $variables (like $options), backticks or quotes, the shell may have expanded them before autobrowser saw the script; pass it with eval --stdin (heredoc) or eval --file <path> instead.",
   },
   RESPONSE_TOO_LARGE: {
     retryable: false,

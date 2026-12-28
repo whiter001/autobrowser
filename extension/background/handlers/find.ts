@@ -141,7 +141,9 @@ export function createFindCommandHandler({ pageInput, pageObserve }: FindCommand
       requireUnique: action !== 'locate' && action !== 'text' && !position,
       allowNoMatch: action === 'locate',
       ...(within === undefined || within === null ? {} : { within: within as string | string[] }),
-      ...(position ? { position } : {}),
+      // 显式 position=first 改写为等价的 nth=1：页面脚本把缺省的 first 当作「未显式指定
+      // position」，会在多候选里优先中心可点的活跃分支；显式 position 必须继续按 DOM 顺序取值。
+      ...(position ? { position: position === 'first' ? 'nth=1' : position } : {}),
       ...(candidatesCount > 0 ? { candidates: candidatesCount } : {}),
     }
 

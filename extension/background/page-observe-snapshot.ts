@@ -62,6 +62,14 @@ const CONCISE_SNAPSHOT_FIELDS = [
   'suggestedAction',
   'shadowRootsVisited',
   'unvisitedShadowRoots',
+  // 目标子树诊断与空结果提示只在带 --target 的结果里出现，普通整页快照形状不变；
+  // changed 模式是纯 diff，不把它们加进 CHANGED_SNAPSHOT_FIELDS。
+  'targetMatchedCount',
+  'targetVisibleCount',
+  'targetAmbiguous',
+  'targetMergedFromFallback',
+  'emptyReason',
+  'warnings',
 ] as const
 
 export interface SnapshotTabOptions {
