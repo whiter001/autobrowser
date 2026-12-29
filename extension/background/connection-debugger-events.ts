@@ -2,6 +2,8 @@ import type { DialogState, ExtensionState, SendDebuggerCommand } from './types.j
 import { getPageEpoch } from './targeting.js'
 import type { createPlaywrightCdpBridge } from './playwright-cdp.js'
 import type { Lazy } from './lazy.js'
+import { toTextValue } from '../../src/core/text.js'
+import { isRecord } from '../../src/core/record.js'
 
 export interface NetworkDomain {
   handleRequestPaused: (tabId: number, params: unknown) => Promise<void>
@@ -24,6 +26,60 @@ export interface DebuggerEventBridgeDependencies {
   sendDebuggerCommand: SendDebuggerCommand
   handlePageNavigation: (tabId: number) => void
   handleDebuggerDetach: (tabId: number) => void
+}
+
+/** 浏览器级 Log 错误文本上限，避免巨型消息撑爆 pageErrors */
+const LOG_ERROR_MAX_TEXT_LENGTH = 2000
+/** 同一未捕获 JS 异常会同时触发 Runtime.exceptionThrown 与 Log.entryAdded，按时间窗去重 */
+const PAGE_ERROR_DEDUPE_WINDOW_MS = 2000
+
+type PageErrorItem = NonNullable<ExtensionState['session']['pageErrors'][number]>
+type PageErrorItemWithSource = PageErrorItem & {
+  source?: 'log' | 'exception' | undefined
+  logSource?: string | undefined
+}
+
+function truncateLogErrorText(text: string): string {
+  return text.length > LOG_ERROR_MAX_TEXT_LENGTH
+    ? `${text.slice(0, LOG_ERROR_MAX_TEXT_LENGTH)}...`
+    : text
+}
+
+/**
+ * 判断两条错误文本是否指向同一异常：Log 条目有时带 "Uncaught " 前缀或只含首行，
+ * 而 exceptionThrown 的 description 带完整堆栈，因此归一化后允许包含匹配。
+ */
+function isSameErrorText(a: string, b: string): boolean {
+  const left = a.replace(/^Uncaught\s+/i, '').trim()
+  const right = b.replace(/^Uncaught\s+/i, '').trim()
+  if (!left || !right) return false
+  if (left === right) return true
+  const shorter = left.length <= right.length ? left : right
+  const longer = left.length <= right.length ? right : left
+  // 太短的文本（如 "Error"）做包含匹配容易误判，只允许完全相等
+  return shorter.length >= 8 && longer.includes(shorter)
+}
+
+/**
+ * 检查时间窗内是否已有匹配的 pageError；onlyLogSourced 用于让 exceptionThrown
+ * 只跳过已由 Log 写入的重复项，不改变既有异常记录口径。
+ */
+function hasRecentMatchingPageError(
+  state: ExtensionState,
+  tabId: number | null,
+  text: string,
+  url: string,
+  now: number,
+  onlyLogSourced: boolean,
+): boolean {
+  return state.session.pageErrors.some((existing) => {
+    if (existing.tabId !== tabId) return false
+    if (now - existing.timestamp > PAGE_ERROR_DEDUPE_WINDOW_MS) return false
+    if (onlyLogSourced && (existing as PageErrorItemWithSource).source !== 'log') return false
+    // 不同 URL 的同文案（例如多个模块都 404）是不同错误，URL 都已知时必须一致
+    if (existing.url && url && existing.url !== url) return false
+    return isSameErrorText(existing.error, text)
+  })
 }
 
 function pushBounded<T>(list: T[], item: T, maxSize: number): void {
@@ -138,22 +194,59 @@ export function createDebuggerEventBridge({
 
         const errorLine = exceptionParams.exceptionDetails?.lineNumber
         const errorColumn = exceptionParams.exceptionDetails?.columnNumber
-        pushBounded(
-          state.session.pageErrors,
-          {
-            error:
-              exceptionParams.exceptionDetails?.exception?.description ||
-              exceptionParams.exceptionDetails?.text ||
-              '',
-            url: exceptionParams.exceptionDetails?.url || null,
+        const errorText =
+          exceptionParams.exceptionDetails?.exception?.description ||
+          exceptionParams.exceptionDetails?.text ||
+          ''
+        const errorUrl = exceptionParams.exceptionDetails?.url || ''
+        const tabId = typeof source?.tabId === 'number' ? source.tabId : null
+        const now = Date.now()
+        // 同一异常可能先由 Log.entryAdded 写入（source: 'log'），避免 errors 翻倍
+        if (!hasRecentMatchingPageError(state, tabId, errorText, errorUrl, now, true)) {
+          const record: PageErrorItemWithSource = {
+            error: errorText,
+            url: errorUrl || null,
             ...(errorLine !== undefined ? { line: errorLine } : {}),
             ...(errorColumn !== undefined ? { column: errorColumn } : {}),
-            timestamp: Date.now(),
-            tabId: typeof source?.tabId === 'number' ? source.tabId : null,
-            pageEpoch: typeof source?.tabId === 'number' ? getPageEpoch(state, source.tabId) : null,
-          },
-          100,
-        )
+            timestamp: now,
+            tabId,
+            pageEpoch: tabId === null ? null : getPageEpoch(state, tabId),
+            source: 'exception',
+          }
+          pushBounded<PageErrorItem>(state.session.pageErrors, record, 100)
+        }
+      }
+
+      if (method === 'Log.entryAdded') {
+        const logParams = params as { entry?: unknown } | null | undefined
+        const entry = isRecord(logParams?.entry) ? logParams.entry : null
+        // 只把 error 级浏览器日志写入 pageErrors；warning/info 不污染 errors
+        if (entry && toTextValue(entry.level) === 'error') {
+          const text = truncateLogErrorText(toTextValue(entry.text))
+          if (text) {
+            const url = toTextValue(entry.url)
+            const tabId = typeof source?.tabId === 'number' ? source.tabId : null
+            const now = Date.now()
+            // 同一异常可能已由 Runtime.exceptionThrown 写入，重复的 Log 条目跳过
+            if (!hasRecentMatchingPageError(state, tabId, text, url, now, false)) {
+              const line = typeof entry.lineNumber === 'number' ? entry.lineNumber : undefined
+              const column = typeof entry.columnNumber === 'number' ? entry.columnNumber : undefined
+              const logSource = toTextValue(entry.source)
+              const record: PageErrorItemWithSource = {
+                error: text,
+                url: url || null,
+                ...(line !== undefined ? { line } : {}),
+                ...(column !== undefined ? { column } : {}),
+                timestamp: now,
+                tabId,
+                pageEpoch: tabId === null ? null : getPageEpoch(state, tabId),
+                source: 'log',
+                ...(logSource ? { logSource } : {}),
+              }
+              pushBounded<PageErrorItem>(state.session.pageErrors, record, 100)
+            }
+          }
+        }
       }
 
       if (method === 'Page.javascriptDialogOpening') {

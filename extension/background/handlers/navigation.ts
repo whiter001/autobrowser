@@ -1,6 +1,7 @@
 import { createToolError } from '../../../src/core/tool-error.js'
-import { DEFAULT_WAIT_STATE, DEFAULT_WAIT_TIMEOUT_MS } from '../../../src/core/wait.js'
+import { DEFAULT_WAIT_STATE } from '../../../src/core/wait.js'
 import { NAVIGATION_DEFAULT_TIMEOUT_MS } from '../../../src/core/timeouts.js'
+import { WAIT_NOT_CONFIRMED_DIAGNOSTIC_HINT } from '../page-observe-wait-condition.js'
 import { isRecord } from '../../../src/core/record.js'
 import {
   readBooleanArg,
@@ -48,7 +49,7 @@ export function createNavigationCommandHandlers({
       args,
       waitFor === 'url' ? 'waitUrl' : waitFor === 'text' ? 'text' : 'selector',
     )
-    const timeout = readNumberArg(args, 'timeoutMs', DEFAULT_WAIT_TIMEOUT_MS)
+    const timeout = readNumberArg(args, 'timeoutMs', NAVIGATION_DEFAULT_TIMEOUT_MS)
     try {
       const waited = await wait(
         tabId,
@@ -117,7 +118,8 @@ export function createNavigationCommandHandlers({
       failure.suggestedAction =
         `The page may already be loaded: check error.details.observedUrl/observedTitle (or run 'get url' and 'snapshot') ` +
         `before re-running ${command}${observedUrl ? ` (observed ${observedUrl})` : ''}${observedTitle ? `, title "${observedTitle}"` : ''}; ` +
-        `if it is on the target page, wait for a different condition instead (${alternative}) or raise --timeout-ms only if the content is genuinely slow.`
+        `if it is on the target page, wait for a different condition instead (${alternative}) or raise --timeout-ms only if the content is genuinely slow. ` +
+        WAIT_NOT_CONFIRMED_DIAGNOSTIC_HINT
       failure.details = {
         ...existingDetails,
         navigationCommitted,
@@ -146,7 +148,7 @@ export function createNavigationCommandHandlers({
       commandContext: context,
     })
     const waitFor = readOptionalStringArg(args, 'waitFor')
-    const timeout = readNumberArg(args, 'timeoutMs', DEFAULT_WAIT_TIMEOUT_MS)
+    const timeout = readNumberArg(args, 'timeoutMs', NAVIGATION_DEFAULT_TIMEOUT_MS)
     if (waitFor === 'url') {
       return {
         ...(reloadResult as Record<string, unknown>),

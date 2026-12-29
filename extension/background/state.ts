@@ -17,6 +17,7 @@ export function createExtensionState(defaultRelayPort: number): ExtensionState {
       connecting: false,
       suppressCloseError: false,
       shouldReconnect: true,
+      displaced: false,
       token: '',
       relayPort: defaultRelayPort,
       status: 'idle',

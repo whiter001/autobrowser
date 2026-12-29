@@ -161,6 +161,8 @@ export function createConnectionRuntime({
   }
 
   function requestReconnect(): void {
+    // 显式重连入口（用户 / 选项页 / 扩展 reconnect 命令）：清掉被顶替标记，允许重新拨号
+    state.connection.displaced = false
     if (state.connection.socket && state.connection.socket.readyState < WebSocket.CLOSING) {
       state.connection.suppressCloseError = true
       clearHeartbeatTimers()
@@ -304,10 +306,17 @@ export function createConnectionRuntime({
         }
 
         if (message?.type === 'displaced') {
-          // 被另一个扩展实例顶替：服务端会在关闭前发这条通知，记日志即可，无需其它处理
+          // 被另一个扩展实例顶替：服务端会在关闭前发这条通知。
+          // 标记 displaced 并停止自动重连，否则本实例会立刻把对方顶替回来形成无限互踢；
+          // 只有用户显式 reconnect 才清除该标记重新拨号。
+          state.connection.displaced = true
+          state.connection.suppressCloseError = true
           console.warn(
             `autobrowser: connection displaced by another extension instance${typeof message.reason === 'string' && message.reason ? `: ${message.reason}` : ''}`,
           )
+          setConnectionStatus('disconnected')
+          // 复用既有连接诊断码，避免新增错误码触发 error-actions 契约；displaced 标记用于区分被顶替
+          setConnectionError('displaced by another extension connection', 'SOCKET_CLOSED')
           return
         }
 
@@ -427,6 +436,12 @@ export function createConnectionRuntime({
           reason: event.reason,
           wasClean: event.wasClean,
         })
+        if (state.connection.displaced) {
+          // 被顶替的 close 可能带 1000，recordSocketClose 不会改状态，这里显式收敛为断开态，
+          // 且不自动重连，避免和顶替方互相踢
+          setConnectionStatus('disconnected')
+          return
+        }
         if (state.connection.shouldReconnect) {
           void reconnect()
         }

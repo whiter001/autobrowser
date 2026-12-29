@@ -155,6 +155,11 @@ export function createConnectionChromeListeners({
 
   /** 只有当前没有可用连接时才重拨，避免把正常的连接打掉重来 */
   function reconnectIfDisconnected(): void {
+    if (state.connection.displaced) {
+      // 被其它实例顶替后不要靠 alarm 自动重拨，否则会和对方无限互踢
+      return
+    }
+
     const socket = state.connection.socket
     if (
       socket &&

@@ -78,6 +78,67 @@ type DiagnoseQueueEntry = ReturnType<CommandQueue['list']>[number]
 
 type FoldedConsoleMessage = ConsoleMessageRecord & { repeatCount?: number }
 
+type PageErrorItem = NonNullable<ExtensionState['session']['pageErrors'][number]>
+
+/** 空结果提示里引用的最近一条隐藏记录摘要长度 */
+const HIDDEN_RECORD_SUMMARY_LENGTH = 160
+
+/** 把隐藏记录压成一行短摘要，避免 suggestedAction 被整段堆栈/巨型消息撑爆 */
+function summarizeHiddenRecord(text: string): string {
+  const compact = text.replace(/\s+/g, ' ').trim()
+  return compact.length > HIDDEN_RECORD_SUMMARY_LENGTH
+    ? `${compact.slice(0, HIDDEN_RECORD_SUMMARY_LENGTH)}...`
+    : compact
+}
+
+interface EmptyListDiagnosticsInput {
+  command: 'console' | 'errors'
+  /** 目标 tab 范围内的全部记录数（未按 since/level/epoch 过滤） */
+  scopedCount: number
+  hiddenByEpoch: Array<{ summary: string }>
+  currentEpoch: number | null
+}
+
+/**
+ * 空结果诊断：与 network requests 的 empty/emptyReason/suggestedAction 对齐，
+ * 让调用方能区分"真的没报错"与"报错在旧 pageEpoch 被过滤隐藏"。
+ */
+function buildEmptyListDiagnostics(input: EmptyListDiagnosticsInput): Record<string, unknown> {
+  const { command, scopedCount, hiddenByEpoch, currentEpoch } = input
+  const hiddenCount = hiddenByEpoch.length
+  const noun = command === 'errors' ? 'page error(s)' : 'console message(s)'
+  const cli =
+    command === 'errors' ? 'autobrowser errors --all-epochs' : 'autobrowser console --all-epochs'
+  let emptyReason: 'EPOCH_FILTERED' | 'FILTERED_OUT' | 'NO_DATA'
+  let suggestedAction: string
+  if (hiddenCount > 0) {
+    emptyReason = 'EPOCH_FILTERED'
+    const latest = hiddenByEpoch.at(-1)?.summary ?? ''
+    suggestedAction =
+      `${hiddenCount} ${noun} hidden by the current pageEpoch` +
+      (currentEpoch === null ? '' : ` (current epoch ${currentEpoch})`) +
+      `; run '${cli}' to inspect them.` +
+      (latest ? ` Latest hidden: ${latest}` : '')
+  } else if (scopedCount === 0) {
+    emptyReason = 'NO_DATA'
+    suggestedAction =
+      command === 'errors'
+        ? "No page errors recorded yet for this tab. Errors raised before the debugger attached or during early page load may not be captured; run 'autobrowser network requests --all-epochs' to check failed requests (for example a module script that returned 404 or failed to load)."
+        : "No console messages recorded yet for this tab. Messages logged before the debugger attached or during early page load may not be captured; run 'autobrowser network requests --all-epochs' to check failed requests, then 'autobrowser console --all-epochs' for older page epochs."
+  } else {
+    emptyReason = 'FILTERED_OUT'
+    suggestedAction =
+      `${scopedCount} ${noun} exist for this tab but were excluded by the current filters ` +
+      `(for example --since or --level); retry without those filters or add --all-epochs.`
+  }
+  return {
+    empty: true,
+    emptyReason,
+    currentEpoch,
+    suggestedAction,
+  }
+}
+
 /** 连续相同（type+text）的 console 消息折叠成一条，折叠结果带 repeatCount；不改动原始数组 */
 function foldConsoleMessages(messages: ConsoleMessageRecord[]): FoldedConsoleMessage[] {
   const folded: FoldedConsoleMessage[] = []
@@ -615,22 +676,23 @@ export function createDiagnosticsCommandHandler({
         const level = readStringArg(args, 'level')
         const maxLevelRank = level ? ['error', 'warning', 'info', 'debug'].indexOf(level) : null
         const currentEpoch = targetTabId === null ? null : getPageEpoch(state, targetTabId)
-        const messages = (
+        const scopedMessages =
           targetTabId === null
             ? state.session.consoleMessages
             : state.session.consoleMessages.filter((message) => message.tabId === targetTabId)
-        ).filter((message) => {
+        const matchesConsoleFilters = (message: ConsoleMessageRecord): boolean => {
           const type = String(message.type || '')
           const levelRank = type === 'error' ? 0 : type === 'warning' ? 1 : type === 'debug' ? 3 : 2
-          return (
-            message.timestamp >= since &&
-            (maxLevelRank === null || levelRank <= maxLevelRank) &&
-            (args.allEpochs === true ||
-              currentEpoch === null ||
-              message.pageEpoch == null ||
-              message.pageEpoch === currentEpoch)
-          )
-        })
+          return message.timestamp >= since && (maxLevelRank === null || levelRank <= maxLevelRank)
+        }
+        const passesEpoch = (message: ConsoleMessageRecord): boolean =>
+          args.allEpochs === true ||
+          currentEpoch === null ||
+          message.pageEpoch == null ||
+          message.pageEpoch === currentEpoch
+        const messages = scopedMessages.filter(
+          (message) => matchesConsoleFilters(message) && passesEpoch(message),
+        )
         // level 必须在折叠和分页前过滤，total/pagination 才与返回结果一致
         const { items, pagination } = paginateList(
           foldConsoleMessages(messages),
@@ -642,7 +704,29 @@ export function createDiagnosticsCommandHandler({
             queryKey: { command, queryTargetTabId, since, level, allEpochs: args.allEpochs },
           },
         )
-        return { messages: items, pagination }
+        // 被 epoch 隐藏的消息只用于空结果诊断，不参与返回列表
+        const hiddenByEpoch =
+          items.length === 0 && args.allEpochs !== true
+            ? scopedMessages
+                .filter((message) => matchesConsoleFilters(message) && !passesEpoch(message))
+                .map((message) => ({
+                  summary: summarizeHiddenRecord(
+                    `${String(message.type || '')}: ${String(message.text || '')}`,
+                  ),
+                }))
+            : []
+        return {
+          messages: items,
+          pagination,
+          ...(items.length === 0
+            ? buildEmptyListDiagnostics({
+                command: 'console',
+                scopedCount: scopedMessages.length,
+                hiddenByEpoch,
+                currentEpoch,
+              })
+            : {}),
+        }
       }
       case 'errors': {
         const targetTabId = queryTargetTabId
@@ -655,24 +739,49 @@ export function createDiagnosticsCommandHandler({
         }
         const since = readNumberArg(args, 'since', 0)
         const currentEpoch = targetTabId === null ? null : getPageEpoch(state, targetTabId)
-        const errors = (
+        const scopedErrors =
           targetTabId === null
             ? state.session.pageErrors
             : state.session.pageErrors.filter((error) => error.tabId === targetTabId)
-        ).filter(
-          (error) =>
-            error.timestamp >= since &&
-            (args.allEpochs === true ||
-              currentEpoch === null ||
-              error.pageEpoch == null ||
-              error.pageEpoch === currentEpoch),
+        const passesEpoch = (error: PageErrorItem): boolean =>
+          args.allEpochs === true ||
+          currentEpoch === null ||
+          error.pageEpoch == null ||
+          error.pageEpoch === currentEpoch
+        const errors = scopedErrors.filter(
+          (error) => error.timestamp >= since && passesEpoch(error),
         )
         const { items, pagination } = paginateList(errors, pageIdx, pageSize, {
           limit: readOptionalNumberArg(args, 'limit'),
           cursor: readStringArg(args, 'cursor'),
           queryKey: { command, queryTargetTabId, since, allEpochs: args.allEpochs },
         })
-        return { errors: items, pagination }
+        // 被 epoch 隐藏的错误只用于空结果诊断，不参与返回列表
+        const hiddenByEpoch =
+          items.length === 0 && args.allEpochs !== true
+            ? scopedErrors
+                .filter((error) => error.timestamp >= since && !passesEpoch(error))
+                .map((error) => {
+                  const errorText = String(error.error || '')
+                  return {
+                    summary: summarizeHiddenRecord(
+                      error.url ? `${errorText} @ ${error.url}` : errorText,
+                    ),
+                  }
+                })
+            : []
+        return {
+          errors: items,
+          pagination,
+          ...(items.length === 0
+            ? buildEmptyListDiagnostics({
+                command: 'errors',
+                scopedCount: scopedErrors.length,
+                hiddenByEpoch,
+                currentEpoch,
+              })
+            : {}),
+        }
       }
       default:
         throw unsupportedCommandError(command)

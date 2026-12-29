@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { MAX_BATCH_NODES, resolveCommandExecutionPlan } from '../src/core/command-budget.js'
+import { NAVIGATION_DEFAULT_TIMEOUT_MS } from '../src/core/timeouts.js'
 import { serializeCommandFailure } from '../extension/background/errors.js'
 import type { CommandExecutionContext } from '../extension/background/command-queue.js'
 import {
@@ -727,13 +728,15 @@ describe('command router batch handling', () => {
 
   for (const command of ['goto', 'open']) {
     for (const waitFor of ['url', 'selector']) {
-      test(`${command} ${waitFor} wait defaults to 100000 and returns matching execution proof`, async () => {
+      test(`${command} ${waitFor} wait defaults to navigation timeout and returns matching execution proof`, async () => {
         const { router, waitUrlCalls, waitSelectorCalls } = createMinimalRouter()
         const result = await router.handleCommand({
           command,
           args: { url: 'https://example.com', waitFor, waitUrl: '#ready', selector: 'article' },
         })
-        expect((waitFor === 'url' ? waitUrlCalls : waitSelectorCalls)[0]?.timeout).toBe(100000)
+        expect((waitFor === 'url' ? waitUrlCalls : waitSelectorCalls)[0]?.timeout).toBe(
+          NAVIGATION_DEFAULT_TIMEOUT_MS,
+        )
         expect(result).toHaveProperty(
           'wait',
           expect.objectContaining({

@@ -14,6 +14,13 @@ import type { EvaluateInTabContext, FrameSelector, TabInput } from './types.js'
 const WAIT_FALLBACK_MS = 100
 const WAIT_DEADLINE_GRACE_MS = 100
 
+/**
+ * WAIT_NOT_CONFIRMED 的统一诊断提示：只读诊断命令已绕过 tab FIFO，
+ * 等待卡住时仍可直接运行查看页面脚本/加载失败原因。
+ */
+export const WAIT_NOT_CONFIRMED_DIAGNOSTIC_HINT =
+  "If the target text/selector never appeared, page scripts may not have run or the page failed to load: run 'errors --all-epochs', 'console --all-epochs' and 'network requests --all-epochs' to inspect why (these read-only diagnostics bypass the tab queue and run immediately even while a wait is stuck); you can also shorten the wait with --timeout-ms or check 'command status' / 'diagnose'."
+
 type PageConditionState = Record<string, unknown>
 
 export interface PageConditionWaitDefinition {
@@ -50,7 +57,10 @@ interface PageWaitShortResult<TResult> {
 }
 
 function createWaitTimeoutError(timeout: number, timeoutMessage: string) {
-  return createToolError('WAIT_NOT_CONFIRMED', timeoutMessage, { details: { timeoutMs: timeout } })
+  return createToolError('WAIT_NOT_CONFIRMED', timeoutMessage, {
+    details: { timeoutMs: timeout },
+    suggestedAction: WAIT_NOT_CONFIRMED_DIAGNOSTIC_HINT,
+  })
 }
 
 function isContextDestroyedError(error: unknown): boolean {

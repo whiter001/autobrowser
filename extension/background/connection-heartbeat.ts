@@ -101,6 +101,9 @@ export function createConnectionHeartbeat({
     }
 
     state.connection.heartbeatTimer = setInterval(sendHeartbeat, EXTENSION_HEARTBEAT_INTERVAL_MS)
+    // open 后立刻发一次心跳：产生一次 WebSocket 活动与 ack 往返，刷新 MV3 service worker 空闲计时，
+    // 不必等满一个心跳周期；定时器已先登记，send 失败触发 close 时 clearHeartbeatTimers 能清掉它
+    sendHeartbeat()
   }
 
   return { clearHeartbeatTimers, isCurrentSocket, startHeartbeat }

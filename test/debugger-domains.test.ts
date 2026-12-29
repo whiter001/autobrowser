@@ -16,7 +16,7 @@ describe('debugger domain bootstrap', () => {
       }),
     ).resolves.toBeUndefined()
     expect(calls.map((call) => call.method)).toEqual(
-      REQUIRED_DEBUGGER_DOMAINS.map((domain) => `${domain}.enable`),
+      [...REQUIRED_DEBUGGER_DOMAINS, 'Log'].map((domain) => `${domain}.enable`),
     )
     expect(calls.find((call) => call.method === 'Network.enable')?.params).toEqual(
       NETWORK_ENABLE_PARAMS,
@@ -53,7 +53,8 @@ describe('debugger domain bootstrap', () => {
       new Promise<string>((resolve) => setTimeout(() => resolve('pending'), 20)),
     ])
     expect(earlyOutcome).toBe('pending')
-    expect(attempted.size).toBe(REQUIRED_DEBUGGER_DOMAINS.length)
+    // 必需域 + best-effort 的 Log 域
+    expect(attempted.size).toBe(REQUIRED_DEBUGGER_DOMAINS.length + 1)
     expect(pageSettled || attempted.has('Page.enable')).toBe(true)
 
     releaseLate()
@@ -116,7 +117,10 @@ describe('Playwright domain coordinator', () => {
     calls.length = 0
     await coordinator.release(7)
     expect(calls).toEqual(
-      REQUIRED_DEBUGGER_DOMAINS.map((domain) => ({ tabId: 7, method: `${domain}.enable` })),
+      [...REQUIRED_DEBUGGER_DOMAINS, 'Log'].map((domain) => ({
+        tabId: 7,
+        method: `${domain}.enable`,
+      })),
     )
     expect(calls).toContainEqual({ tabId: 7, method: 'Runtime.enable' })
 
@@ -151,6 +155,7 @@ describe('Playwright domain coordinator', () => {
       'Console.enable',
       'Network.enable',
       'Page.enable',
+      'Log.enable',
     ])
     // 失败的 takeover 不登记 active tab，后续 release 不再向会话重发 enable
     calls.length = 0
@@ -179,7 +184,13 @@ describe('Playwright domain coordinator', () => {
       retryable: true,
       details: { tabId: 7, failedDomains: ['Network'] },
     })
-    expect(calls).toEqual(['Runtime.enable', 'Console.enable', 'Network.enable', 'Page.enable'])
+    expect(calls).toEqual([
+      'Runtime.enable',
+      'Console.enable',
+      'Network.enable',
+      'Page.enable',
+      'Log.enable',
+    ])
     // 恢复失败后仍清理 active 状态，重复 release 变成 no-op
     calls.length = 0
     await coordinator.release(7)
@@ -210,7 +221,10 @@ describe('Playwright domain coordinator', () => {
     expect(calls).toEqual([
       { tabId: 7, method: 'Runtime.disable' },
       { tabId: 7, method: 'Fetch.disable' },
-      ...REQUIRED_DEBUGGER_DOMAINS.map((domain) => ({ tabId: 7, method: `${domain}.enable` })),
+      ...[...REQUIRED_DEBUGGER_DOMAINS, 'Log'].map((domain) => ({
+        tabId: 7,
+        method: `${domain}.enable`,
+      })),
     ])
   })
 })

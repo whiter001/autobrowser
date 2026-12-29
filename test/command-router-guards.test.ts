@@ -265,6 +265,10 @@ describe('command router modal blocking', () => {
     expect(consoleResult).toEqual({
       messages: [],
       pagination: singlePageInfo(0),
+      empty: true,
+      emptyReason: 'NO_DATA',
+      currentEpoch: null,
+      suggestedAction: expect.stringContaining('autobrowser network requests --all-epochs'),
       targetFallback: 'fell back to last non-active tab',
       meta: fallbackTabMeta({
         dialog: { type: dialog.type, message: dialog.message, openedAt: dialog.openedAt },

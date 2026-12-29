@@ -18,6 +18,7 @@ import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   MAX_REQUEST_TIMEOUT_MS,
   MAX_SINGLE_STAGE_TIMEOUT_MS,
+  NAVIGATION_DEFAULT_TIMEOUT_MS,
 } from './timeouts.js'
 
 // feed 的滚动上限与执行余量仍可从 command-budget 取，兼容既有调用方；定义统一在 core/feed。
@@ -186,6 +187,8 @@ export function resolveCommandExecutionPlan(
     let explicit: number | undefined
     // read_page 除页内扫描预算外还需覆盖 probe 独立超时与 evaluate 收尾余量；其它命令保持 0
     let extraAllowanceMs = 0
+    // 顶层请求预算默认保留下限 defaultTimeoutMs；默认 waitFor 分支自行按真实两段预算计，不再抬到 100s。
+    let budgetFloorMs = defaultTimeoutMs
     // timeout 类命令的预算为「timeoutMs × 倍率 + 传输余量」，由 CommandDescriptor.budget 声明触发条件与倍率。
     let explainTimeoutLimit = false
     let timeoutMultiplier = 1
@@ -202,8 +205,15 @@ export function resolveCommandExecutionPlan(
         // 导航的附加等待在导航后运行，两段都必须纳入预算。
         const multiplier = budgetSpec.waitForMultiplier ?? 1
         if (multiplier !== 1 && input.waitFor) {
-          explicit = (explicit ?? defaultTimeoutMs) * multiplier
           timeoutMultiplier = multiplier
+          if (rawTimeoutMs === undefined) {
+            // 未显式传 timeoutMs：导航与附加等待都按导航默认预算各跑一段（30s × 倍率），
+            // 并跳过 100s 顶层下限，避免默认预算被虚高到 205s。
+            explicit = NAVIGATION_DEFAULT_TIMEOUT_MS * multiplier
+            budgetFloorMs = 0
+          } else {
+            explicit = rawTimeoutMs * multiplier
+          }
         }
         break
       }
@@ -262,8 +272,8 @@ export function resolveCommandExecutionPlan(
     // 顶层请求保留下限 defaultTimeoutMs 的既有契约；batch 子步骤按自身显式时长 + 传输余量计入，
     // 避免短超时步骤（如 timeoutMs:500）被放大成 100s 再乘 retries 误拒整批。
     const rawBudget = explicit + extraAllowanceMs + COMMAND_TRANSPORT_ALLOWANCE_MS
-    if (!asBatchStep && rawBudget < defaultTimeoutMs) defaults.add('requestTimeoutMs')
-    const budget = asBatchStep ? rawBudget : Math.max(defaultTimeoutMs, rawBudget)
+    if (!asBatchStep && rawBudget < budgetFloorMs) defaults.add('requestTimeoutMs')
+    const budget = asBatchStep ? rawBudget : Math.max(budgetFloorMs, rawBudget)
     if (!asBatchStep && budget > MAX_REQUEST_TIMEOUT_MS) {
       if (explainTimeoutLimit) {
         // 与其只说总预算超限，不如反推出真正能填的 timeoutMs：总量先扣掉固定的传输余量，

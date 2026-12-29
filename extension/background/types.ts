@@ -166,6 +166,8 @@ interface ConnectionState {
   connecting: boolean
   suppressCloseError: boolean
   shouldReconnect: boolean
+  /** 被另一个扩展实例顶替后置位：停止自动重连，避免两边互相踢；只有显式重连才清除 */
+  displaced?: boolean
   token: string
   relayPort: number
   status: ConnectionStatus

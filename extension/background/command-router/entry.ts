@@ -274,11 +274,8 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
     const limit = readOptionalNumberArg(args, 'limit')
     const cursor = readStringArg(args, 'cursor')
     // tab 目标按 action 粒度判定；控制面/network har 控制规则与 batch 队列扫描共用同一纯函数。
-    const { tabTargetable, controlCommand, networkControl } = classifyCommandControl(
-      command,
-      action,
-      subaction,
-    )
+    const { tabTargetable, controlCommand, networkControl, diagnosticRead } =
+      classifyCommandControl(command, action, subaction)
 
     // fallback note 与旧模式的全局查询口径都要用固定之前的目标。
     const targetTabIdBeforeCommand = state.targeting.targetTabId
@@ -369,6 +366,7 @@ export function createCommandRouter(dependencies: CommandRouterDependencies) {
       skipQueue: options.skipQueue,
       controlCommand,
       networkControl,
+      diagnosticRead,
       batchQueueKey,
       tabId,
       resolveCommandQueueKey: (tabTarget: TabInput) => resolveCommandQueueKey(state, tabTarget),

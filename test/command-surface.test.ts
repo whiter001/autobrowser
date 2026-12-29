@@ -434,6 +434,11 @@ describe('command catalog queue and auto-snapshot capabilities', () => {
           descriptor.skipsTabQueue === true && !tabTargetable,
         )
         expect(classification.networkControl).toBe(false)
+        expect(classification.diagnosticRead).toBe(
+          descriptor.name === 'console' ||
+            descriptor.name === 'errors' ||
+            (descriptor.name === 'network' && (action === 'requests' || action === 'request')),
+        )
       }
     }
     // network har 的 stop/status/recover 是唯一的 networkControl 组合；start 仍按普通命令排队。
@@ -446,21 +451,25 @@ describe('command catalog queue and auto-snapshot capabilities', () => {
       tabTargetable: false,
       controlCommand: true,
       networkControl: false,
+      diagnosticRead: false,
     })
     expect(classifyCommandControl('network', 'har', 'stop')).toEqual({
       tabTargetable: true,
       controlCommand: false,
       networkControl: true,
+      diagnosticRead: false,
     })
     expect(classifyCommandControl('script', 'add', '')).toEqual({
       tabTargetable: true,
       controlCommand: false,
       networkControl: false,
+      diagnosticRead: false,
     })
     expect(classifyCommandControl('script', 'list', '')).toEqual({
       tabTargetable: false,
       controlCommand: false,
       networkControl: false,
+      diagnosticRead: false,
     })
 
     // 2) 自动快照：调用 router 的结果上下文真实执行一次 withAutoSnapshot，逐命令核对行为。

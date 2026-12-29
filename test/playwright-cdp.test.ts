@@ -454,6 +454,7 @@ describe('Playwright CDP debugger domain restoration', () => {
       { tabId: 7, method: 'Console.enable', params: {} },
       { tabId: 7, method: 'Network.enable', params: {} },
       { tabId: 7, method: 'Page.enable', params: {} },
+      { tabId: 7, method: 'Log.enable', params: {} },
     ])
     expect(commands.some((entry) => entry.method === 'Runtime.enable')).toBe(true)
     expect(refreshes).toBe(1)
@@ -609,6 +610,7 @@ describe('Playwright CDP debugger domain restoration', () => {
       { tabId: 7, method: 'Console.enable' },
       { tabId: 7, method: 'Network.enable' },
       { tabId: 7, method: 'Page.enable' },
+      { tabId: 7, method: 'Log.enable' },
     ])
     expect(responsePayloads(sent).at(-1)).toMatchObject({
       id: 'stop-ok',
@@ -712,6 +714,7 @@ describe('Playwright CDP debugger domain restoration', () => {
       { tabId: 7, method: 'Console.enable' },
       { tabId: 7, method: 'Network.enable' },
       { tabId: 7, method: 'Page.enable' },
+      { tabId: 7, method: 'Log.enable' },
     ])
     expect(calls).toContainEqual({ tabId: 7, method: 'Runtime.enable' })
     expect(refreshes).toBe(1)

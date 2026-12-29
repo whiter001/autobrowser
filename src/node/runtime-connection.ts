@@ -98,8 +98,10 @@ export function createExtensionConnection(
         return
       }
 
-      // 主动关掉半开连接；close 事件会走 detach 身份校验（对当前 socket 生效）。
-      // 直接 detach 兜底，避免部分环境 close 事件不可达时扩展仍被误认为在线。
+      // 先 detach 再 close：Bun 的 close() 会同步触发 server 的 close 回调，
+      // 先置空当前连接可让回调里的 detach(socket) 身份校验失败，避免把原因覆盖成 socket-closed；
+      // close 失败也不影响已经完成的 detach 清理
+      detach(socket, { reason: 'heartbeat-timeout' })
       try {
         if (typeof socket.close === 'function') {
           socket.close()
@@ -107,7 +109,6 @@ export function createExtensionConnection(
       } catch {
         // 连接可能已断开，忽略关闭失败
       }
-      detach(socket, { reason: 'heartbeat-timeout' })
     }, heartbeatTimeoutMs)
   }
 
@@ -129,27 +130,11 @@ export function createExtensionConnection(
     meta: ExtensionMetadata = {},
   ): void {
     const previousSocket = runtime.extensionSocket
-    if (previousSocket && previousSocket !== socket) {
+    const displacedSocket = previousSocket && previousSocket !== socket ? previousSocket : null
+    if (displacedSocket) {
+      // 在切换前记录：replaced 的 lastDisconnect 必须保留旧连接的扩展信息与 generation
       recordDisconnect('replaced')
       options.onConnectionLost('replaced')
-      // 扩展重连时旧 socket 还挂在运行时上：先通知旧连接被新实例顶替，再主动关闭，
-      // 否则旧侧会把断开误判成网络故障；detach 会做身份校验，不会误伤新连接
-      try {
-        const displacedPayload = JSON.stringify({
-          type: 'displaced',
-          reason: 'A new extension instance connected and took over this connection.',
-        })
-        if (typeof previousSocket.send === 'function') {
-          previousSocket.send(displacedPayload)
-        }
-      } catch {
-        // 旧连接可能已断开，忽略发送失败
-      }
-      try {
-        previousSocket.close()
-      } catch {
-        // 旧连接可能已断开，忽略关闭失败
-      }
     }
 
     runtime.extensionSocket = socket
@@ -166,6 +151,27 @@ export function createExtensionConnection(
     resolveConnectionWaiters(socket)
     scheduleHeartbeatTimeout(socket)
     options.onConnectionChanged()
+
+    if (displacedSocket) {
+      // 先切换当前连接再通知/关闭旧连接：Bun 的 close() 会同步触发 server 的 close 回调，
+      // 此时 detach(displacedSocket) 身份校验不通过，不会覆盖刚写入的新连接状态与 lastDisconnect
+      try {
+        const displacedPayload = JSON.stringify({
+          type: 'displaced',
+          reason: 'A new extension instance connected and took over this connection.',
+        })
+        if (typeof displacedSocket.send === 'function') {
+          displacedSocket.send(displacedPayload)
+        }
+      } catch {
+        // 旧连接可能已断开，忽略发送失败
+      }
+      try {
+        displacedSocket.close()
+      } catch {
+        // 旧连接可能已断开，忽略关闭失败
+      }
+    }
   }
 
   function detach(
@@ -237,7 +243,7 @@ export function createExtensionConnection(
   }
 
   function handleHeartbeat(sentAt: unknown): void {
-    // 心跳每 30s 一次，lastHeartbeatAt 是运行时状态无需持久化；只更新内存，避免每次都全量落盘
+    // 心跳每 15s 一次（EXTENSION_HEARTBEAT_INTERVAL_MS），lastHeartbeatAt 是运行时状态无需持久化；只更新内存，避免每次都全量落盘
     if (snapshot.extension) {
       snapshot.extension.lastHeartbeatAt = new Date().toISOString()
     }

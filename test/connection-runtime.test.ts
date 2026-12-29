@@ -311,10 +311,11 @@ describe('connection runtime', () => {
       socket.dispatchOpen()
       await flushMicrotasks()
 
-      expect(socket.attemptedSends).toBe(2)
+      expect(socket.attemptedSends).toBe(3)
 
       const messages = socket.sentPayloads.map((payload) => JSON.parse(payload)) as Array<{
         type: string
+        sentAt?: string | null
         tabs?: TabSummary[]
         activeTabId?: number | null
         targetTabId?: number | null
@@ -324,14 +325,16 @@ describe('connection runtime', () => {
         capabilities?: { playwrightRun?: number }
       }>
 
-      expect(messages).toHaveLength(2)
+      expect(messages).toHaveLength(3)
       expect(messages[0]).toEqual({
         type: 'extension.hello',
         extensionId: 'test-extension-id',
         version: '1.2.3',
         capabilities: { playwrightRun: 1 },
       })
-      expect(messages[1]).toEqual({
+      // open 后立刻发首帧心跳，不等 interval；状态推送随后异步发出
+      expect(messages[1]).toMatchObject({ type: 'heartbeat' })
+      expect(messages[2]).toEqual({
         type: 'state',
         tabs,
         activeTabId: 11,
@@ -340,12 +343,16 @@ describe('connection runtime', () => {
       })
 
       expect(state.connection.lastHeartbeatAt).toBeNull()
-      expect(state.connection.lastHeartbeatSentAt).toBeNull()
+      const initialSentAt = messages[1]?.sentAt
+      if (typeof initialSentAt !== 'string') {
+        throw new Error('missing initial heartbeat sentAt')
+      }
+      expect(state.connection.lastHeartbeatSentAt).toBe(initialSentAt)
 
       intervalCallbacks[0]?.()
-      expect(socket.sentPayloads).toHaveLength(3)
+      expect(socket.sentPayloads).toHaveLength(4)
 
-      const heartbeatMessage = JSON.parse(socket.sentPayloads[2]!) as {
+      const heartbeatMessage = JSON.parse(socket.sentPayloads[3]!) as {
         type?: string
         sentAt?: string
       }

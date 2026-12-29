@@ -15,6 +15,10 @@ export interface SemanticTargetMatch extends Record<string, unknown> {
   y?: number
   width?: number
   height?: number
+  /** text 策略最终只命中包住文本的容器（非 label/button 等具体控件）时为 true */
+  matchedContainer?: boolean
+  /** 与 matchedContainer 配套的简短提示，正常命中时不附带 */
+  warning?: string
 }
 
 export interface SemanticTargetResult extends Record<string, unknown> {

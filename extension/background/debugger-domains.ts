@@ -13,13 +13,16 @@ interface DebuggerDomainFailure {
  * 启用全部必需 CDP 域，全部请求 settle 后再汇总失败。
  *
  * 每个域各自 catch：第一个域失败时不能提前抛错，否则其余 enable 请求会在 detach 途中继续飞行。
+ *
+ * Log 域单独 best-effort：模块脚本 404/MIME/CORS 等浏览器级错误由 Log.entryAdded 上报，
+ * 但不支持 Log 的会话不能因此回滚整个 attach，失败忽略且不计入 failures。
  */
 export async function enableDebuggerDomains(
   tabId: number,
   send: (method: string, params?: Record<string, unknown>) => Promise<unknown>,
 ): Promise<void> {
-  const results = await Promise.all(
-    REQUIRED_DEBUGGER_DOMAINS.map(async (domain): Promise<DebuggerDomainFailure | null> => {
+  const results = await Promise.all([
+    ...REQUIRED_DEBUGGER_DOMAINS.map(async (domain): Promise<DebuggerDomainFailure | null> => {
       try {
         // 只有 Network 需要显式缓冲参数；其它域保持无 params 的原始调用形式
         if (domain === 'Network') {
@@ -35,7 +38,16 @@ export async function enableDebuggerDomains(
         }
       }
     }),
-  )
+    // 放在必需域之后求值，保持既有调用顺序；async IIFE 同时兜住 send 同步抛错与 promise 拒绝
+    (async (): Promise<DebuggerDomainFailure | null> => {
+      try {
+        await send('Log.enable')
+      } catch {
+        // 忽略：Log 仅补充浏览器级错误诊断，失败不影响 attach
+      }
+      return null
+    })(),
+  ])
   const failures = results.filter((entry): entry is DebuggerDomainFailure => entry !== null)
   if (failures.length === 0) return
   const failedDomains = failures.map((entry) => entry.domain)

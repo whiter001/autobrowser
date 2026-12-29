@@ -321,6 +321,21 @@ const MSYS_PATH_CONVERSION_HINT =
 const FILTER_SYNTAX_HINT =
   '--filter matches url, id, requestId, method, resourceType, statusText and errorText. Plain text is a case-insensitive literal substring; /pattern/flags is a JavaScript regex (for example /common-trade/i; add i for case-insensitive matching). Requests captured before the debugger attached or already evicted cannot be recovered; run network requests --all-epochs --all-tabs or inspect a HAR capture to verify.'
 
+function truncateHintText(value: string, max = 120): string {
+  return value.length > max ? `${value.slice(0, max)}...` : value
+}
+
+/** 失败请求示例：截断 URL + 失败原因（HTTP 状态或 errorText），供空态 suggestedAction 一行展示 */
+function summarizeFailedNetworkRequest(record: NetworkRequestRecord): string {
+  const url = truncateHintText(toTextValue(record.url))
+  const status =
+    typeof record.status === 'number' && record.status >= 400 ? `HTTP ${record.status}` : ''
+  const errorText = truncateHintText(toTextValue(record.errorText))
+  const reason = errorText && status ? `${status} ${errorText}` : errorText || status || 'failed'
+  const label = url || toTextValue(record.id) || toTextValue(record.ref) || 'unknown request'
+  return `${label} (${reason})`
+}
+
 /**
  * 根据过滤条件生成请求列表结果（分页、空态原因与范围提示）。
  */
@@ -365,13 +380,20 @@ export function buildNetworkRequestList(
     matchesNetworkRequestFilters(record, unscopedFilters, filterSpec),
   )
   const epochScoped = typeof filters.pageEpoch === 'number' || filters.currentEpochs !== undefined
-  const epochExcluded =
-    epochScoped &&
-    state.network.requests.some(
-      (record) =>
-        matchesNetworkRequestFilters(record, filtersWithoutEpoch, filterSpec) &&
-        !matchesNetworkRequestFilters(record, filters, filterSpec),
-    )
+  // 被 epoch 排除但仍满足其它过滤条件的记录：空态诊断与失败请求提示都基于它
+  const epochExcludedRecords = epochScoped
+    ? state.network.requests.filter(
+        (record) =>
+          matchesNetworkRequestFilters(record, filtersWithoutEpoch, filterSpec) &&
+          !matchesNetworkRequestFilters(record, filters, filterSpec),
+      )
+    : []
+  const epochExcluded = epochExcludedRecords.length > 0
+  const hiddenFailedRecords = epochExcludedRecords.filter(
+    (record) =>
+      Boolean(record.errorText) || (typeof record.status === 'number' && record.status >= 400),
+  )
+  const hiddenFailedCount = hiddenFailedRecords.length
   const emptyReason =
     items.length > 0
       ? null
@@ -395,6 +417,7 @@ export function buildNetworkRequestList(
     empty: items.length === 0,
     ...(emptyReason ? { emptyReason } : {}),
     ...(Object.keys(appliedFilters).length > 0 ? { appliedFilters } : {}),
+    ...(hiddenFailedCount > 0 ? { hiddenFailedCount } : {}),
     pagination,
   }
   // 保留文本、类型等过滤条件，只有确因 tab/epoch 范围而隐藏记录时才提示扩范围。
@@ -417,6 +440,13 @@ export function buildNetworkRequestList(
     } else {
       suggestedAction =
         'Matching requests exist outside the current tab scope. Run network requests --all-tabs --all-epochs to inspect them.'
+    }
+    if (hiddenFailedCount > 0) {
+      // 被 epoch 隐藏的失败请求往往就是空白页/模块脚本加载失败的根因，直接在提示里给出示例
+      const examples = hiddenFailedRecords.slice(-2).map(summarizeFailedNetworkRequest).join('; ')
+      suggestedAction +=
+        ` ${hiddenFailedCount} hidden request(s) failed: ${examples}.` +
+        ' Run network requests --all-epochs (or network requests --all-tabs --all-epochs) to inspect them.'
     }
   } else if (
     emptyReason !== 'FILTERED_OUT' &&

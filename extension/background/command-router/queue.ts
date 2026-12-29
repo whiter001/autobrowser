@@ -15,10 +15,24 @@ export interface CommandControlClassification {
   controlCommand: boolean
   /** network har 的 stop/status/recover：不占用 tab FIFO，也不绑定目标 tab */
   networkControl: boolean
+  /**
+   * 只读诊断命令（console/errors、network requests/request）：只读扩展内存缓冲与已捕获记录，
+   * 不碰页面 DOM/输入，因此不占用 tab FIFO，但仍需正常解析目标 tab 用于过滤。
+   */
+  diagnosticRead: boolean
 }
 
 /** network har 中不占用 tab FIFO / 不绑定目标 tab 的控制子命令（与 har 生命周期控制一致）。 */
 const NETWORK_HAR_CONTROL_SUBACTIONS: readonly string[] = ['stop', 'status', 'recover']
+
+/** network 中只读已捕获记录的 action（CLI 的 network requests / network request）。 */
+const NETWORK_DIAGNOSTIC_READ_ACTIONS: readonly string[] = ['requests', 'request']
+
+/** 只读诊断命令判定：只操作扩展内存环形缓冲/已捕获网络记录，不修改页面或路由。 */
+function isDiagnosticReadCommand(command: string, action: string): boolean {
+  if (command === 'console' || command === 'errors') return true
+  return command === 'network' && NETWORK_DIAGNOSTIC_READ_ACTIONS.includes(action)
+}
 
 /**
  * 控制面判定的单一出处：entry 的单命令路由与 batch 队列扫描共用同一纯函数，
@@ -37,6 +51,7 @@ export function classifyCommandControl(
       command === 'network' &&
       action === 'har' &&
       NETWORK_HAR_CONTROL_SUBACTIONS.includes(subaction),
+    diagnosticRead: isDiagnosticReadCommand(command, action),
   }
 }
 
@@ -44,7 +59,7 @@ export function classifyCommandControl(
  * 计算 batch 命令的队列 key：按步骤实际目标 tab 归组，而不是一律落到全局当前目标 tab。
  *
  * - 外层显式 tabId/handle 优先；显式却解析不出时走 default，不回退全局目标。
- * - 否则递归扫描步骤：只统计真正占用 tab FIFO 的步骤；控制面/network control/download 跳过；
+ * - 否则递归扫描步骤：只统计真正占用 tab FIFO 的步骤；控制面/network control/只读诊断/download 跳过；
  *   所有步骤落在同一目标 tab 才返回 tab:<id>，跨 tab、workspace 隐式目标、无法解析或嵌套过深
  *   都退回 default，避免 batch 借全局目标 tab 的错误队列与其他命令互相阻塞。
  * - 嵌套 batch 的 tabId/handle 不会传给其子步骤（执行时按原样 step.args 调用），扫描时只认
@@ -104,8 +119,14 @@ export function resolveBatchQueueKey(
       const stepAction = typeof stepArgs.action === 'string' ? stepArgs.action : ''
       const stepSubaction = typeof stepArgs.subaction === 'string' ? stepArgs.subaction : ''
       const stepControl = classifyCommandControl(cmd, stepAction, stepSubaction)
-      // 不占用 tab FIFO 的步骤不影响 batch 的队列归属
-      if (stepControl.controlCommand || stepControl.networkControl || cmd === 'download') continue
+      // 不占用 tab FIFO 的步骤（控制面/network control/只读诊断/download）不影响 batch 的队列归属
+      if (
+        stepControl.controlCommand ||
+        stepControl.networkControl ||
+        stepControl.diagnosticRead ||
+        cmd === 'download'
+      )
+        continue
 
       const stepExplicit = readTabInputArg(stepArgs, 'handle') || readTabInputArg(stepArgs, 'tabId')
       if (stepExplicit != null && String(stepExplicit).trim() !== '') {
@@ -138,6 +159,7 @@ export interface CommandQueuePlanInput {
   skipQueue: boolean | undefined
   controlCommand: boolean
   networkControl: boolean
+  diagnosticRead: boolean
   batchQueueKey: string | null
   tabId: TabInput
   resolveCommandQueueKey: (tabTarget: TabInput) => string
@@ -157,7 +179,8 @@ export interface CommandQueuePlan {
  * 杜绝同键重新入队造成的自死锁。
  */
 export function planCommandQueue(input: CommandQueuePlanInput): CommandQueuePlan {
-  const baseRunsInQueue = !input.skipQueue && !input.controlCommand && !input.networkControl
+  const baseRunsInQueue =
+    !input.skipQueue && !input.controlCommand && !input.networkControl && !input.diagnosticRead
   const queueKeyForRun =
     input.command === 'download'
       ? `download:${input.requestId || crypto.randomUUID()}`

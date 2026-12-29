@@ -315,13 +315,16 @@ describe('extension background connection', () => {
 
       socket.dispatch('open')
       await flushMicrotasks()
-      expect(socket.sentMessages).toHaveLength(2)
+      expect(socket.sentMessages).toHaveLength(3)
 
       const helloMessage = JSON.parse(socket.sentMessages[0]!) as {
         type?: string
         version?: string
       }
-      const stateMessage = JSON.parse(socket.sentMessages[1]!) as {
+      const heartbeatMessage = JSON.parse(socket.sentMessages[1]!) as {
+        type?: string
+      }
+      const stateMessage = JSON.parse(socket.sentMessages[2]!) as {
         type?: string
         activeTabId?: unknown
         pageEpochs?: Record<string, unknown>
@@ -329,6 +332,7 @@ describe('extension background connection', () => {
 
       expect(helloMessage.type).toBe('extension.hello')
       expect(helloMessage.version).toBe('1.2.3')
+      expect(heartbeatMessage.type).toBe('heartbeat')
       expect(stateMessage.type).toBe('state')
       expect(stateMessage.pageEpochs).toEqual({
         11: 4,

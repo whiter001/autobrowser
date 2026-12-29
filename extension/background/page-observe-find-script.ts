@@ -547,6 +547,31 @@ ${getPageRoleNameHelperSource()}
           ].includes(inferRole(node));
         };
 
+        const isActionableNode = (node) =>
+          Boolean(node) && matchesScopedNode(node, actionableSelector);
+        const isGenericContainerRole = (roleName) =>
+          ['generic', 'group', 'none', 'presentation'].includes(roleName);
+
+        // 防御性提示：最终命中的仍是包住文本的容器（非 label/button 等具体控件），
+        // accessible name 被 aria-label 等覆盖而不匹配查询、实际靠子树文本拼接命中时，
+        // 在 match 上标注可能点中容器中心而非具体控件；正常命中不附带这些字段。
+        const describeContainerMatchWarning = (node) => {
+          if (!node) return {};
+          const roleName = inferRole(node);
+          const containerLike =
+            isContainerAncestor(node) || isGenericContainerRole(roleName) || !isActionableNode(node);
+          if (!containerLike) return {};
+          if (matchesText(getAccessibleName(node), query)) return {};
+          if (!matchesText(readText(node), query)) return {};
+          const label = roleName || String(node.tagName || '').toLowerCase() || 'container';
+          return {
+            matchedContainer: true,
+            warning:
+              'Matched a container element (' + label + ') by its descendant text instead of a concrete control; ' +
+              'clicking its center may not activate the intended control. Use --exact, --within, or a more specific query.',
+          };
+        };
+
         // 原生 radio/checkbox 常被组件做成 opacity:0 或 0 尺寸（如 Element Plus 单选项），
         // 但 label 仍是真实点击目标，check/fill 也直接操作该 input；这里只放宽这类表单控件的
         // 视觉隐藏，display/visibility/hidden/aria-hidden 真正隐藏的节点仍然排除。
@@ -594,9 +619,10 @@ ${getPageRoleNameHelperSource()}
         }
 
         if (strategy === 'text') {
+          const interactiveMatches = [];
           for (const node of interactiveCandidates) {
             if (matchesText(getAccessibleName(node), query) || matchesText(readText(node), query)) {
-              matches.push({
+              interactiveMatches.push({
                 node,
                 exact:
                   isExactText(getAccessibleName(node), query) || isExactText(readText(node), query),
@@ -606,22 +632,63 @@ ${getPageRoleNameHelperSource()}
           // interactiveCandidates 含 [role] 容器，容器的可见文本包含子节点文本时会一并命中。
           // 只剔除 dialog/document/tablist 这类容器祖先；原生祖先和普通角色目标按现有
           // 候选排序/position 规则处理，不能被这里提前删掉。
-          // 单匹配时 dropMatchedAncestors 直接返回原数组；先复制再清空 matches，
+          // 单匹配时 dropMatchedAncestors 直接返回原数组，先复制再赋值，
           // 避免把 prunedMatches 一起清空，导致 aria-label 独有的匹配被误丢。
-          const prunedMatches = dropMatchedAncestors(matches.slice(), isContainerAncestor)
-          matches.length = 0
-          matches.push(...prunedMatches)
-          if (matches.length === 0) {
-            const broadMatches = [];
-            for (const node of getBroadTextCandidates()) {
-              if (matchesText(readText(node), query)) {
-                broadMatches.push({ node, exact: isExactText(readText(node), query) });
+          const prunedInteractive = dropMatchedAncestors(
+            interactiveMatches.slice(),
+            isContainerAncestor,
+          );
+          const interactiveNodes = prunedInteractive.map((candidate) => candidate.node);
+
+          // 真正承载文本的深层元素（如 Element Plus 的 label/span）往往不在 interactiveCandidates 里，
+          // 而包住它的 radiogroup/普通包装 div 会因 readText 拼接子节点文本先命中；因此 text 策略
+          // 同时收集 broad 文本匹配，按节点合并后再统一收敛，避免容器盖过具体控件。
+          const broadMatches = [];
+          for (const node of getBroadTextCandidates()) {
+            if (matchesText(readText(node), query)) {
+              broadMatches.push({ node, exact: isExactText(readText(node), query) });
+            }
+          }
+          // 同一段文本的祖先/后代（如 label 与内部 span）先收敛到最深层，再与 interactive 合并。
+          const broadDeep = dropMatchedAncestors(broadMatches);
+
+          const merged = prunedInteractive.slice();
+          const mergedNodes = new Set(merged.map((candidate) => candidate.node));
+          for (const candidate of broadDeep) {
+            if (mergedNodes.has(candidate.node)) {
+              continue;
+            }
+            const target = pickActionableNode(candidate.node) || candidate.node;
+            if (mergedNodes.has(target)) {
+              continue;
+            }
+            // 已被非容器交互目标覆盖（label 包可见 input、button 内 span、aria-label 命中的 button
+            // 包住文本 div）时跳过，避免同一控件被算成多个匹配而误报歧义；
+            // 包住它的 interactive 若是容器角色（radiogroup/dialog 等）则不跳过，交给最终容器剔除。
+            const coveredByInteractive = interactiveNodes.some((node) => {
+              if (node === candidate.node || node === target) return true;
+              if (isAncestorNode(node, candidate.node) || isAncestorNode(node, target)) {
+                return !isContainerAncestor(node);
               }
+              if (isAncestorNode(candidate.node, node) || isAncestorNode(target, node)) {
+                return true;
+              }
+              return false;
+            });
+            if (coveredByInteractive) {
+              continue;
             }
-            // 只收敛 text 兜底序列；后面的 requireUnique/first/last/nth 都作用于过滤结果
-            for (const candidate of dropMatchedAncestors(broadMatches)) {
-              matches.push(candidate);
-            }
+            mergedNodes.add(candidate.node);
+            merged.push(candidate);
+          }
+          // 合并后再剔除容器祖先与仅因子树文本命中的普通包装元素；原生可交互祖先
+          // （button 内包 role=menuitem）与嵌套目标（li[role=menuitem] 内包 a）可动作，不受影响，
+          // 仍由后续 dedupeByActionableNode / position 规则处理。
+          for (const candidate of dropMatchedAncestors(
+            merged,
+            (node) => isContainerAncestor(node) || !isActionableNode(node),
+          )) {
+            matches.push(candidate);
           }
         }
 
@@ -779,12 +846,17 @@ ${getPageRoleNameHelperSource()}
 
         // 大 DOM 的名称索引与匹配完成后，让渲染和 CDP 回执先于下一次命令得到调度。
         await yieldToBrowser();
+        const selectedDescriptor = toTargetDescriptor(selected);
+        const containerWarning =
+          strategy === 'text'
+            ? describeContainerMatchWarning(pickActionableNode(selected) || selected)
+            : {};
         return {
           found: true,
           pageEpoch,
           ...(withinSelectors.length > 0 ? { within: withinSelectors } : {}),
           ...shadowDiagnostics(),
-          match: toTargetDescriptor(selected),
+          match: { ...selectedDescriptor, ...containerWarning },
         };
       })()`
 }
