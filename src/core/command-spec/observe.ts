@@ -8,6 +8,7 @@ import {
   readNumberField,
   readOptionalNonNegativeIntegerField,
   readOptionalNonNegativeNumberField,
+  readOptionalPositiveIntegerField,
   readBooleanField,
   readStringArrayField,
   readWithinField,
@@ -175,6 +176,8 @@ export function validateObserveArgs(
           value: element,
         })
       }
+      // PDF 渲染页码可选；非 PDF 截图或 --full 下只忽略不报错
+      readOptionalPositiveIntegerField(normalizedArgs, 'pdfPage', command)
       return
     }
     case 'snapshot': {

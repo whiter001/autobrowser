@@ -466,7 +466,7 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     '在页面上下文中运行一小段 JavaScript，用于只读提取或状态检查。',
     'autobrowser eval [--stdin|--file <path>|--base64] [--timeout-ms <ms>] [--max-result-bytes <n>] [--arg <key=value> ...|--args-json <json-object>] [--offset <n>] [--limit <n>] [--output <path>] [--element <selector>] [--expr] <script>',
     [
-      '--expr <script>  以显式选项值传入脚本源码；仅适用于简单的单行表达式（且不含 $变量/反引号/复杂引号；含 $options 这类 $ 变量时内联会被 shell 展开，请改用 --stdin 或 --file）',
+      '--expr <script>  以显式选项值传入脚本源码；仅适用于简单的单行表达式（且不含 $变量/反引号/复杂引号；含 $options/$route 这类 $ 变量时内联会被 shell 展开，例如 bash 双引号内 "$route.path" 会被展开成 ".path" 报 SyntaxError，请改用 --stdin 或 --file）',
       '--element <selector>  把 CSS/@eN 目标作为 el 传给函数，例如 el => el.textContent；同时把 args 作为第二个参数传入',
       '--arg <key=value>  注入页面脚本的局部变量 args 的一个键，可重复；值为字符串，key 非空且不能包含点号，重复 key 报错',
       "--args-json '<json-object>'  用一个 JSON 对象整体注入 args；与 --arg 互斥，两者不能同时使用",
@@ -480,7 +480,7 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
       '--timeout-ms <ms>  页面执行的超时时间，单位毫秒（--timeout 可作为 --timeout-ms 的别名；两者同时使用或重复使用都会报错）；只限制页面域内执行，relay 命令级预算仍不低于默认 100000 毫秒。不要在 eval 里 await setTimeout 做等待（后台标签定时器会被节流、页面刷新会让 Promise 悬挂），改用独立的 wait time / wait 命令',
       '--max-result-bytes <n>  当 JSON 结果超过 n 个 UTF-8 字节时以 EVAL_RESULT_TOO_LARGE 失败；覆盖 concise 模式默认的 32768 字节上限，也覆盖 detailed 模式默认的 33554432 字节（32 MiB）硬预算（结果不会被截断）；嵌套超过 128 层或访问的值/键超过预检访问预算（最多 4000000 个，该预算不随 --max-result-bytes 放大，超大结果请改用 --offset/--limit 分页）时以 EVAL_RESULT_TOO_COMPLEX 失败',
       '--output <path>  把完整的 JSON 结果写入该文件（2 空格缩进，结尾带换行），标准输出只打印 { path, format: "json", bytes }；无论文件扩展名是什么都使用 JSON 格式，因此推荐 .json。相对路径基于当前目录解析，已存在的文件会被覆盖。除非显式指定 --response-format，否则隐含使用 detailed；--max-result-bytes 的优先级仍然更高。若脚本返回的字符串本身是 JSON 对象或数组（如 return JSON.stringify(...)），落盘时解包成对象/数组，stdout 摘要额外带 unwrappedJsonString:true；纯文本或标量字符串仍写成 JSON 字符串（JSON.parse 后得到原文），payload.ok===false 时不写文件；--output 摘要保留 result.meta（含 --file 时的 scriptFile，即使脚本返回字符串也会回显在摘要 meta 中）',
-      '源码包含 CSS 选择器、JSON、正则、模板字符串或多行内容时，请直接使用 --file 或 --stdin；不要一开始就依赖 shell 内联转义。内联含 $变量（如 $options）时同样优先用 --stdin/--file，避免 shell 先展开。确认编译期解析失败的错误 details 带 syntaxError:true/compileFailed:true，suggestedAction 会给 --stdin/--file 与 shell $ 展开提示（JSON.parse 失败与运行期主动抛错仍走各自提示）。',
+      '源码包含 CSS 选择器、JSON、正则、模板字符串或多行内容时，请直接使用 --file 或 --stdin；不要一开始就依赖 shell 内联转义。内联含 $变量（如 $options，或页面业务变量 $route/$store）时同样优先用 --stdin/--file，避免 shell 先展开：bash 双引号内 "$route.path" 会先被 shell 展开成 ".path" 而报 SyntaxError，含 $route/$store/反引号/引号的脚本用 autobrowser eval --stdin <<\'EOF\' ... EOF（单引号 EOF 防 shell 展开）或 --file 传入。确认编译期解析失败的错误 details 带 syntaxError:true/compileFailed:true，suggestedAction 会给 --stdin/--file 与 shell $ 展开提示（JSON.parse 失败与运行期主动抛错仍走各自提示）。',
       '一次性脚本走 --stdin；可复用脚本放进 .js 文件并通过 --file 传入；--base64 用于机器生成的载荷，不是手写源码的默认方式。',
       "PowerShell 示例（下面的两空格缩进只是 help 的排版；@' 与结束的 '@ 必须各自顶格）：",
       "  @'",
@@ -1015,7 +1015,7 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     'autobrowser set auto-snapshot [on|off]',
   ],
   'set.focus': [
-    '为隐藏的目标标签页模拟聚焦与可见性，但不激活它；测量完成后请用 off 关闭。',
+    '为隐藏的目标标签页模拟聚焦与可见性，但不激活它；set focus on 会让目标后台标签的 document.visibilityState 变为 "visible"、document.hidden 变为 false（不激活标签、不抢窗口焦点），适用于后台标签 CSS transition/Vue 离场动画冻结导致 DOM 滞后；测完用 set focus off 关闭。',
     'autobrowser set focus [on|off]',
   ],
   'set.headers': ['设置请求头。', 'autobrowser set headers <name:value,...>'],
@@ -1046,6 +1046,7 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     'autobrowser set permission <name> [--deny|--grant] [--query] [--reset] [--origin <origin>]',
     [
       '--grant  授予权限（默认行为），写入 allow；--allow 为同义别名；与 --deny 互斥',
+      'automaticDownloads 典型用途：页面连续程序化 a.click() 导出多个 Blob 文件时，Edge/Chrome 的多文件自动下载保护会静默拦截（后续文件不落盘也不出现在 downloads list）；对该 origin 用 --grant 写入 allow 即可放行，完成后用 --reset 恢复默认 ask。实测 Edge 下 ask 会拦截无用户手势的连续 Blob 下载，allow 则全部落盘',
       '--deny  拒绝权限，写入 block；与 --grant 互斥',
       '--reset  把该 origin 恢复为该内容类型默认值（geolocation/camera/microphone/notifications/clipboard/automaticDownloads 恢复 ask，popups/javascript/images/cookies 恢复 allow）；不调用 clear，因此不清除其它 origin 的规则；规则持久化在浏览器 profile 中，需要恢复时显式 --reset',
       '--query  对支持的映射权限走 contentSettings.get（支持任意 --origin 跨 origin 查询，返回 contentSetting 原始值与 state/setting）；未映射的标准 Web 权限名回退页面 navigator.permissions.query（要求 --origin 与当前 tab origin 一致，只返回 state/setting）；与 --deny/--reset 互斥',
@@ -1386,7 +1387,7 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     '列出已捕获的请求。',
     'autobrowser network requests [--filter <text>|--url-contains <text>] [--type <xhr,fetch>] [--method <POST>] [--status <2xx>] [--sort oldest|newest] [--limit <n>] [--cursor <token>] [--all-tabs] [--all-epochs] [--include-details]',
     [
-      '--filter <text>  匹配 url/id/requestId/method/resourceType/statusText/errorText：普通文本做不区分大小写的字面子串匹配；形如 /pattern/flags 且尾部是合法正则 flags 时按 JavaScript 正则匹配（g 会剥离，不写 i 时区分大小写，如 /queryUnit/i）；/api/items 这类多段路径按普通字面文本匹配；非法正则报 INVALID_COMMAND_ARGS。优先于 --include-pattern（后者不属于本命令）。指定过滤条件时结果带 appliedFilters 回显实际生效的条件，便于核对 filter 是否送达。Windows Git Bash 下以 / 开头的参数会被 MSYS 改写成 C:/Program Files/Git/...，此时前置 MSYS_NO_PATHCONV=1 运行',
+      '--filter <text>  匹配 url/id/requestId/method/resourceType/statusText/errorText：普通文本做不区分大小写的字面子串匹配；形如 /pattern/flags 且尾部是合法正则 flags 时按 JavaScript 正则匹配（g 会剥离，不写 i 时区分大小写，如 /queryUnit/i）；/api/items 这类多段路径按普通字面文本匹配；非法正则报 INVALID_COMMAND_ARGS。优先于 --include-pattern（后者不属于本命令）。指定过滤条件时结果带 appliedFilters 回显实际生效的条件，便于核对 filter 是否送达。Windows Git Bash 下以 / 开头的参数会被 MSYS 改写成 C:/Program Files/Git/...，CLI 会自动还原为 /... 过滤并在 warnings/filterRecovery 中回显原始值与还原值（appliedFilters.filter 为实际生效值）；也可前置 MSYS_NO_PATHCONV=1 避免改写',
       '--url-contains <text>  --filter 的别名：同样按 --filter 的规则匹配 url 等字段，两者不要同时使用（同时出现或重复使用都会报错）。',
       '--type <xhr,fetch>',
       '--method <POST>',
@@ -1465,12 +1466,13 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     'autobrowser screenshot [path] [--element <selector|@eN>] [--full] [--annotate] [--screenshot-dir <dir>] [--screenshot-format png|jpeg] [--screenshot-quality <n>]',
     [
       'path  以位置参数指定输出文件；请使用 screenshot ./shot.png，而不是 screenshot --path ./shot.png',
-      '--element <selector|@eN>  只截取该元素；元素会滚动到视口中心，懒加载图片会短暂等待解码。视口不会被调整大小或模拟；以位置参数传 @eN 引用同样可用，但不能与 --full 同时使用',
+      '--element <selector|@eN>  只截取该元素；元素会滚动到视口中心，懒加载图片会短暂等待解码。视口不会被调整大小或模拟；clip 只取元素与视口的可见交集，超大元素不会卡死，单次 CDP 截图 20s 超时返回结构化错误与 scrollIntoView 建议；以位置参数传 @eN 引用同样可用，但不能与 --full 同时使用',
       '--full',
       '--annotate',
       '--screenshot-dir <dir>',
       '--screenshot-format png|jpeg',
       '--screenshot-quality <n>',
+      'PDF 截图  顶层 PDF 页面或 --element 指向 PDF iframe 时自动用内置 pdf.js 渲染真实页面图片返回（pdfRendered:true、pdfRenderMode:direct）；普通视口截图含可见 PDF iframe 时会把渲染图合成覆盖灰块区域（pdfRenderMode:overlay）。batch 步骤 args.pdfPage 可指定页码（默认 1）；渲染失败回退普通截图并附 warnings',
     ],
   ],
   snapshot: [
@@ -1481,6 +1483,7 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
       '无显式 role 的常见下拉项 li.el-select-dropdown__item、div.ant-select-item-option 会按 role=option 采集，可配合 snapshot --target ".el-select-dropdown" --role option 使用',
       '--target 结果 elements 为空时给 emptyReason 与 warnings：TARGET_NOT_VISIBLE 表示匹配容器当前不可见（常处于淡入淡出过渡，建议用 wait 或稍后重试，不强行采集隐藏元素）；NO_MATCHING_ELEMENTS 表示容器可见但未采到匹配项，建议换更具体选择器、@eN ref 或 --role 收窄',
       '没有 --selector 选项：目标请写成位置参数，或使用 --target <css>。',
+      '后台标签  目标标签 document.hidden 时 snapshot/find 会先尝试把卡住的有限 CSS 过渡推到终点并补发 transitionend/animationend（不碰无限动画），避免 Vue 离场残留节点误命中；snapshot 非 changed 结果带 visibilityState、backgroundTab 与提示 warnings',
       '--role <button,link,...>  只返回 role 匹配的元素；@eN 引用在多次快照间保持稳定',
       '--changed  返回新增/变化的元素，包含 checked/disabled 状态与 removedRefs；首次运行或发生导航时返回 full:true。回复是纯差异（不含文本、按钮、标题、frame 或页面元数据）。',
       '--include-text  在 concise 快照中同时返回完整页面文本；被 --changed 忽略，后者始终是纯差异',

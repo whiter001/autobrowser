@@ -348,9 +348,24 @@ describe('network request empty diagnostics and fallback hints', () => {
       tabId: 1,
       pageEpoch: 2,
       filter: 'C:/Program Files/Git/api/policy',
-    }) as { emptyReason?: string; suggestedAction?: string }
-    expect(msysMangled.emptyReason).toBe('FILTERED_OUT')
-    expect(msysMangled.suggestedAction).toContain('MSYS_NO_PATHCONV=1')
+    }) as {
+      emptyReason?: string
+      suggestedAction?: string
+      appliedFilters?: Record<string, string>
+      filterRecovery?: { from: string; to: string; reason: string }
+      warnings?: string[]
+    }
+    // MSYS 改写的 filter 会被自动还原为 /api/policy 后参与过滤，不再因改写本身漏查；
+    // 这里旧 epoch 的匹配项仍被当前 epoch 隐藏，所以空态原因变为 EPOCH_FILTERED。
+    expect(msysMangled.appliedFilters).toEqual({ filter: '/api/policy' })
+    expect(msysMangled.filterRecovery).toEqual({
+      from: 'C:/Program Files/Git/api/policy',
+      to: '/api/policy',
+      reason: 'msys-path-conversion',
+    })
+    expect(msysMangled.warnings?.[0]).toContain('MSYS_NO_PATHCONV=1')
+    expect(msysMangled.emptyReason).toBe('EPOCH_FILTERED')
+    expect(msysMangled.suggestedAction).toContain('--all-epochs')
   })
 
   test('includes performance.getEntriesByType fallback guidance for NO_DATA and FILTERED_OUT', () => {
@@ -447,7 +462,7 @@ describe('network requests routed result meta integration', () => {
         command: 'network',
         action: 'requests',
         subaction: '',
-        args: { action: 'requests', filter: 'C:/Program Files/Git/api/policy' },
+        args: { action: 'requests', filter: 'C:/Program Files/Git/api/nope' },
         tabId: 1,
         queryTargetTabId: 1,
       }),
@@ -462,6 +477,13 @@ describe('network requests routed result meta integration', () => {
     ) as Record<string, unknown>
     expect(typeof finalResult.suggestedAction).toBe('string')
     expect(finalResult.suggestedAction as string).toContain('MSYS_NO_PATHCONV=1')
+    // 空态下也回显自动还原结果，便于确认本次实际按 /api/nope 过滤
+    expect(finalResult.filterRecovery).toEqual({
+      from: 'C:/Program Files/Git/api/nope',
+      to: '/api/nope',
+      reason: 'msys-path-conversion',
+    })
+    expect(finalResult.appliedFilters).toEqual({ filter: '/api/nope' })
     expect(finalResult.meta).not.toHaveProperty('suggestedAction')
     expect(finalResult).toHaveProperty('meta')
   })

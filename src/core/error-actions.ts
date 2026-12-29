@@ -290,6 +290,11 @@ export const ERROR_ACTIONS: Record<string, ErrorAction> = {
     action:
       "Check the selector and selected frame, or use 'wait <selector> --timeout-ms <ms>' if the element has not rendered yet.",
   },
+  SCREENSHOT_ELEMENT_OUT_OF_VIEW: {
+    retryable: false,
+    action:
+      "The target element has no visible intersection with the viewport after scrollIntoView (it may be offscreen, inside an offscreen scroll container or collapsed). Scroll it into view with scrollintoview or activate/scroll the tab, then retry screenshot; for tall containers capture the visible viewport with plain 'screenshot <path>' instead of a huge --element clip.",
+  },
   EVAL_RESULT_TOO_LARGE: {
     retryable: false,
     action:

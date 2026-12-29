@@ -10,6 +10,12 @@ import type { PageObserveDependencies } from './page-observe-context.js'
 import { truncateSnapshotToByteLimit } from './page-observe-helpers.js'
 import { buildSnapshotExpression } from './page-observe-snapshot-script.js'
 import {
+  BACKGROUND_TAB_TRANSITION_WARNING,
+  buildTransitionSettleExpression,
+  parseTransitionSettleResult,
+  type TransitionSettleResult,
+} from './page-transition-settle.js'
+import {
   getPageEpoch,
   resolveEffectiveFrameSelector,
   withFrameSelectorOptions,
@@ -70,6 +76,10 @@ const CONCISE_SNAPSHOT_FIELDS = [
   'targetMergedFromFallback',
   'emptyReason',
   'warnings',
+  // 后台标签可见性诊断：只在 settle 探测到对应值时出现，普通整页快照形状保持不变；
+  // changed 模式是纯 diff，不把它们加进 CHANGED_SNAPSHOT_FIELDS。
+  'visibilityState',
+  'backgroundTab',
 ] as const
 
 export interface SnapshotTabOptions {
@@ -257,6 +267,17 @@ export function createSnapshotFeature({
       maxElements,
       maxJsonBytes,
     })
+    // 后台不可见标签页会冻结 CSS 过渡：Vue <transition> 离场节点依赖 transitionend 才卸载，
+    // 观测前先把有限动画冲刷到终态，避免旧组件卡在 *-leave 状态被继续快照到。
+    // 预冲刷只是优化：失败/超时用 .catch 吞掉，绝不拖垮主快照流程；表达式内部只对不可见页面执行 finish()。
+    const settleOutcome = await evaluateInTabContext<TransitionSettleResult>(
+      tab.id,
+      buildTransitionSettleExpression(),
+      withFrameSelectorOptions(effectiveFrameSelector || 'top', { timeoutMs: 3000 }),
+    )
+      .then((result) => result.value)
+      .catch(() => null)
+    const settleInfo = parseTransitionSettleResult(settleOutcome)
     const { value } = await evaluateInTabContext(
       tab.id,
       expression,
@@ -271,6 +292,20 @@ export function createSnapshotFeature({
     // 增量缓存更新：只认本次收集集的签名；found 检查之后再写，失败不污染缓存
     if (value && typeof value === 'object') {
       const { signatures, documentId, ...result } = value as Record<string, unknown>
+      if (settleInfo) {
+        // 普通快照附带可见性；changed 模式是纯 diff，不加新顶层字段（CHANGED_SNAPSHOT_FIELDS 保持不动）。
+        if (!changedMode && settleInfo.visibilityState) {
+          result.visibilityState = settleInfo.visibilityState
+        }
+        if (!changedMode && settleInfo.hidden) {
+          result.backgroundTab = true
+        }
+        if (settleInfo.hidden) {
+          // warnings 原值可能是页面脚本写入的 string[]：合并数组而不是覆盖；原本不存在时才新建。
+          const existingWarnings: unknown[] = Array.isArray(result.warnings) ? result.warnings : []
+          result.warnings = [...existingWarnings, BACKGROUND_TAB_TRANSITION_WARNING]
+        }
+      }
       const delivered = truncateSnapshotToByteLimit(result, maxJsonBytes)
       if (Array.isArray(signatures)) {
         const refs = new Set(

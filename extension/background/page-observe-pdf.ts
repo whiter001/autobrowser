@@ -432,7 +432,7 @@ export async function collectPdfViewerText(
 }
 
 /** 注入脚本的目标：frameIds 与 documentIds 互斥，documentId 才能唯一定位 frame。 */
-type PdfInjectionTarget =
+export type PdfInjectionTarget =
   | { tabId: number; documentIds: string[]; frameIds?: undefined }
   | { tabId: number; frameIds: number[]; documentIds?: undefined }
 
@@ -513,7 +513,7 @@ export function createDefaultPdfBrowserApi(): PdfBrowserApi {
 }
 
 /** Chrome 内置 PDF 视图器的 frame：URL 形如 chrome-extension://<id>/index.html?file=... */
-function isPdfViewerFrame(url: string): boolean {
+export function isPdfViewerFrame(url: string): boolean {
   return /^chrome-extension:\/\/[^/]+\/index\.html\?file=/i.test(String(url || ''))
 }
 

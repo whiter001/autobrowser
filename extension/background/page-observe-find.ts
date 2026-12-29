@@ -2,6 +2,7 @@ import { FIND_MAX_WITHIN_LAYERS } from '../../src/core/commands/schema.js'
 import { createToolError } from '../../src/core/tool-error.js'
 import type { PageObserveDependencies } from './page-observe-context.js'
 import { buildSemanticFindExpression } from './page-observe-find-script.js'
+import { buildTransitionSettleExpression } from './page-transition-settle.js'
 import { getPageEpoch, withFrameSelectorOptions } from './targeting.js'
 import type { FrameSelector, TabInput } from './types.js'
 
@@ -174,6 +175,13 @@ export function createSemanticFindFeature({
       resolvedWithin,
       requireUnique: options.requireUnique === true && !options.position,
     })
+    // 后台不可见标签页会冻结离场动画：已关闭弹窗/旧路由节点残留在 DOM 里可能被 find 误命中，
+    // 与 snapshot 共用同一预冲刷（只对不可见页面生效）；失败/超时静默忽略，find 返回字段保持原样。
+    await evaluateInTabContext(
+      tab.id,
+      buildTransitionSettleExpression(),
+      withFrameSelectorOptions(frameSelector, { timeoutMs: 3000 }),
+    ).catch(() => null)
     const { value } = await evaluateInTabContext<SemanticTargetResult>(
       tab.id,
       expression,

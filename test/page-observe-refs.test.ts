@@ -6,6 +6,10 @@ import type { FindSemanticTargetOptions } from '../extension/background/page-obs
 import type { PageObserveDependencies } from '../extension/background/page-observe-context.js'
 import { stub, stubDebuggerCommand, stubTab } from './test-doubles.js'
 import { createObserveState } from './fixtures/page-observe-harness.js'
+import { buildTransitionSettleExpression } from '../extension/background/page-transition-settle.js'
+
+// snapshot/find 前会先求值一次后台过渡预冲刷表达式；这里只记录主表达式，预冲刷由专门测试覆盖。
+const transitionSettleExpression = buildTransitionSettleExpression()
 
 describe('page observe semantic find', () => {
   function createObserveForFind(evaluateValue: unknown, expressions: string[]) {
@@ -21,7 +25,7 @@ describe('page observe semantic find', () => {
         },
         evaluateInTabContext: stub<EvaluateInTabContext>(
           async (_tabId: unknown, expression: string) => {
-            expressions.push(expression)
+            if (expression !== transitionSettleExpression) expressions.push(expression)
             return {
               tab: { id: 1 },
               response: { result: {} },
@@ -257,7 +261,7 @@ describe('page observe stable ref allocation', () => {
         },
         evaluateInTabContext: stub<EvaluateInTabContext>(
           async (_tabId: unknown, expression: string) => {
-            expressions.push(expression)
+            if (expression !== transitionSettleExpression) expressions.push(expression)
             return {
               tab: { id: 1 },
               response: { result: {} },

@@ -240,7 +240,7 @@ export function matchesNetworkRequestFilters(
   filters: Record<string, unknown>,
   filterSpec?: NetworkFilterSpec | null,
 ): boolean {
-  const filterText = toTextValue(filters.filter || '').trim()
+  const filterText = recoverMsysPathConvertedFilter(filters.filter).value.trim()
   const typeFilter = [...parseTypeTokens(filters.type), ...parseTypeTokens(filters.resourceType)]
   const methodFilter = toTextValue(filters.method || '')
     .trim()
@@ -313,10 +313,43 @@ export function matchesNetworkRequestFilters(
 const PERFORMANCE_FALLBACK_HINT =
   "XHR/fetch requests issued before the debugger attached or evicted from the buffer cannot be recovered; run eval with performance.getEntriesByType('resource').map(e=>e.name) to confirm resource URLs already issued by the current document (URLs and timing only; no headers or response bodies)."
 
+/**
+ * 识别被 Git Bash/MSYS 在进程启动前改写成 Windows 安装路径的参数：
+ * 用户写 `--filter /listing/test` 时 MSYS 把开头的 `/` 当成根路径，改写成
+ * `C:/Program Files/Git/listing/test`（反斜杠分隔或 msys64/mingw64/cygwin64 根同样会出现）。
+ * 捕获组 1 是 MSYS 安装根（含末尾分隔符），组 2 是根之后被保留的原始路径。
+ */
 const MSYS_PATH_CONVERTED_FILTER_PATTERN =
-  /^[A-Za-z]:[\\/](?:Program Files(?: \(x86\))?[\\/]Git|msys64|mingw64|cygwin64)[\\/]/i
-const MSYS_PATH_CONVERSION_HINT =
-  'The filter value looks like a Git Bash/MSYS path-converted argument (a leading /path was rewritten to a C:/.../Git/... path before reaching CLI). Prefix the command with MSYS_NO_PATHCONV=1 (or MSYS2_ARG_CONV_EXCL="*") so leading-slash filters are passed verbatim.'
+  /^([A-Za-z]:[\\/](?:Program Files(?: \(x86\))?[\\/]Git|msys64|mingw64|cygwin64)[\\/])(.*)$/i
+
+/**
+ * 还原被 MSYS 改写的 --filter 值：去掉安装根前缀并重新补回开头的 `/`。
+ * 仅做前缀剥离，不 trim 内部字符；不匹配时原样返回且 recoveredFrom 为 null。
+ * 注意：`network requests --filter` 过滤的是请求 URL（HTTP 为 https://...），
+ * 正常过滤值不会是 `C:/Program Files/Git/...` 这类本地路径，因此自动还原安全且收益明确。
+ * 若用户原本写的是 `/pattern/i` 正则，MSYS 会改写成 `<root>/pattern/i`，还原后仍按正则语义解析。
+ */
+export function recoverMsysPathConvertedFilter(raw: unknown): {
+  value: string
+  recoveredFrom: string | null
+} {
+  const original = toTextValue(raw ?? '')
+  const match = MSYS_PATH_CONVERTED_FILTER_PATTERN.exec(original)
+  if (!match) {
+    return { value: original, recoveredFrom: null }
+  }
+  // MSYS 只会把开头的 `/` 改写成 `<root>/`，所以去掉根后重新拼一个 `/` 即还原原始参数。
+  const root = match[1] ?? ''
+  const tail = match[2] ?? ''
+  // 根是反斜杠分隔（C:\Program Files\Git\...）时，尾部反斜杠是 Windows 路径分隔符而非正则转义，
+  // 归一成 `/` 才能匹配请求 URL；根是正斜杠时保留尾部原样，避免破坏 /policy\/list/ 这类正则转义。
+  const normalizedTail = root.includes('\\') ? tail.replaceAll('\\', '/') : tail
+  return { value: `/${normalizedTail}`, recoveredFrom: original }
+}
+
+/** 发生 MSYS 自动还原时同时给出结构化字段与可读 warning，供 AI 核对本次实际生效值并知道下次可规避改写。 */
+const MSYS_FILTER_RECOVERY_WARNING = (from: string, to: string): string =>
+  `The filter value "${from}" looked like a Git Bash/MSYS path-converted argument (a leading /path was rewritten to a C:/.../Git/... path before reaching CLI); it was automatically restored to "${to}" and used for this query. To avoid the rewrite entirely, prefix the command with MSYS_NO_PATHCONV=1 (or MSYS2_ARG_CONV_EXCL="*").`
 
 const FILTER_SYNTAX_HINT =
   '--filter matches url, id, requestId, method, resourceType, statusText and errorText. Plain text is a case-insensitive literal substring; /pattern/flags is a JavaScript regex (for example /common-trade/i; add i for case-insensitive matching). Requests captured before the debugger attached or already evicted cannot be recovered; run network requests --all-epochs --all-tabs or inspect a HAR capture to verify.'
@@ -343,18 +376,23 @@ export function buildNetworkRequestList(
   state: ExtensionState,
   filters: Record<string, unknown> = {},
 ): Record<string, unknown> {
+  // 统一先还原被 Git Bash/MSYS 改写的 filter，后续过滤、范围诊断、appliedFilters 与分页游标
+  // 的 queryKey 都基于 effectiveFilters，保证第二页游标的 filter 指纹与实际生效值一致。
+  const filterRecovery = recoverMsysPathConvertedFilter(filters.filter)
+  const effectiveFilters: Record<string, unknown> =
+    filterRecovery.recoveredFrom !== null ? { ...filters, filter: filterRecovery.value } : filters
   // 正则只编译一次，后续逐条过滤与范围诊断复用同一规格，避免每条记录 new RegExp
-  const filterSpec = compileNetworkFilter(filters.filter)
+  const filterSpec = compileNetworkFilter(effectiveFilters.filter)
   const filtered = state.network.requests.filter((record) =>
-    matchesNetworkRequestFilters(record, filters, filterSpec),
+    matchesNetworkRequestFilters(record, effectiveFilters, filterSpec),
   )
   // newest 只在过滤之后反转，未排序时保持记录写入顺序（oldest）；不改动源数组
-  const requests = filters.sort === 'newest' ? [...filtered].reverse() : filtered
+  const requests = effectiveFilters.sort === 'newest' ? [...filtered].reverse() : filtered
   const summarized = requests.map((record) =>
-    summarizeNetworkRequest(record, filters.includeDetails === true),
+    summarizeNetworkRequest(record, effectiveFilters.includeDetails === true),
   )
   // 分页作用在过滤/摘要之后；越界 pageIdx 回退第一页并带 invalidPage 标记
-  const { pageIdx, pageSize, limit, cursor, ...queryKey } = filters
+  const { pageIdx, pageSize, limit, cursor, ...queryKey } = effectiveFilters
   const { items, pagination } = paginateList(
     summarized,
     pageIdx as number | undefined,
@@ -366,26 +404,27 @@ export function buildNetworkRequestList(
       getKey: (item) => String(item.ref || item.id),
     },
   )
-  const scopedTabId = typeof filters.tabId === 'number' ? filters.tabId : null
+  const scopedTabId = typeof effectiveFilters.tabId === 'number' ? effectiveFilters.tabId : null
   const hasTabHistory =
     scopedTabId !== null && state.network.requests.some((record) => record.tabId === scopedTabId)
-  const unscopedFilters = { ...filters }
+  const unscopedFilters = { ...effectiveFilters }
   delete unscopedFilters.tabId
   delete unscopedFilters.pageEpoch
   delete unscopedFilters.currentEpochs
-  const filtersWithoutEpoch = { ...filters }
+  const filtersWithoutEpoch = { ...effectiveFilters }
   delete filtersWithoutEpoch.pageEpoch
   delete filtersWithoutEpoch.currentEpochs
   const unscopedMatches = state.network.requests.filter((record) =>
     matchesNetworkRequestFilters(record, unscopedFilters, filterSpec),
   )
-  const epochScoped = typeof filters.pageEpoch === 'number' || filters.currentEpochs !== undefined
+  const epochScoped =
+    typeof effectiveFilters.pageEpoch === 'number' || effectiveFilters.currentEpochs !== undefined
   // 被 epoch 排除但仍满足其它过滤条件的记录：空态诊断与失败请求提示都基于它
   const epochExcludedRecords = epochScoped
     ? state.network.requests.filter(
         (record) =>
           matchesNetworkRequestFilters(record, filtersWithoutEpoch, filterSpec) &&
-          !matchesNetworkRequestFilters(record, filters, filterSpec),
+          !matchesNetworkRequestFilters(record, effectiveFilters, filterSpec),
       )
     : []
   const epochExcluded = epochExcludedRecords.length > 0
@@ -408,7 +447,7 @@ export function buildNetworkRequestList(
               : 'EPOCH_FILTERED'
   const appliedFilters: Record<string, string> = {}
   for (const key of ['filter', 'type', 'resourceType', 'method', 'status'] as const) {
-    const value = toTextValue(filters[key] ?? '')
+    const value = toTextValue(effectiveFilters[key] ?? '')
     if (value.trim()) appliedFilters[key] = value
   }
   const result: Record<string, unknown> = {
@@ -418,11 +457,23 @@ export function buildNetworkRequestList(
     ...(emptyReason ? { emptyReason } : {}),
     ...(Object.keys(appliedFilters).length > 0 ? { appliedFilters } : {}),
     ...(hiddenFailedCount > 0 ? { hiddenFailedCount } : {}),
+    ...(filterRecovery.recoveredFrom !== null
+      ? {
+          filterRecovery: {
+            from: filterRecovery.recoveredFrom,
+            to: filterRecovery.value,
+            reason: 'msys-path-conversion',
+          },
+          warnings: [
+            MSYS_FILTER_RECOVERY_WARNING(filterRecovery.recoveredFrom, filterRecovery.value),
+          ],
+        }
+      : {}),
     pagination,
   }
   // 保留文本、类型等过滤条件，只有确因 tab/epoch 范围而隐藏记录时才提示扩范围。
   const hasRequestsOutsideScope = unscopedMatches.some(
-    (record) => !matchesNetworkRequestFilters(record, filters, filterSpec),
+    (record) => !matchesNetworkRequestFilters(record, effectiveFilters, filterSpec),
   )
   let suggestedAction = ''
   if (emptyReason === 'NOT_ATTACHED') {
@@ -451,8 +502,8 @@ export function buildNetworkRequestList(
   } else if (
     emptyReason !== 'FILTERED_OUT' &&
     (requests.length === 0 || hasRequestsOutsideScope) &&
-    filters.allTabs !== true &&
-    filters.allEpochs !== true
+    effectiveFilters.allTabs !== true &&
+    effectiveFilters.allEpochs !== true
   ) {
     const crossTabScope = scopedTabId === null
     const scopeMessage =
@@ -470,11 +521,12 @@ export function buildNetworkRequestList(
   if (emptyReason === 'FILTERED_OUT') {
     // 调用方无法从 total:0 判断 filter 是否送达以及匹配语义，明确回显字面量与正则规则
     suggestedAction = FILTER_SYNTAX_HINT
-    if (
-      filterSpec !== null &&
-      MSYS_PATH_CONVERTED_FILTER_PATTERN.test(toTextValue(filters.filter ?? '').trim())
-    ) {
-      suggestedAction = `${MSYS_PATH_CONVERSION_HINT} ${suggestedAction}`
+    if (filterRecovery.recoveredFrom !== null) {
+      // 本次已按还原值过滤过，但仍空；说明已自动还原并给出下次规避 MSYS 改写的方式
+      suggestedAction =
+        `The filter value "${filterRecovery.recoveredFrom}" looked like a Git Bash/MSYS path-converted argument and was automatically restored to "${filterRecovery.value}" for this query, but no captured request matched it. ` +
+        `To avoid the rewrite entirely, prefix the command with MSYS_NO_PATHCONV=1 (or MSYS2_ARG_CONV_EXCL="*"). ` +
+        suggestedAction
     }
   }
   if (emptyReason === 'NO_DATA' || emptyReason === 'FILTERED_OUT') {

@@ -21,6 +21,10 @@ export function readScreenshotOptions(args: CommandArgs): ScreenshotCaptureOptio
   const element = readOptionalStringArg(args, 'element')
   const format = readOptionalStringArg(args, 'format')
   const quality = readOptionalNumberArg(args, 'quality')
+  const pdfPage = readOptionalNumberArg(args, 'pdfPage')
+  // pdfPage 只接受正整数；非法值由 command-spec 先拦截，这里再做一次防御性收窄
+  const normalizedPdfPage =
+    pdfPage !== undefined && Number.isInteger(pdfPage) && pdfPage > 0 ? pdfPage : undefined
   return {
     full: readBooleanArg(args, 'full', false),
     annotate: readBooleanArg(args, 'annotate', false),
@@ -28,5 +32,6 @@ export function readScreenshotOptions(args: CommandArgs): ScreenshotCaptureOptio
     ...(format !== undefined ? { format } : {}),
     // quality=0 是合法取值，不能用真值判断丢掉
     ...(quality !== undefined ? { quality } : {}),
+    ...(normalizedPdfPage !== undefined ? { pdfPage: normalizedPdfPage } : {}),
   }
 }

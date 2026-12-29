@@ -1,9 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import { createPageObserveDomain } from '../extension/background/page-observe.js'
+import { buildTransitionSettleExpression } from '../extension/background/page-transition-settle.js'
 import type { EvaluateInTabContext } from '../extension/background/types.js'
 import type { PageObserveDependencies } from '../extension/background/page-observe-context.js'
 import { stub, stubDebuggerCommand, stubTab } from './test-doubles.js'
 import { createObserveState, createObserveForScreenshot } from './fixtures/page-observe-harness.js'
+
+// snapshot 前会先求值一次后台过渡预冲刷表达式；这里只记录快照主表达式，预冲刷由专门测试覆盖。
+const transitionSettleExpression = buildTransitionSettleExpression()
 
 describe('page observe element screenshot', () => {
   test('scrolls, waits for frames and lazy images before measuring the element rect', async () => {
@@ -194,7 +198,7 @@ describe('page observe snapshot subtree', () => {
         },
         evaluateInTabContext: stub<EvaluateInTabContext>(
           async (_tabId: unknown, expression: string) => {
-            expressions.push(expression)
+            if (expression !== transitionSettleExpression) expressions.push(expression)
             return {
               tab: { id: 1 },
               response: { result: {} },
@@ -319,7 +323,7 @@ describe('page observe snapshot role filter & incremental', () => {
         },
         evaluateInTabContext: stub<EvaluateInTabContext>(
           async (_tabId: unknown, expression: string) => {
-            expressions.push(expression)
+            if (expression !== transitionSettleExpression) expressions.push(expression)
             return {
               tab: { id: 1 },
               response: { result: {} },
@@ -353,7 +357,7 @@ describe('page observe snapshot role filter & incremental', () => {
         },
         evaluateInTabContext: stub<EvaluateInTabContext>(
           async (_tabId: unknown, expression: string) => {
-            expressions.push(expression)
+            if (expression !== transitionSettleExpression) expressions.push(expression)
             return {
               tab: { id: 1 },
               response: { result: {} },
@@ -424,6 +428,9 @@ describe('page observe snapshot role filter & incremental', () => {
         },
         evaluateInTabContext: stub<EvaluateInTabContext>(
           async (_tabId: unknown, expression: string) => {
+            if (expression === transitionSettleExpression) {
+              return { tab: { id: 1 }, response: { result: {} }, value: null }
+            }
             expressions.push(expression)
             const value = mockValues[Math.min(callCount, mockValues.length - 1)]
             callCount += 1
@@ -475,7 +482,7 @@ describe('page observe snapshot role filter & incremental', () => {
         },
         evaluateInTabContext: stub<EvaluateInTabContext>(
           async (_tabId: unknown, expression: string) => {
-            expressions.push(expression)
+            if (expression !== transitionSettleExpression) expressions.push(expression)
             return {
               tab: { id: 1 },
               response: { result: {} },
@@ -529,7 +536,7 @@ describe('page observe snapshot role filter & incremental', () => {
         evaluateInTabContext: stub<EvaluateInTabContext>(
           async (_tabId: unknown, expression: string) => {
             evaluateCalls += 1
-            expressions.push(expression)
+            if (expression !== transitionSettleExpression) expressions.push(expression)
             return {
               tab: { id: 1 },
               response: { result: {} },
@@ -582,7 +589,7 @@ describe('page observe snapshot role filter & incremental', () => {
         },
         evaluateInTabContext: stub<EvaluateInTabContext>(
           async (_tabId: unknown, expression: string) => {
-            expressions.push(expression)
+            if (expression !== transitionSettleExpression) expressions.push(expression)
             return {
               tab: { id: 1 },
               response: { result: {} },
@@ -630,7 +637,7 @@ describe('page observe snapshot role filter & incremental', () => {
         },
         evaluateInTabContext: stub<EvaluateInTabContext>(
           async (_tabId: unknown, expression: string) => {
-            expressions.push(expression)
+            if (expression !== transitionSettleExpression) expressions.push(expression)
             return {
               tab: { id: 1 },
               response: { result: {} },

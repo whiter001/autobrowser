@@ -95,3 +95,13 @@ export const STALE_TEMP_FILE_MAX_AGE_MS = 5_000
 
 /** recipe 最大超时。 */
 export const RECIPE_MAX_TIMEOUT_MS = 1_800_000
+
+/** 单次 Page.captureScreenshot 的 CDP 硬超时，避免超大区域截图挂到 60s 再重试到 120s。 */
+export const SCREENSHOT_CDP_TIMEOUT_MS = 20_000
+/** PDF 截图回退中单次 PDF 下载 + 解析 + 渲染的总预算，超时后回退普通截图。 */
+export const PDF_SCREENSHOT_RENDER_TIMEOUT_MS = 15_000
+
+/** click 多文件自动下载拦截提示：历史滑动窗口、最近成功窗口与高密度导出相邻间隔上限。 */
+export const CLICK_DOWNLOAD_TRACKING_WINDOW_MS = 10 * 60_000
+export const CLICK_DOWNLOAD_RECENT_WINDOW_MS = 60_000
+export const CLICK_DOWNLOAD_BURST_GAP_MS = 30_000

@@ -4,6 +4,7 @@ import { createExtensionState } from '../extension/background/state.js'
 import type { PageInputDependencies } from '../extension/background/page-input-context.js'
 import type {
   EvaluateInTabContext,
+  NetworkRequestRecord,
   ResolveElementSelectorForTab,
   ResolveFrameTarget,
   SendDebuggerCommand,
@@ -21,6 +22,10 @@ describe('page input click CDP-first priority', () => {
     fileResponse?: boolean
     delayedFileResponse?: boolean
     browserDownload?: boolean
+    /** 每次 CDP 点击（mousePressed）后追加的网络请求记录，用于内联 PDF 等文件响应判定 */
+    clickRequests?: NetworkRequestRecord[]
+    /** 每次 CDP 点击（mousePressed）后新增的下载记录；索引按点击次数递增 */
+    downloadsByClick?: Array<Array<{ id: number; url: string; filename?: string; state?: string }>>
     observedEvents?: string[]
     cdpError?: Error
     /** 目标输入位于 .ant-select：DOM 回退脚本会识别它并回传展开态 */
@@ -43,6 +48,7 @@ describe('page input click CDP-first priority', () => {
     // 页面求值与 CDP 输入按发生顺序记录，用来断言"先聚焦、后按键"
     const trace: string[] = []
     let arrowDowns = 0
+    let clickCount = 0
     const initialUrl = 'https://example.com'
     const currentUrl = options.currentTabUrl ?? initialUrl
     const remainingValues = [...options.evaluateValues]
@@ -116,6 +122,33 @@ describe('page input click CDP-first priority', () => {
             }
           }
           if (options.cdpError && params?.type === 'mousePressed') throw options.cdpError
+          if (
+            options.clickRequests &&
+            method === 'Input.dispatchMouseEvent' &&
+            params?.type === 'mousePressed'
+          ) {
+            for (const request of options.clickRequests) state.network.requests.push(request)
+          }
+          if (
+            options.downloadsByClick &&
+            method === 'Input.dispatchMouseEvent' &&
+            params?.type === 'mousePressed'
+          ) {
+            for (const download of options.downloadsByClick[clickCount] ?? []) {
+              state.session.downloads.push({
+                id: download.id,
+                url: download.url,
+                filename: download.filename ?? `/tmp/${download.id}.bin`,
+                state: download.state ?? 'complete',
+                paused: false,
+                bytesReceived: 100,
+                totalBytes: 100,
+                danger: '',
+                startTime: new Date().toISOString(),
+              })
+            }
+            clickCount += 1
+          }
           if (options.fileResponse && method === 'Input.dispatchMouseEvent') {
             state.network.requests.push({
               tabId: 1,
@@ -496,12 +529,23 @@ describe('page input click CDP-first priority', () => {
       ],
     })
 
-    await expect(pageInput.clickSelector(1, '#btn', null, 1000)).resolves.toMatchObject({
+    const result = (await pageInput.clickSelector(1, '#btn', null, 1000)) as Record<string, unknown>
+    expect(result).toMatchObject({
       downloadExpected: true,
       downloadState: 'unknown',
       downloadUrl: 'https://example.com/dl/book',
       suggestedAction: expect.stringContaining('does not prove'),
     })
+    expect(result.suggestedAction).toEqual(
+      expect.stringContaining(
+        "autobrowser set permission automaticDownloads --grant --origin 'https://example.com'",
+      ),
+    )
+    expect(result.suggestedAction).toEqual(
+      expect.stringContaining(
+        "autobrowser set permission automaticDownloads --reset --origin 'https://example.com'",
+      ),
+    )
     // 真实计时器要等满 2.5s 下载观察窗：环境/负载依赖型慢用例，显式给 30s 预算。
   }, 30_000)
 
@@ -546,6 +590,164 @@ describe('page input click CDP-first priority', () => {
       downloadPath: '/tmp/book.epub',
     })
   })
+
+  test('does not treat an inline PDF Document preview as a download', async () => {
+    const { pageInput } = createClickHarness({
+      evaluateValues: [{ x: 10, y: 20, width: 100, height: 50 }],
+      clickRequests: [
+        {
+          tabId: 1,
+          resourceType: 'Document',
+          responseMimeType: 'application/pdf',
+          status: 200,
+          responseHeaders: { 'Content-Disposition': 'inline; filename="preview.pdf"' },
+          url: 'https://example.com/previewFileById?fileId=1',
+        },
+      ],
+    })
+
+    const result = (await pageInput.clickSelector(1, '#btn', null, 1000)) as Record<string, unknown>
+    expect(result).toEqual({ found: true, selector: '#btn' })
+    expect(result).not.toHaveProperty('downloadDetected')
+    // 无下载证据但出现新的 Document 请求会等满 2.5s 观察窗，显式给 30s 预算。
+  }, 30_000)
+
+  test('reports a PDF Document response with attachment disposition as a file response', async () => {
+    const { pageInput } = createClickHarness({
+      evaluateValues: [{ x: 10, y: 20, width: 100, height: 50 }],
+      clickRequests: [
+        {
+          tabId: 1,
+          resourceType: 'Document',
+          responseMimeType: 'application/pdf',
+          status: 200,
+          responseHeaders: { 'Content-Disposition': 'attachment; filename="report.pdf"' },
+          url: 'https://example.com/report.pdf',
+        },
+      ],
+    })
+
+    await expect(pageInput.clickSelector(1, '#btn', null, 1000)).resolves.toMatchObject({
+      downloadDetected: true,
+      downloadState: 'unknown',
+      downloadUrl: 'https://example.com/report.pdf',
+    })
+  })
+
+  test('reports an aborted PDF Document response as a file response', async () => {
+    const { pageInput } = createClickHarness({
+      evaluateValues: [{ x: 10, y: 20, width: 100, height: 50 }],
+      clickRequests: [
+        {
+          tabId: 1,
+          resourceType: 'Document',
+          responseMimeType: 'application/pdf',
+          status: 200,
+          errorText: 'net::ERR_ABORTED',
+          url: 'https://example.com/report.pdf',
+        },
+      ],
+    })
+
+    await expect(pageInput.clickSelector(1, '#btn', null, 1000)).resolves.toMatchObject({
+      downloadDetected: true,
+      downloadState: 'unknown',
+      downloadUrl: 'https://example.com/report.pdf',
+    })
+  })
+
+  test('keeps an application/octet-stream Document 200 without attachment as a file response', async () => {
+    const { pageInput } = createClickHarness({
+      evaluateValues: [{ x: 10, y: 20, width: 100, height: 50 }],
+      clickRequests: [
+        {
+          tabId: 1,
+          resourceType: 'Document',
+          responseMimeType: 'application/octet-stream',
+          status: 200,
+          url: 'https://example.com/download.bin',
+        },
+      ],
+    })
+
+    await expect(pageInput.clickSelector(1, '#btn', null, 1000)).resolves.toMatchObject({
+      downloadDetected: true,
+      downloadState: 'unknown',
+      downloadUrl: 'https://example.com/download.bin',
+    })
+  })
+
+  test('flags a click with no new download after rapid Blob exports as possibly blocked', async () => {
+    const { pageInput } = createClickHarness({
+      evaluateValues: [
+        { x: 10, y: 20, width: 100, height: 50 },
+        { x: 10, y: 20, width: 100, height: 50 },
+        { x: 10, y: 20, width: 100, height: 50 },
+      ],
+      downloadsByClick: [
+        [{ id: 11, url: 'blob:https://example.com/export-1' }],
+        [{ id: 12, url: 'blob:https://example.com/export-2' }],
+        [],
+      ],
+    })
+
+    const first = (await pageInput.clickSelector(1, '#btn', null, 1000)) as Record<string, unknown>
+    expect(first).toMatchObject({ downloadDetected: true, browserDownloadId: 11 })
+    expect(first).not.toHaveProperty('downloadBlockedPossible')
+
+    const second = (await pageInput.clickSelector(1, '#btn', null, 1000)) as Record<string, unknown>
+    expect(second).toMatchObject({ downloadDetected: true, browserDownloadId: 12 })
+    expect(second).not.toHaveProperty('downloadBlockedPossible')
+
+    const third = (await pageInput.clickSelector(1, '#btn', null, 1000)) as Record<string, unknown>
+    expect(third).toMatchObject({
+      found: true,
+      selector: '#btn',
+      downloadBlockedPossible: true,
+    })
+    expect(third).not.toHaveProperty('downloadDetected')
+    expect(third.suggestedAction).toEqual(
+      expect.stringContaining(
+        "autobrowser set permission automaticDownloads --grant --origin 'https://example.com'",
+      ),
+    )
+    expect(third.suggestedAction).toEqual(
+      expect.stringContaining(
+        "autobrowser set permission automaticDownloads --reset --origin 'https://example.com'",
+      ),
+    )
+  }, 30_000)
+
+  test('flags a no-download click after a single earlier Blob export as possibly blocked', async () => {
+    const { pageInput } = createClickHarness({
+      evaluateValues: [
+        { x: 10, y: 20, width: 100, height: 50 },
+        { x: 10, y: 20, width: 100, height: 50 },
+      ],
+      downloadsByClick: [[{ id: 21, url: 'blob:https://example.com/export-1' }], []],
+    })
+
+    const first = (await pageInput.clickSelector(1, '#btn', null, 1000)) as Record<string, unknown>
+    expect(first).toMatchObject({ downloadDetected: true, browserDownloadId: 21 })
+
+    const second = (await pageInput.clickSelector(1, '#btn', null, 1000)) as Record<string, unknown>
+    expect(second).toMatchObject({
+      found: true,
+      selector: '#btn',
+      downloadBlockedPossible: true,
+    })
+    expect(second).not.toHaveProperty('downloadDetected')
+    expect(second.suggestedAction).toEqual(
+      expect.stringContaining(
+        "autobrowser set permission automaticDownloads --grant --origin 'https://example.com'",
+      ),
+    )
+    expect(second.suggestedAction).toEqual(
+      expect.stringContaining(
+        "autobrowser set permission automaticDownloads --reset --origin 'https://example.com'",
+      ),
+    )
+  }, 30_000)
 
   test('runs the navigation wait after a CDP mouse click', async () => {
     const { pageInput, evaluateCalls } = createClickHarness({

@@ -9,7 +9,11 @@ import type {
 import { stub, stubDebuggerCommand, stubTab } from './test-doubles.js'
 import { parseSnapshotArgs } from '../src/cli/parse.js'
 import { validateCommandArgs } from '../src/core/command-spec.js'
+import { buildTransitionSettleExpression } from '../extension/background/page-transition-settle.js'
 import { cliErrorPayload, runCli } from './command-line-test-utils.js'
+
+// snapshot 前会先求值一次后台过渡预冲刷表达式；这里只记录快照主表达式，预冲刷由专门测试覆盖。
+const transitionSettleExpression = buildTransitionSettleExpression()
 
 type SnapshotResult = {
   elements: Array<Record<string, unknown>>
@@ -49,7 +53,7 @@ function createRecordingObserve(value: unknown = { pageEpoch: 1, elements: [], s
       },
       evaluateInTabContext: stub<EvaluateInTabContext>(
         async (_tabId: unknown, expression: string) => {
-          expressions.push(expression)
+          if (expression !== transitionSettleExpression) expressions.push(expression)
           return { tab: stubTab(1), response: { result: {} }, value }
         },
       ),

@@ -19,6 +19,8 @@ export interface ScreenshotCaptureOptions {
   element?: string
   format?: string
   quality?: number
+  /** PDF 截图要渲染的页码（1-based）；非 PDF 页面会被忽略 */
+  pdfPage?: number
 }
 
 export interface DialogState {

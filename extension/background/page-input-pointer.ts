@@ -1,5 +1,6 @@
 import { resolveAgentFrameSelector } from '../../src/core/agent-handles.js'
 import { isRecord } from '../../src/core/record.js'
+import { toTextValue } from '../../src/core/text.js'
 import { CLICK_DEFAULT_TIMEOUT_MS } from '../../src/core/timeouts.js'
 import {
   assertFreshFrameRef,
@@ -17,6 +18,12 @@ import { MONACO_INPUT_HELPER_SOURCE } from './page-input-monaco.js'
 import { isDeadlineExceeded } from './operation-context.js'
 import type { createNavigationCommands } from './page-input-navigation.js'
 import { detectNewTabAfterClick } from './page-input-new-tab.js'
+import {
+  buildDownloadBlockedSuggestion,
+  buildDownloadExpectedAutoDownloadHint,
+  createClickDownloadTracker,
+  originFromUrl,
+} from './click-download-tracker.js'
 import {
   CLICK_DELIVERY_RELEASE_SETTLE_MS,
   CLICK_DELIVERY_SETTLE_MS,
@@ -228,6 +235,16 @@ function createDomFallbackBlockedError(
   })
 }
 
+// 浏览器能在标签页/iframe 里直接内联渲染的响应类型：没有 Content-Disposition: attachment、
+// 也没有 net::ERR_ABORTED（导航交给下载管理器）时，Document 200 只是页面内预览而不是下载。
+// 只列明确可内联预览的 MIME；application/octet-stream、Office、epub/zip 等二进制仍按文件响应保留。
+const INLINE_PREVIEW_MIME_PATTERN =
+  /^(?:application\/(?:pdf|json|xml|javascript)|text\/(?:plain|xml|css|javascript)|(?:image|audio|video)\/[a-z0-9.+-]+)$/
+
+function isInlinePreviewMime(mime: string): boolean {
+  return INLINE_PREVIEW_MIME_PATTERN.test(mime)
+}
+
 function clickDownloadEvidence(
   state: ExtensionState,
   tabId: number,
@@ -245,17 +262,23 @@ function clickDownloadEvidence(
       if (previousRequests.has(request) || request.tabId !== tabId) return false
       const headers = Object.entries(request.responseHeaders || {}).map(([key, value]) => [
         key.toLowerCase(),
-        String(value),
+        toTextValue(value),
       ])
-      const disposition = headers.find(([key]) => key === 'content-disposition')?.[1] || ''
-      const mime = String(request.responseMimeType || '').toLowerCase()
+      // 有些记录只带 request.disposition，与 responseHeaders 的 content-disposition 等价处理
+      const disposition =
+        headers.find(([key]) => key === 'content-disposition')?.[1] ||
+        toTextValue(request.disposition)
+      const mime = toTextValue(request.responseMimeType).split(';')[0]?.trim().toLowerCase() ?? ''
       const attachment = /attachment/i.test(disposition)
+      const aborted = request.errorText === 'net::ERR_ABORTED'
+      // 内联 PDF（如 iframe 预览 previewFileById）以 Document 200 返回且无 attachment：
+      // 它只是被页面渲染的文档，不是下载；只有 attachment / ERR_ABORTED 才证明文件响应。
       const downloadedDocument =
         request.resourceType === 'Document' &&
         Boolean(mime) &&
         !mime.includes('text/html') &&
         !mime.includes('application/xhtml') &&
-        (request.errorText === 'net::ERR_ABORTED' || request.status === 200)
+        (aborted || (request.status === 200 && !isInlinePreviewMime(mime)))
       return attachment || downloadedDocument
     })
   if (!browserDownload && !fileResponse) return null
@@ -291,6 +314,8 @@ export function createPointerCommands(
     sleep,
   } = pageContext
   const mousePositions = new Map<number, { x: number; y: number }>()
+  // 下载观测 tracker 随命令域实例存在（不挂全局单例），避免不同实例/测试之间串扰
+  const clickDownloadTracker = createClickDownloadTracker()
 
   // 坐标测量会滚动父页/iframe/目标元素，属于副作用，取消后不能再发
   async function getElementBox(
@@ -1124,13 +1149,15 @@ export function createPointerCommands(
         downloadEvidence = clickDownloadEvidence(state, tab.id, previousDownloads, previousRequests)
       }
     }
+    const origin = originFromUrl(beforeUrl)
     if (!downloadEvidence && downloadHint) {
       downloadEvidence = {
         downloadExpected: true,
         downloadState: 'unknown',
         ...(downloadUrl ? { downloadUrl } : {}),
         suggestedAction:
-          "The clicked link is expected to start a download, but its browser state is unknown. Use 'downloads list' or save it explicitly with 'download <url> <output-path>'; this click does not prove the file was saved.",
+          "The clicked link is expected to start a download, but its browser state is unknown. Use 'downloads list' or save it explicitly with 'download <url> <output-path>'; this click does not prove the file was saved." +
+          buildDownloadExpectedAutoDownloadHint(origin),
       }
     }
 
@@ -1148,6 +1175,41 @@ export function createPointerCommands(
       typeof newTabId === 'number'
         ? { newTabId, newTabHandle: getOrCreateTabHandle(state, newTabId) }
         : {}
+    // 记录本次点击的下载观测并判定是否疑似被多文件自动下载保护静默拦截：
+    // 只有该 tab 近期确实成功过 >=2 次 Blob 下载且本次安静无下载时才触发，普通页面点击不会满屏提示。
+    const newBrowserDownloads = state.session.downloads.filter(
+      (item) => !previousDownloads.has(item.id),
+    )
+    const evidenceDownloadUrl =
+      typeof downloadEvidence?.downloadUrl === 'string' ? downloadEvidence.downloadUrl : undefined
+    const blobDownloadUrl = [evidenceDownloadUrl, downloadUrl].find(
+      (value) => typeof value === 'string' && value.startsWith('blob:'),
+    )
+    const downloadAssessment = clickDownloadTracker.observeClick({
+      tabId: tab.id,
+      origin,
+      navigated,
+      newTabOpened: typeof newTabId === 'number',
+      newDownloads: newBrowserDownloads,
+      ...(blobDownloadUrl ? { downloadUrl: blobDownloadUrl } : {}),
+      ...(typeof downloadEvidence?.browserDownloadId === 'number'
+        ? { browserDownloadId: downloadEvidence.browserDownloadId }
+        : {}),
+    })
+    if (downloadAssessment.blockedPossible) {
+      const blockedSuggestion = buildDownloadBlockedSuggestion(origin)
+      const existingSuggestion =
+        typeof downloadEvidence?.suggestedAction === 'string'
+          ? downloadEvidence.suggestedAction
+          : ''
+      downloadEvidence = {
+        ...downloadEvidence,
+        downloadBlockedPossible: true,
+        suggestedAction: existingSuggestion
+          ? `${existingSuggestion} ${blockedSuggestion}`
+          : blockedSuggestion,
+      }
+    }
     if (navigated) {
       const settle = await navigation.waitForPageSettled(tab.id, {
         timeoutMs,
