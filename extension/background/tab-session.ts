@@ -1,6 +1,7 @@
 import { clearRemovedTabId } from '../../src/core/tab-selection.js'
 import { toForeignExtensionFrameError } from './debugger-attach-error.js'
 import {
+  bumpNetworkEpoch,
   clearRemovedPageEpoch,
   clearRemovedTabHandle,
   clearSelectedFrame,
@@ -189,9 +190,12 @@ export function createTabSessionRegistry({
     pendingReconciles.set(tabId, task)
   }
 
-  function invalidatePage(tabId: number): void {
+  function invalidatePage(tabId: number, crossDocument = true): void {
     invalidatePageRefs(state, tabId)
     clearFrameContext(tabId)
+    // 只有主框架跨文档导航/刷新才推进 networkEpoch：SPA 路由切换仍让 pageEpoch/元素引用失效，
+    // 但不把刚抓到的请求藏到旧代次
+    if (crossDocument) bumpNetworkEpoch(state, tabId)
   }
 
   function dispose(tabId: number): void {

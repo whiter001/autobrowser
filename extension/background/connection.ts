@@ -44,7 +44,7 @@ interface ConnectionRuntimeDependencies {
   clearTabRuntimeState: (tabId: number) => void
   detachDebugger: (tabId: number) => Promise<void>
   handleDebuggerDetach: (tabId: number) => void
-  handlePageNavigation: (tabId: number) => void
+  handlePageNavigation: (tabId: number, crossDocument: boolean) => void
   getDialogStatus: () => Record<string, unknown>
 }
 

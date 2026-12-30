@@ -165,6 +165,40 @@ export function clearSelectedFrame(state: ExtensionState, tabId: number): void {
   state.targeting.selectedFrames.delete(tabId)
 }
 
+/** 读取网络代次表；旧测试手工构造的 targeting 没有该字段时按需补上 */
+function getNetworkEpochs(state: ExtensionState): Map<number, number> {
+  const current = state.targeting.networkEpochs
+  if (current instanceof Map) return current
+  const created = new Map<number, number>()
+  state.targeting.networkEpochs = created
+  return created
+}
+
+/**
+ * 取网络请求代次（跨文档页面加载代次），没有则初始化为 1。
+ * 与 pageEpoch 不同：SPA 的 pushState/hash 跳转（Page.navigatedWithinDocument）不推进网络代次，
+ * 只有主框架跨文档导航/刷新才推进，避免基座重定向或前端路由切换把刚抓到的 XHR/fetch 立刻藏到旧代次。
+ */
+export function getNetworkEpoch(state: ExtensionState, tabId: number): number {
+  const epochs = getNetworkEpochs(state)
+  const currentEpoch = epochs.get(tabId)
+  if (typeof currentEpoch === 'number' && currentEpoch > 0) {
+    return currentEpoch
+  }
+
+  epochs.set(tabId, 1)
+  return 1
+}
+
+/**
+ * 主框架跨文档导航/刷新后推进网络代次，让上一文档的请求默认隐藏；SPA 路由切换不调用。
+ */
+export function bumpNetworkEpoch(state: ExtensionState, tabId: number): number {
+  const nextEpoch = getNetworkEpoch(state, tabId) + 1
+  getNetworkEpochs(state).set(tabId, nextEpoch)
+  return nextEpoch
+}
+
 /**
  * 取页面代次，没有则初始化为 1。代次是判定 @eN/@fN 引用是否过期的依据。
  */
@@ -198,6 +232,9 @@ export function invalidatePageRefs(state: ExtensionState, tabId: number): number
  */
 export function clearRemovedPageEpoch(state: ExtensionState, tabId: number): void {
   state.targeting.pageEpochs.delete(tabId)
+  // 网络代次同样按 tabId 记录，dispose 后不删会在 tabId 复用时留下脏代次
+  state.targeting.networkEpochs?.delete(tabId)
+  state.targeting.networkLoaderIds?.delete(tabId)
   // dispose 只走这里回收 per-tab 状态，来源记录必须一起删，避免 tabId 复用后命中旧文档。
   clearElementRefFrames(state, tabId)
 }

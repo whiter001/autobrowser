@@ -36,7 +36,10 @@ function installDebuggerChromeStub() {
   }
 }
 
-function setupBridgeForState(state: ExtensionState) {
+function setupBridgeForState(
+  state: ExtensionState,
+  onPageNavigation?: (tabId: number, crossDocument: boolean) => void,
+) {
   const chromeStub = installDebuggerChromeStub()
   createDebuggerEventBridge({
     state,
@@ -45,11 +48,60 @@ function setupBridgeForState(state: ExtensionState) {
       handleEvent: async () => {},
     }),
     sendDebuggerCommand: stubDebuggerCommand({}),
-    handlePageNavigation: () => {},
+    handlePageNavigation: onPageNavigation ?? (() => {}),
     handleDebuggerDetach: () => {},
   }).setupDebuggerEventListeners()
   return chromeStub
 }
+
+describe('navigation event classification', () => {
+  test('only main-frame Page.frameNavigated is reported as a cross-document navigation', () => {
+    const state = createExtensionState(57978)
+    const calls: Array<{ tabId: number; crossDocument: boolean }> = []
+    const chromeStub = setupBridgeForState(state, (tabId, crossDocument) =>
+      calls.push({ tabId, crossDocument }),
+    )
+    try {
+      chromeStub.emit({ tabId: 3 }, 'Page.frameNavigated', { frame: { id: 'main-frame' } })
+      chromeStub.emit({ tabId: 3 }, 'Page.frameNavigated', {
+        frame: { id: 'child-frame', parentId: 'main-frame' },
+      })
+      chromeStub.emit({ tabId: 3 }, 'Page.navigatedWithinDocument', { frameId: 'main-frame' })
+
+      // 子 frame 导航不触发；主框架跨文档为 true；SPA 路由跳转为 false
+      expect(calls).toEqual([
+        { tabId: 3, crossDocument: true },
+        { tabId: 3, crossDocument: false },
+      ])
+    } finally {
+      chromeStub.restore()
+    }
+  })
+
+  test('does not treat the initial Page.enable frameNavigated replay as a cross-document load', () => {
+    const state = createExtensionState(57978)
+    const calls: boolean[] = []
+    const chromeStub = setupBridgeForState(state, (_tabId, crossDocument) =>
+      calls.push(crossDocument),
+    )
+    try {
+      chromeStub.emit({ tabId: 3 }, 'Page.frameNavigated', {
+        frame: { id: 'main-frame', loaderId: 'loader-1' },
+      })
+      chromeStub.emit({ tabId: 3 }, 'Page.frameNavigated', {
+        frame: { id: 'main-frame', loaderId: 'loader-1' },
+      })
+      chromeStub.emit({ tabId: 3 }, 'Page.frameNavigated', {
+        frame: { id: 'main-frame', loaderId: 'loader-2' },
+      })
+      chromeStub.emit({ tabId: 3 }, 'Page.navigatedWithinDocument', { frameId: 'main-frame' })
+
+      expect(calls).toEqual([false, false, true, false])
+    } finally {
+      chromeStub.restore()
+    }
+  })
+})
 
 describe('Log.entryAdded browser-level diagnostics', () => {
   test('records a module 404 log error in pageErrors and returns it from errors list', async () => {

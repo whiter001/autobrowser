@@ -1,4 +1,4 @@
-import { getPageEpoch } from './targeting.js'
+import { getNetworkEpoch } from './targeting.js'
 import { createCodedError } from './errors.js'
 import {
   readObjectArg,
@@ -89,13 +89,20 @@ export function createNetworkCommandHandler({ state, network }: NetworkCommandDe
       const result = network.listRequests({
         ...args,
         ...(args.allTabs === true || targetTabId === null ? {} : { tabId: targetTabId }),
+        // 默认按跨文档 networkEpoch 过滤；调用方显式传 pageEpoch/networkEpoch 时尊重调用方
         ...(args.allEpochs === true
           ? {}
-          : args.allTabs === true
-            ? { currentEpochs: Object.fromEntries(state.targeting.pageEpochs) }
-            : targetTabId === null
-              ? {}
-              : { pageEpoch: getPageEpoch(state, targetTabId) }),
+          : args.pageEpoch !== undefined || args.networkEpoch !== undefined
+            ? {}
+            : args.allTabs === true
+              ? {
+                  currentNetworkEpochs: Object.fromEntries(
+                    state.targeting.networkEpochs ?? new Map<number, number>(),
+                  ),
+                }
+              : targetTabId === null
+                ? {}
+                : { networkEpoch: getNetworkEpoch(state, targetTabId) }),
       }) as Record<string, unknown>
       // 无目标时列表是跨 tab 聚合的；scope 明示过滤范围，避免调用方把回落到别的 tab 的
       // targetFallback 提示误当成"这些请求都来自该 tab"。

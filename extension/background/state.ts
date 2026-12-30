@@ -37,6 +37,8 @@ export function createExtensionState(defaultRelayPort: number): ExtensionState {
       tabHandles: new Map<number, string>(),
       tabIdsByHandle: new Map<string, number>(),
       pageEpochs: new Map<number, number>(),
+      networkEpochs: new Map<number, number>(),
+      networkLoaderIds: new Map<number, string>(),
       elementRefFrames: new Map<string, string | null>(),
       recentlyCreatedTabs: [],
     },

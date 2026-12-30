@@ -1,4 +1,5 @@
 import type { ExtensionState, NetworkRequestRecord } from './types.js'
+import { getNetworkEpoch } from './targeting.js'
 import { paginateList } from './pagination.js'
 import { createCodedError } from './errors.js'
 import { toTextValue } from '../../src/core/text.js'
@@ -61,8 +62,17 @@ export function upsertNetworkRequest(
   }
 
   const existing: NetworkRequestRecord = state.network.requestMap.get(key) || { id: key }
+  // 请求代次以首次写入为准：长请求跨路由收尾时后到的 CDP 事件不能把它的 networkEpoch 跳到新代次。
+  // 新记录优先用调用方显式传入值，否则按当前 tab 的跨文档代次定档，无 tabId 时为 null。
+  const resolvedNetworkEpoch =
+    (typeof existing.networkEpoch === 'number' ? existing.networkEpoch : null) ??
+    (typeof record.networkEpoch === 'number'
+      ? record.networkEpoch
+      : typeof record.tabId === 'number'
+        ? getNetworkEpoch(state, record.tabId)
+        : null)
   // 保持单次请求对象身份，异步 body 只写回该对象，不按可复用的 CDP id 覆盖新请求。
-  const merged = Object.assign(existing, record)
+  const merged = Object.assign(existing, record, { networkEpoch: resolvedNetworkEpoch })
   if (!merged.ref) {
     state.network.nextRequestRef = (state.network.nextRequestRef ?? 0) + 1
     merged.ref = `r${state.network.nextRequestRef}`
@@ -163,6 +173,7 @@ export function summarizeNetworkRequest(
     requestId: record.requestId,
     tabId: record.tabId,
     pageEpoch: record.pageEpoch ?? null,
+    networkEpoch: record.networkEpoch ?? null,
     url: record.url,
     method: record.method,
     resourceType: record.resourceType,
@@ -261,6 +272,12 @@ export function matchesNetworkRequestFilters(
   const statusMatches = parseNetworkStatusFilter(toTextValue(filters.status || ''))
   if (typeof filters.tabId === 'number' && record.tabId !== filters.tabId) return false
   if (typeof filters.pageEpoch === 'number' && record.pageEpoch !== filters.pageEpoch) return false
+  // networkEpoch 过滤按跨文档代次判定；兼容缺少 networkEpoch 的旧记录时回退 pageEpoch
+  if (
+    typeof filters.networkEpoch === 'number' &&
+    (record.networkEpoch ?? record.pageEpoch) !== filters.networkEpoch
+  )
+    return false
   if (
     filters.currentEpochs &&
     typeof filters.currentEpochs === 'object' &&
@@ -268,6 +285,20 @@ export function matchesNetworkRequestFilters(
   ) {
     const currentEpoch = (filters.currentEpochs as Record<number, number>)[record.tabId]
     if (typeof currentEpoch === 'number' && record.pageEpoch !== currentEpoch) return false
+  }
+  if (
+    filters.currentNetworkEpochs &&
+    typeof filters.currentNetworkEpochs === 'object' &&
+    typeof record.tabId === 'number'
+  ) {
+    const currentNetworkEpoch = (filters.currentNetworkEpochs as Record<number, number>)[
+      record.tabId
+    ]
+    if (
+      typeof currentNetworkEpoch === 'number' &&
+      (record.networkEpoch ?? record.pageEpoch) !== currentNetworkEpoch
+    )
+      return false
   }
 
   let resolvedFilterSpec: NetworkFilterSpec | null
@@ -423,15 +454,22 @@ export function buildNetworkRequestList(
   const unscopedFilters = { ...effectiveFilters }
   delete unscopedFilters.tabId
   delete unscopedFilters.pageEpoch
+  delete unscopedFilters.networkEpoch
   delete unscopedFilters.currentEpochs
+  delete unscopedFilters.currentNetworkEpochs
   const filtersWithoutEpoch = { ...effectiveFilters }
   delete filtersWithoutEpoch.pageEpoch
+  delete filtersWithoutEpoch.networkEpoch
   delete filtersWithoutEpoch.currentEpochs
+  delete filtersWithoutEpoch.currentNetworkEpochs
   const unscopedMatches = state.network.requests.filter((record) =>
     matchesNetworkRequestFilters(record, unscopedFilters, filterSpec),
   )
   const epochScoped =
-    typeof effectiveFilters.pageEpoch === 'number' || effectiveFilters.currentEpochs !== undefined
+    typeof effectiveFilters.pageEpoch === 'number' ||
+    typeof effectiveFilters.networkEpoch === 'number' ||
+    effectiveFilters.currentEpochs !== undefined ||
+    effectiveFilters.currentNetworkEpochs !== undefined
   // 被 epoch 排除但仍满足其它过滤条件的记录：空态诊断与失败请求提示都基于它
   const epochExcludedRecords = epochScoped
     ? state.network.requests.filter(

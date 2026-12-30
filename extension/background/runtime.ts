@@ -542,7 +542,8 @@ export function createBackgroundRuntime({ state }: { state: ExtensionState }) {
         },
         detachDebugger: async (tabId) => await tabSessions().detachDebugger(tabId),
         handleDebuggerDetach: (tabId) => tabSessions().handleDetach(tabId),
-        handlePageNavigation: (tabId) => tabSessions().invalidatePage(tabId),
+        handlePageNavigation: (tabId, crossDocument) =>
+          tabSessions().invalidatePage(tabId, crossDocument),
         getDialogStatus: () => session().getDialogStatus(),
       }),
   )

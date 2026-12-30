@@ -24,7 +24,7 @@ export interface DebuggerEventBridgeDependencies {
   /** 未构造桥接说明没有 Playwright run，debugger 事件无需转交。 */
   playwrightCdp?: Lazy<ReturnType<typeof createPlaywrightCdpBridge>> | undefined
   sendDebuggerCommand: SendDebuggerCommand
-  handlePageNavigation: (tabId: number) => void
+  handlePageNavigation: (tabId: number, crossDocument: boolean) => void
   handleDebuggerDetach: (tabId: number) => void
 }
 
@@ -135,15 +135,33 @@ export function createDebuggerEventBridge({
     chrome.debugger.onEvent.addListener((source, method, params) => {
       if (tracing?.isInitialized()) tracing().handleEvent(source, method, params)
       const navigationParams = params as {
-        frame?: { parentId?: string | null }
+        frame?: { parentId?: string | null; loaderId?: string }
       }
 
+      const tabId = source?.tabId
+      const isMainFrameCommit =
+        method === 'Page.frameNavigated' && !navigationParams.frame?.parentId
       if (
-        typeof source?.tabId === 'number' &&
-        ((method === 'Page.frameNavigated' && !navigationParams.frame?.parentId) ||
-          method === 'Page.navigatedWithinDocument')
+        typeof tabId === 'number' &&
+        (isMainFrameCommit || method === 'Page.navigatedWithinDocument')
       ) {
-        handlePageNavigation(source.tabId)
+        // Page.enable 后会补发当前文档的 frameNavigated：首次见到 loaderId 只建基线，避免把刚 attach 抓到的请求切进新代次
+        let networkCrossDocument = false
+        if (isMainFrameCommit) {
+          const loaderId = navigationParams.frame?.loaderId
+          if (typeof loaderId === 'string' && loaderId) {
+            const loaderIds =
+              state.targeting.networkLoaderIds ??
+              (state.targeting.networkLoaderIds = new Map<number, string>())
+            const previousLoaderId = loaderIds.get(tabId)
+            loaderIds.set(tabId, loaderId)
+            networkCrossDocument = previousLoaderId !== undefined && previousLoaderId !== loaderId
+          } else {
+            networkCrossDocument = true
+          }
+        }
+        // 只有主框架跨文档导航才推进 networkEpoch；navigatedWithinDocument 仍会让 pageEpoch 与元素引用失效
+        handlePageNavigation(tabId, networkCrossDocument)
       }
 
       if (method === 'Runtime.consoleAPICalled') {

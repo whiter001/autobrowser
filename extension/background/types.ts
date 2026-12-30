@@ -73,6 +73,8 @@ export interface NetworkRequestRecord {
   requestId?: string
   tabId?: number | null
   pageEpoch?: number | null
+  /** 跨文档页面加载代次：SPA 路由切换不推进，仅主框架跨文档导航/刷新推进 */
+  networkEpoch?: number | null
   url?: string
   method?: string
   resourceType?: string
@@ -202,6 +204,13 @@ interface TargetingState {
   tabHandles: Map<number, string>
   tabIdsByHandle: Map<string, number>
   pageEpochs: Map<number, number>
+  /**
+   * 跨文档页面加载代次：SPA 路由（Page.navigatedWithinDocument）不推进，只有主框架跨文档导航/刷新推进。
+   * 测试里手工构造的 targeting 可能没有该字段，helper 会懒初始化。
+   */
+  networkEpochs?: Map<number, number>
+  /** 主框架最近一次已见的 loaderId：区分 Page.enable 补发的初始 frameNavigated 与真实跨文档加载 */
+  networkLoaderIds?: Map<number, string>
   /**
    * 有界的元素引用来源 frame：key 为 `${tabId}|@eN#pM`，值为 null（主框架）或子 frame selector。
    * 用于在 selectedFrames 已切换到别的文档后，仍把同号 ref 路由回它实际被观察到的文档。

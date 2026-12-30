@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createExtensionState } from '../extension/background/state.js'
 import { createTabSessionRegistry } from '../extension/background/tab-session.js'
+import { getNetworkEpoch, getPageEpoch } from '../extension/background/targeting.js'
 
 function createHarness() {
   const state = createExtensionState(57978)
@@ -58,11 +59,29 @@ describe('tab session lifecycle', () => {
     expect(h.clearedFrames).toEqual([7])
   })
 
+  test('navigatedWithinDocument invalidates element refs but keeps networkEpoch', () => {
+    const h = createHarness()
+    const initialPageEpoch = getPageEpoch(h.state, 7)
+    const initialNetworkEpoch = getNetworkEpoch(h.state, 7)
+
+    h.registry.invalidatePage(7, false)
+
+    expect(getPageEpoch(h.state, 7)).toBe(initialPageEpoch + 1)
+    expect(getNetworkEpoch(h.state, 7)).toBe(initialNetworkEpoch)
+    expect(h.clearedFrames).toEqual([7])
+
+    // 跨文档导航（默认 crossDocument=true）才同时推进 networkEpoch
+    h.registry.invalidatePage(7, true)
+    expect(getPageEpoch(h.state, 7)).toBe(initialPageEpoch + 2)
+    expect(getNetworkEpoch(h.state, 7)).toBe(initialNetworkEpoch + 1)
+  })
+
   test('dispose clears all per-tab runtime state', () => {
     const h = createHarness()
     h.state.targeting.targetTabId = 7
     h.state.targeting.selectedFrames.set(7, '#child')
     h.state.targeting.pageEpochs.set(7, 3)
+    h.state.targeting.networkEpochs?.set(7, 3)
     h.state.session.dialogs.set(7, {
       open: true,
       type: 'confirm',
@@ -81,6 +100,7 @@ describe('tab session lifecycle', () => {
     expect(h.state.targeting.targetTabId).toBeNull()
     expect(h.state.targeting.selectedFrames.has(7)).toBe(false)
     expect(h.state.targeting.pageEpochs.has(7)).toBe(false)
+    expect(h.state.targeting.networkEpochs?.has(7)).toBe(false)
     expect(h.state.targeting.tabHandles.has(7)).toBe(false)
     expect(h.state.targeting.tabIdsByHandle.has('t7')).toBe(false)
     expect(h.state.session.dialogs.has(7)).toBe(false)
