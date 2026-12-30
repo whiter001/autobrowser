@@ -52,6 +52,7 @@ class MockNode {
   labels: MockNode[] | null = null
   rect: Rect = { left: 0, top: 0, width: 40, height: 20 }
   style: MockStyle = { display: 'block', visibility: 'visible', opacity: '1' }
+  shadowRoot: unknown = null
 
   constructor(tagName: string) {
     this.tagName = tagName.toUpperCase()
@@ -370,6 +371,28 @@ describe('find default candidate preference (executed page script)', () => {
     expect(none.match).toMatchObject({ x: 20 })
   })
 
+  test('prefers an unobstructed shadow DOM button whose top hit is retargeted to its host', async () => {
+    const first = mockButton('确定', { left: 200, top: 0, width: 40, height: 20 })
+    const host = new MockNode('DIV')
+    host.id = 'micro-host'
+    host.rect = { left: 0, top: 0, width: 60, height: 40 }
+    const shadowButton = mockButton('确定', { left: 10, top: 10, width: 40, height: 20 })
+    // document.querySelectorAll 不含 shadow 子树，find 的深度遍历通过 host.shadowRoot 找到 shadowButton
+    host.shadowRoot = {
+      elementFromPoint: () => shadowButton,
+      querySelectorAll: (selector: string) =>
+        selector === '*' ? [shadowButton] : [shadowButton].filter((n) => n.matches(selector)),
+    }
+    const h = createFindHarness([host, first])
+    shadowButton.ownerDocument = h.document
+    host.ownerDocument = h.document
+    h.document.hitTest = (x) => (x < 100 ? host : first)
+
+    const result = await h.find({ strategy: 'role', role: 'button', name: '确定' })
+    expect(result.found).toBe(true)
+    expect(result.match).toMatchObject({ tag: 'button', x: 30, y: 20 })
+  })
+
   test('treats elementFromPoint null and off-viewport centers as not clickable', async () => {
     const { h, first, second } = twoBranches()
     // first 在视口内但 elementFromPoint 返回 null；second 在视口外
@@ -462,6 +485,7 @@ class ClickElement {
   parentNode: ClickElement | null = null
   ownerDocument: ClickDocument
   style = { display: 'block', visibility: 'visible', opacity: '1' }
+  shadowRoot: unknown = null
   rect: Rect
   /** 若设置，首次 getBoundingClientRect 返回它（模拟首次测量不可见、随后可见） */
   firstRect: Rect | null = null
@@ -705,6 +729,52 @@ describe('clickSelector DOM fallback precheck', () => {
       ),
     })
     expect(h.target.clicks).toBe(0)
+  })
+
+  test('reports the inner shadow overlay rather than the host in DOM fallback precheck', async () => {
+    const h = createClickHarness({ mode: 'none' })
+    const innerMask = new ClickElement(h.document, 'DIV', {
+      left: 10,
+      top: 20,
+      width: 100,
+      height: 50,
+    })
+    innerMask.id = 'inner-mask'
+    const host = new ClickElement(h.document, 'DIV', {
+      left: 10,
+      top: 20,
+      width: 100,
+      height: 50,
+    })
+    host.id = 'micro-host'
+    host.shadowRoot = { elementFromPoint: () => innerMask }
+    h.document.hitTest = () => host
+
+    await expect(h.click()).rejects.toMatchObject({
+      code: 'CLICK_NOT_DELIVERED',
+      details: {
+        delivery: {
+          reason: 'obstructed',
+          blocker: { tag: 'div', id: 'inner-mask' },
+        },
+      },
+    })
+    expect(h.target.clicks).toBe(0)
+  })
+
+  test('allows DOM fallback when deep hit inside shadow root reaches the target', async () => {
+    const h = createClickHarness({ mode: 'none' })
+    const host = new ClickElement(h.document, 'DIV', {
+      left: 10,
+      top: 20,
+      width: 100,
+      height: 50,
+    })
+    host.shadowRoot = { elementFromPoint: () => h.target }
+    h.document.hitTest = () => host
+
+    await expect(h.click()).resolves.toMatchObject({ found: true, domFallback: true })
+    expect(h.target.clicks).toBe(1)
   })
 
   test('treats elementFromPoint null as unreachable and skips node.click()', async () => {

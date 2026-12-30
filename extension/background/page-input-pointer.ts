@@ -86,7 +86,7 @@ const ANT_SELECT_PROBE_SOURCE = `
 `
 
 // DOM 回退前的可点性检查：目标必须仍是元素、未被禁用、样式可见，且矩形内的采样点
-// 在视口内并被 document.elementFromPoint 命中目标自身或后代。被遮罩/弹层挡住、离屏或
+// 在视口内并被深度 elementFromPoint（逐层进入 open shadow root）命中目标自身或后代。被遮罩/弹层挡住、离屏或
 // 零尺寸时不再执行 node.click() 冒充成功，而是回传 blocked 让上层抛结构化错误。
 // 这段源码会被插值进页面模板字符串执行，必须自包含：只引用函数入参、局部变量与页面
 // 全局（document/window），不能引用模块作用域变量；缺少 elementFromPoint /
@@ -104,6 +104,21 @@ const DOM_CLICK_PRECHECK_SOURCE = `
       ? value.textContent.replace(/\\s+/g, ' ').trim().slice(0, 80)
       : '';
     return { tag, id: value.id || null, className: className || null, text: text || null };
+  }
+
+  function deepShadowHit(doc, x, y) {
+    let hit = null;
+    try { hit = doc.elementFromPoint(x, y); } catch (error) { return null; }
+    // doc.elementFromPoint 对 shadow 内部目标会 retarget 成 host，必须借 shadowRoot.elementFromPoint 下探
+    for (let depth = 0; hit && depth < 25; depth += 1) {
+      const shadow = hit.shadowRoot;
+      if (!shadow || typeof shadow.elementFromPoint !== 'function') break;
+      let next = null;
+      try { next = shadow.elementFromPoint(x, y); } catch (error) { break; }
+      if (!next || next === hit) break;
+      hit = next;
+    }
+    return hit;
   }
 
   function clickHitReachesTarget(start, target) {
@@ -186,7 +201,7 @@ const DOM_CLICK_PRECHECK_SOURCE = `
       for (const y of sampleYs) {
         if (!inViewport(x, y)) continue;
         sawInViewport = true;
-        const hit = doc.elementFromPoint(x, y);
+        const hit = deepShadowHit(doc, x, y);
         if (!hit) continue;
         sawHit = true;
         if (hit === node || clickHitReachesTarget(hit, node)) return null;

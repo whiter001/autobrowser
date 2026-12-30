@@ -425,7 +425,16 @@ ${getPageRoleNameHelperSource()}
           if (viewportWidth > 0 && viewportHeight > 0) {
             if (x < 0 || y < 0 || x > viewportWidth || y > viewportHeight) return false;
           }
-          const hit = document.elementFromPoint(x, y);
+          // document.elementFromPoint 对 shadow 内部候选会返回 host，需逐层进入 shadowRoot 取真实命中
+          let hit = document.elementFromPoint(x, y);
+          for (let depth = 0; hit && depth < 25; depth += 1) {
+            const shadow = hit.shadowRoot;
+            if (!shadow || typeof shadow.elementFromPoint !== 'function') break;
+            let next = null;
+            try { next = shadow.elementFromPoint(x, y); } catch (error) { break; }
+            if (!next || next === hit) break;
+            hit = next;
+          }
           if (!hit) return false;
           const target = pickActionableNode(node) || node;
           return hit === target || isAncestorNode(target, hit);
