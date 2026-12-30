@@ -9,7 +9,10 @@ import {
 } from '../../src/core/network-filter.js'
 
 /** 全局请求列表的绝对上限，与 HAR 配置无关，防止长时间运行时内存无界增长 */
-const GLOBAL_REQUEST_HARD_CAP = 10_000
+export const GLOBAL_REQUEST_HARD_CAP = 10_000
+
+/** 稳定短引用（rN）由 nextRequestRef 全局分配，不随 tab 或 pageEpoch 变化 */
+const STABLE_REQUEST_REF_PATTERN = /^r\d+$/i
 
 /** 已被全局缓冲淘汰的请求对象：淘汰后不再允许异步回写 body */
 export const evictedRequests = new WeakSet<NetworkRequestRecord>()
@@ -110,6 +113,16 @@ export function getNetworkRequestById(
 ): NetworkRequestRecord | null {
   if (!requestId) {
     return null
+  }
+
+  // rN 是全局分配的稳定引用，不随目标 tab 或 pageEpoch 清除：优先按 ref 全局匹配，
+  // 不受传入 tabId 限制；未命中再回退到原有 tab 作用域解析（兼容以 rN 字面值作 CDP requestId 的记录）。
+  if (STABLE_REQUEST_REF_PATTERN.test(requestId)) {
+    const refTarget = requestId.toLowerCase()
+    const byGlobalRef = state.network.requests.find(
+      (item) => item?.ref?.toLowerCase() === refTarget,
+    )
+    if (byGlobalRef) return byGlobalRef
   }
 
   const exact = state.network.requestMap.get(requestId)
@@ -457,6 +470,8 @@ export function buildNetworkRequestList(
     ...(emptyReason ? { emptyReason } : {}),
     ...(Object.keys(appliedFilters).length > 0 ? { appliedFilters } : {}),
     ...(hiddenFailedCount > 0 ? { hiddenFailedCount } : {}),
+    // 仅在 epoch 过滤生效时附带，便于调用方区分被 epoch 隐藏的匹配条数
+    ...(epochScoped ? { hiddenByEpochCount: epochExcludedRecords.length } : {}),
     ...(filterRecovery.recoveredFrom !== null
       ? {
           filterRecovery: {
@@ -477,17 +492,22 @@ export function buildNetworkRequestList(
   )
   let suggestedAction = ''
   if (emptyReason === 'NOT_ATTACHED') {
-    suggestedAction =
-      'The tab was not attached when requests occurred; missed requests cannot be recovered. Create managed tabs with tab new, or start HAR capture before triggering the action.'
+    // tab attach 只做 workspace 绑定，不会启动 CDP/Network；已绑定 workspace 的 tab 要明确区分这一点
+    const workspaceAttached = scopedTabId !== null && state.workspaces.attachments.has(scopedTabId)
+    suggestedAction = workspaceAttached
+      ? "The tab is attached to the current workspace, but debugger Network capture has not started yet. Before triggering the target request, run any page command on the tab or 'network har start --tab <tN>' to start capture; requests already issued cannot be recovered, use eval with performance.getEntriesByType('resource') to verify already-issued URLs (URLs and timing only; no headers or response bodies)."
+      : "Network capture has not started on this tab, so requests issued before capture cannot be recovered. 'tab attach' only binds the tab to the workspace and does not start debugger Network capture; before triggering the action, run any page command on the tab or 'network har start --tab <tN>' to start capture, then use eval with performance.getEntriesByType('resource') to check already-issued URLs."
   } else if (emptyReason === 'EPOCH_FILTERED') {
     const hasCrossTabMatches =
       scopedTabId !== null && unscopedMatches.some((record) => record.tabId !== scopedTabId)
     if (epochExcluded && hasCrossTabMatches) {
+      // 当前 tab 内已有被 epoch 隐藏的匹配项：先保留当前 tab/filter 加 --all-epochs，
+      // 避免把其它 tab 的数百条无关请求一起带出来；仅当仍不够时再提示加 --all-tabs。
       suggestedAction =
-        'Matching requests exist in another page epoch and in other tabs. Run network requests --all-tabs --all-epochs to inspect them.'
+        'Matching requests exist in another page epoch and in other tabs. Start with network requests --all-epochs (keeps the current tab and filters); if that is still not enough, add --all-tabs (network requests --all-tabs --all-epochs).'
     } else if (epochExcluded) {
       suggestedAction =
-        'Requests exist in another page epoch. Run network requests --all-epochs to inspect them.'
+        'Requests exist in another page epoch within the current scope. Run network requests --all-epochs (keeps the current tab and filters) to inspect them.'
     } else {
       suggestedAction =
         'Matching requests exist outside the current tab scope. Run network requests --all-tabs --all-epochs to inspect them.'
@@ -497,7 +517,7 @@ export function buildNetworkRequestList(
       const examples = hiddenFailedRecords.slice(-2).map(summarizeFailedNetworkRequest).join('; ')
       suggestedAction +=
         ` ${hiddenFailedCount} hidden request(s) failed: ${examples}.` +
-        ' Run network requests --all-epochs (or network requests --all-tabs --all-epochs) to inspect them.'
+        ' Run network requests --all-epochs to inspect them; add --all-tabs if you also need other tabs.'
     }
   } else if (
     emptyReason !== 'FILTERED_OUT' &&

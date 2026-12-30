@@ -12,6 +12,7 @@ import { buildHarEntry } from './network-har.js'
 import { createBodyFetcher } from './network-body.js'
 import { createHarCaptureController } from './network-capture.js'
 import {
+  GLOBAL_REQUEST_HARD_CAP,
   buildNetworkRequestList,
   getNetworkRequestById,
   summarizeNetworkRequest,
@@ -244,10 +245,18 @@ export function createNetworkDomain({
     if (!record) {
       if (/^r\d+$/i.test(requestId)) {
         throw createCodedError(
-          `network request ref is stale or unknown: ${requestId}`,
+          `network request ref is not in the current network buffer: ${requestId} (refs are global and are not cleared by page epoch changes; the record may have been evicted past the ${GLOBAL_REQUEST_HARD_CAP}-request global buffer cap, or invalidated by an extension restart/state reset)`,
           'STALE_REQUEST_REF',
           {
-            suggestedAction: 'Run network requests again and use a ref from the current result.',
+            retryable: false,
+            suggestedAction:
+              'Run network requests again (use --all-epochs if the request may be in an earlier page epoch) and use a ref from the current result; refs resolve globally across tabs and are not removed by page epoch changes.',
+            details: {
+              requestId,
+              reason: 'ref_not_in_network_buffer',
+              globalRequestBufferLimit: GLOBAL_REQUEST_HARD_CAP,
+              bufferedRequestCount: state.network.requests.length,
+            },
           },
         )
       }

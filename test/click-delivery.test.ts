@@ -79,6 +79,7 @@ class FakeElement extends FakeEventTarget {
   parentNode: FakeElement | null = null
   ownerDocument: FakeDocument
   rootNode: { host?: FakeElement } | null = null
+  shadowRoot: FakeShadowRoot | null = null
   driftWidth = false
   clicked = 0
   private drift = 0
@@ -144,6 +145,19 @@ class FakeElement extends FakeEventTarget {
 
   click(): void {
     this.clicked += 1
+  }
+}
+
+class FakeShadowRoot {
+  host: FakeElement
+  hit: FakeElement | null = null
+
+  constructor(host: FakeElement) {
+    this.host = host
+  }
+
+  elementFromPoint(): FakeElement | null {
+    return this.hit
   }
 }
 
@@ -369,6 +383,82 @@ describe('click readiness script', () => {
     dom.document.hit = inner
 
     expect(dom.run(buildClickReadinessSource('#btn'))).toMatchObject({ ready: true })
+  })
+
+  test('reports ready when the hit is inside an open shadow root retargeted to its host', () => {
+    const dom = new FakeDom()
+    const host = new FakeElement(dom.document)
+    host.id = '__qiankun_microapp_wrapper_for_trade__'
+    const button = dom.addElement('#btn')
+    button.tagName = 'BUTTON'
+    button.textContent = '查询'
+    const shadowRoot = new FakeShadowRoot(host)
+    shadowRoot.hit = button
+    host.shadowRoot = shadowRoot
+    dom.document.hit = host
+
+    expect(dom.run(buildClickReadinessSource('#btn'))).toMatchObject({
+      ready: true,
+      reason: 'ready',
+      center: { x: 50, y: 25 },
+    })
+  })
+
+  test('reports ready for a target nested two open shadow roots deep', () => {
+    const dom = new FakeDom()
+    const outerHost = new FakeElement(dom.document)
+    const innerHost = new FakeElement(dom.document)
+    const button = dom.addElement('#btn')
+    const outerShadow = new FakeShadowRoot(outerHost)
+    outerShadow.hit = innerHost
+    outerHost.shadowRoot = outerShadow
+    const innerShadow = new FakeShadowRoot(innerHost)
+    innerShadow.hit = button
+    innerHost.shadowRoot = innerShadow
+    dom.document.hit = outerHost
+
+    expect(dom.run(buildClickReadinessSource('#btn'))).toMatchObject({
+      ready: true,
+      reason: 'ready',
+    })
+  })
+
+  test('reports obstructed with the inner overlay when open shadow content is covered', () => {
+    const dom = new FakeDom()
+    const host = new FakeElement(dom.document)
+    const button = dom.addElement('#btn')
+    button.tagName = 'BUTTON'
+    const overlay = new FakeElement(dom.document)
+    overlay.id = 'shadow-mask'
+    overlay.className = 'dropdown-menu'
+    overlay.textContent = '展开项'
+    const shadowRoot = new FakeShadowRoot(host)
+    shadowRoot.hit = overlay
+    host.shadowRoot = shadowRoot
+    dom.document.hit = host
+
+    expect(dom.run(buildClickReadinessSource('#btn'))).toMatchObject({
+      ready: false,
+      reason: 'obstructed',
+      blocker: { tag: 'div', id: 'shadow-mask', className: 'dropdown-menu', text: '展开项' },
+    })
+  })
+
+  test('stops descending when shadowRoot.elementFromPoint returns the host itself', () => {
+    const dom = new FakeDom()
+    const host = new FakeElement(dom.document)
+    host.id = 'wrapper'
+    dom.addElement('#btn')
+    const shadowRoot = new FakeShadowRoot(host)
+    shadowRoot.hit = host
+    host.shadowRoot = shadowRoot
+    dom.document.hit = host
+
+    expect(dom.run(buildClickReadinessSource('#btn'))).toMatchObject({
+      ready: false,
+      reason: 'obstructed',
+      blocker: { tag: 'div', id: 'wrapper', className: null, text: null },
+    })
   })
 
   test('reports detached and not_found separately', () => {

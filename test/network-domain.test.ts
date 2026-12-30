@@ -1037,12 +1037,27 @@ describe('network domain request list pagination', () => {
 
     expect(first.ref).toBe('r1')
     expect(second.ref).toBe('r2')
+    const third = upsertNetworkRequest(state, {
+      id: '2:third',
+      requestId: 'third-cdp-id',
+      tabId: 2,
+      url: 'https://example.com/third',
+      responseBody: 'third',
+    })
+    expect(third.ref).toBe('r3')
     state.network.requests.reverse()
     await expect(network.getRequestDetail('r2', 1)).resolves.toMatchObject({
       request: { id: '1:second', ref: 'r2' },
     })
+    // rN 是全局 ref：当前目标 tab 为 1 时仍能直接解析属于 tab 2 的 r3
+    await expect(network.getRequestDetail('r3', 1)).resolves.toMatchObject({
+      request: { id: '2:third', ref: 'r3' },
+    })
     await expect(network.getRequestDetail('r99', 1)).rejects.toMatchObject({
       code: 'STALE_REQUEST_REF',
+      message: expect.stringContaining('not in the current network buffer'),
+      suggestedAction: expect.stringContaining('not removed by page epoch changes'),
+      details: expect.objectContaining({ reason: 'ref_not_in_network_buffer' }),
     })
   })
 

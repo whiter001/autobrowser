@@ -105,6 +105,25 @@ const COMPOSE_SOURCE = `const compose = (start, target) => {
     return false;
   };`
 
+// 逐层进入 open shadow root 的深度命中测试：doc.elementFromPoint 对 shadow 内部目标按规范 retarget 成 host，
+// 只看顶层命中会把“点到内部目标”误判成被 host 遮挡；而 compose 只能从命中节点沿 host 向上找 target，
+// 从 host 无法下探到 shadow 内部的 target，因此必须用 shadowRoot.elementFromPoint 继续向内取命中节点。
+const DEEP_HIT_SOURCE = `const deepHit = (doc, x, y) => {
+    let hit = null;
+    try { hit = doc.elementFromPoint(x, y); } catch (error) { hit = null; }
+    for (let depth = 0; hit && depth < 25; depth += 1) {
+      // closed shadow root 的 host.shadowRoot 为 null，无法继续下探，只能停在 host
+      const shadow = hit.shadowRoot;
+      if (!shadow || typeof shadow.elementFromPoint !== 'function') break;
+      let next = null;
+      try { next = shadow.elementFromPoint(x, y); } catch (error) { break; }
+      // 空结果或原地返回说明命中没有落入更内层；同时防止实现异常时死循环
+      if (!next || next === hit) break;
+      hit = next;
+    }
+    return hit;
+  };`
+
 function readinessBody(): string {
   return `(() => {
   const node = deepQuerySelector(document, ${SELECTOR_PLACEHOLDER});
@@ -139,7 +158,9 @@ function readinessBody(): string {
   }
   ${BLOCKER_DESCRIBE_SOURCE}
   ${COMPOSE_SOURCE}
-  const hit = typeof doc.elementFromPoint === 'function' ? doc.elementFromPoint(x, y) : node;
+  ${DEEP_HIT_SOURCE}
+  // 命中测试抛错时 deepHit 返回空，按 out_of_view 拒绝，不冒险把输入发给未确认的目标
+  const hit = typeof doc.elementFromPoint === 'function' ? deepHit(doc, x, y) : node;
   if (!hit) return { ready: false, reason: 'out_of_view' };
   if (hit !== node && !compose(hit, node)) {
     return { ready: false, reason: 'obstructed', blocker: describe(hit) };
