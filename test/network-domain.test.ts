@@ -50,6 +50,7 @@ function createScopedRouteHarness(
 describe('network domain routes', () => {
   function createRouteHarness() {
     const state = createExtensionState(57978)
+    state.targeting.attachedTabs.add(1)
     const sendCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> = []
     const recordCall = async <TResult = unknown>(
       _tabId: number,
@@ -276,6 +277,7 @@ describe('network domain route patterns', () => {
    */
   function createPatternHarness() {
     const state = createExtensionState(57978)
+    state.targeting.attachedTabs.add(1)
     const sendCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> = []
     const recordCall = async <TResult = unknown>(
       _tabId: number,
@@ -400,6 +402,7 @@ describe('network domain fetch interception', () => {
 
   function createInterceptionHarness(options: { deferFulfill?: boolean } = {}) {
     const state = createExtensionState(57978)
+    state.targeting.attachedTabs.add(1)
     const sendCalls: Array<{ method: string; params?: Record<string, unknown> | undefined }> = []
     const fulfillGates: Array<() => void> = []
     const network = createNetworkDomain({
@@ -1905,6 +1908,8 @@ describe('network route tab scoping and interception failure rollback', () => {
   test('unrouteRequest with an explicit closed tabId removes its routes without consulting getTargetTab', async () => {
     const state = createExtensionState(57978)
     state.targeting.attachedTabs.add(100)
+    // tab 99 先 attach 才能 route（routeRequest 要求目标 tab 已 attach）；之后 detach 模拟 tab 已关闭
+    state.targeting.attachedTabs.add(99)
     const closedTabs = new Set<number>()
     let getTargetCalls = 0
     const cdpCalls: Array<{ tabId: number; method: string }> = []
@@ -1932,6 +1937,7 @@ describe('network route tab scoping and interception failure rollback', () => {
 
     // tab 99 已关闭：getTargetTab(99) 会报错，但显式数字 tabId 仍应能定向清掉它残留的路由
     closedTabs.add(99)
+    state.targeting.attachedTabs.delete(99)
     getTargetCalls = 0
     const callsBeforeUnroute = cdpCalls.length
 
@@ -1985,7 +1991,10 @@ describe('network route tab scoping and interception failure rollback', () => {
   })
 
   test('removeRoutesForTab synchronously drops only the closed tab routes and is idempotent', async () => {
-    const { network, cdpCalls } = createScopedRouteHarness()
+    const { network, cdpCalls, state } = createScopedRouteHarness()
+    // routeRequest 要求目标 tab 已 attach；harness 默认只 attach 了 1/2/3
+    state.targeting.attachedTabs.add(99)
+    state.targeting.attachedTabs.add(100)
     await network.routeRequest(99, '/api/closed-a', { abort: true })
     await network.routeRequest(100, '/api/keep', { abort: true })
     await network.routeRequest(99, '/api/closed-b', { abort: true })

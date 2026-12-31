@@ -840,7 +840,11 @@ describe('clickSelector DOM fallback precheck', () => {
       rect: { left: 10, top: 20, width: 100, height: 50 },
     })
 
-    await expect(h.click()).resolves.toEqual({ found: true, selector: '#btn' })
+    await expect(h.click()).resolves.toEqual({
+      found: true,
+      selector: '#btn',
+      domFallback: true,
+    })
     expect(h.target.clicks).toBe(1)
   })
 })

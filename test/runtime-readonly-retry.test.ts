@@ -261,6 +261,72 @@ describe('runtime read-only reconnect retry', () => {
     expect(runtime.snapshot().snapshot.lastSuccessAt).toBe(previousSuccessAt)
   })
 
+  test('retries read_page once on a new connection (descriptor readonlyAllowed)', async () => {
+    const runtime = await createTestRuntime()
+    const firstCommands: Array<Record<string, unknown>> = []
+    const first = openSocket((message) => {
+      if (message.type === 'command') firstCommands.push(message)
+    })
+    runtime.attachExtension(first, { extensionId: 'extension-one' })
+
+    const outcome = runtime.dispatchCommand('read_page')
+    await waitFor(() => firstCommands.length === 1)
+    runtime.detachExtension(first, { reason: 'socket-closed', closeCode: 1006 })
+
+    const retryCommands: Array<Record<string, unknown>> = []
+    const second = openSocket((message) => {
+      if (message.type !== 'command') return
+      if (message.command === 'command') {
+        respond(runtime, message.id, { commands: [] })
+        return
+      }
+      retryCommands.push(message)
+      respond(runtime, message.id, { content: 'page text' })
+    })
+    runtime.attachExtension(second, { extensionId: 'extension-two' })
+
+    await expect(outcome).resolves.toEqual({ content: 'page text' })
+    expect(retryCommands).toHaveLength(1)
+    expect(retryCommands[0]?.command).toBe('read_page')
+    expect(retryCommands[0]?.id).not.toBe(firstCommands[0]?.id)
+  })
+
+  test('never replays find when its action has side effects', async () => {
+    const runtime = await createTestRuntime()
+    const firstCommands: Array<Record<string, unknown>> = []
+    const first = openSocket((message) => {
+      if (message.type === 'command') firstCommands.push(message)
+    })
+    runtime.attachExtension(first, { extensionId: 'extension-one' })
+
+    const outcome = runtime.dispatchCommand('find', {
+      action: 'click',
+      strategy: 'text',
+      query: 'Submit',
+    })
+    await waitFor(() => firstCommands.length === 1)
+    const originalId = String(firstCommands[0]?.id)
+    runtime.detachExtension(first)
+
+    const secondCommands: Array<Record<string, unknown>> = []
+    const second = openSocket((message) => {
+      if (message.type !== 'command') return
+      secondCommands.push(message)
+      if (message.command === 'command') {
+        respond(runtime, message.id, { commands: [] })
+      }
+    })
+    runtime.attachExtension(second, { extensionId: 'extension-two' })
+
+    await expect(outcome).rejects.toMatchObject({
+      code: 'COMMAND_EXECUTION_UNKNOWN',
+      details: { commandId: originalId },
+    })
+    expect(secondCommands).toHaveLength(1)
+    expect(secondCommands[0]?.command).toBe('command')
+    expect(secondCommands[0]?.args).toEqual({ action: 'status', commandId: originalId })
+  })
+
   test('only sends the status recovery query when the sender was replaced', async () => {
     const runtime = await createTestRuntime()
     const firstCommands: Array<Record<string, unknown>> = []

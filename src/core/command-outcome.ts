@@ -5,6 +5,8 @@
  * 只要两侧对同一个错误的理解出现漂移，就可能把有副作用的命令重放两次。
  * 这里集中维护错误码分类表、只读重试白名单与传输层分类，两侧只消费同一份结论。
  */
+import { isWorkspaceReadonlyCommand } from './workspaces.js'
+
 export type CommandOutcome = 'not-sent' | 'unknown'
 
 /** 唯一需要 relay 走「迟到结果恢复 + 白名单重试」的错误码。 */
@@ -50,15 +52,51 @@ export const READ_ONLY_RETRY_COMMANDS: ReadonlySet<string> = new Set([
 ])
 
 /**
+ * readonlyAllowed 命令里仍有写 action 的命令：这些 action 即使命令名可读也不能自动重试。
+ * - actions/console/errors 的 clear 会清空扩展侧诊断缓冲，重试会吞掉另一条命令期间的日志；
+ *   actions.clear 已由 isWorkspaceReadonlyCommand 拦截，console/errors.clear 那里没覆盖，这里补上。
+ */
+const READ_ONLY_RETRY_WRITE_ACTIONS: Record<string, ReadonlySet<string>> = {
+  actions: new Set(['clear']),
+  console: new Set(['clear']),
+  errors: new Set(['clear']),
+}
+
+/**
+ * 判定单个命令名（可能已带 action，如 tab.list）是否可安全重试：
+ * 1. 显式基础白名单（snapshot/get/tab.list/status）——tab.list/status 在 descriptor 里未标
+ *    readonlyAllowed，必须保留在集合里；
+ * 2. command status/list 控制面只读查询；
+ * 3. descriptor 标了 readonlyAllowed 的命令，再按 action 粒度复核：
+ *    复用 isWorkspaceReadonlyCommand 的既有参数级例外（actions.clear / media.resolve / wait fn），
+ *    并额外拦 console/errors 的 clear。
+ * 注意 find 不在 readonlyAllowed 内（它的 action 含 click/fill/type 等写操作），因此不会重试。
+ */
+function isReadonlyRetryableCommand(command: string, args: Record<string, unknown>): boolean {
+  if (READ_ONLY_RETRY_COMMANDS.has(command)) return true
+  if (command === 'command') return args.action === 'status' || args.action === 'list'
+  const action = typeof args.action === 'string' ? args.action : undefined
+  if (action && READ_ONLY_RETRY_WRITE_ACTIONS[command]?.has(action)) return false
+  return isWorkspaceReadonlyCommand(command, args)
+}
+
+/**
  * 断连重连后是否允许重试该命令。
- * 只有纯读命令（以及只读的 command status/list）在白名单内；点击、填写、导航等一律保持结果未知。
+ * 只有纯读命令（显式白名单、command status/list、descriptor 声明的只读命令及其只读 action）才允许；
+ * 点击、填写、导航、eval 等一律保持结果未知。
  */
 export function canRetryCommandAfterDisconnect(
   command: string,
   args: Record<string, unknown>,
 ): boolean {
-  if (READ_ONLY_RETRY_COMMANDS.has(command)) return true
-  return command === 'command' && (args.action === 'status' || args.action === 'list')
+  if (isReadonlyRetryableCommand(command, args)) return true
+  // 兼容未拼接 action 的命令形态（如 tab + {action:'list'}）：归一化成 tab.list 再判定。
+  // 只对不带点号的命令名拼接，避免 tab.closed + {action:'list'} 之类被误判成 tab.closed.list。
+  const action = typeof args.action === 'string' ? args.action.trim() : ''
+  if (action && !command.includes('.')) {
+    return isReadonlyRetryableCommand(`${command}.${action}`, args)
+  }
+  return false
 }
 
 /** CLI 向 relay 发命令时抛出：phase 区分「发送请求阶段」与「读取响应阶段」。 */

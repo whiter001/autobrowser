@@ -65,6 +65,12 @@ export function createExtensionConnection(
   const { runtime, snapshot, heartbeatTimeoutMs } = options
   const connectionWaiters = new Set<ConnectionWaiter>()
   let heartbeatTimer: ReturnType<typeof setTimeout> | null = null
+  /**
+   * 当前 socket 最近一次收到心跳（或 attach 时刻）的墙钟毫秒时间戳。
+   * 计时器回调据此复核真实静默时长：relay 事件循环可能被大响应序列化/解析阻塞几十秒，
+   * 使超时回调先于已排队的 heartbeat 消息执行；只看计时器触发会误杀健康连接。
+   */
+  let lastHeartbeatAtMs = 0
 
   function getSocket(): Bun.ServerWebSocket<ExtensionMetadata> | null {
     return runtime.extensionSocket
@@ -91,10 +97,24 @@ export function createExtensionConnection(
       return
     }
 
-    heartbeatTimer = setTimeout(() => {
-      heartbeatTimer = null
+    // 按距离上次真实心跳的剩余静默预算排期，而不是每次都重新计满一个周期
+    const silentMs = Date.now() - lastHeartbeatAtMs
+    const delayMs = Math.max(0, heartbeatTimeoutMs - silentMs)
+    const timer = setTimeout(() => {
       // 重连竞态：定时器触发时可能已经换了连接，只对当前 socket 生效
       if (runtime.extensionSocket !== socket) {
+        return
+      }
+      // 只清理仍是当前登记的句柄，避免已排队/已清理的旧回调清掉新计时器的引用
+      if (heartbeatTimer === timer) {
+        heartbeatTimer = null
+      }
+
+      // 计时器可能因事件循环拥塞提前触发（heartbeat 消息还在队列里没被处理）；
+      // 用真实墙钟再算一次静默时长，没达到阈值就按剩余时间重排，不 detach
+      const currentSilentMs = Date.now() - lastHeartbeatAtMs
+      if (currentSilentMs < heartbeatTimeoutMs) {
+        scheduleHeartbeatTimeout(socket)
         return
       }
 
@@ -109,7 +129,8 @@ export function createExtensionConnection(
       } catch {
         // 连接可能已断开，忽略关闭失败
       }
-    }, heartbeatTimeoutMs)
+    }, delayMs)
+    heartbeatTimer = timer
   }
 
   function recordDisconnect(reason: string, closeCode?: number, closeReason?: string): void {
@@ -149,6 +170,8 @@ export function createExtensionConnection(
       version: typeof meta.version === 'string' && meta.version ? meta.version : null,
     }
     resolveConnectionWaiters(socket)
+    // attach 时刻视为静默起点：新连接接管时重新计满一个心跳超时周期
+    lastHeartbeatAtMs = Date.now()
     scheduleHeartbeatTimeout(socket)
     options.onConnectionChanged()
 
@@ -248,8 +271,9 @@ export function createExtensionConnection(
       snapshot.extension.lastHeartbeatAt = new Date().toISOString()
     }
 
-    // 收到心跳说明连接仍健康，重置超时计时
+    // 收到心跳说明连接仍健康，刷新墙钟时间并重置超时计时
     if (runtime.extensionSocket) {
+      lastHeartbeatAtMs = Date.now()
       scheduleHeartbeatTimeout(runtime.extensionSocket)
     }
 

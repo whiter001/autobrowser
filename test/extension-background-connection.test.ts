@@ -1,6 +1,7 @@
 import { lazyValue } from '../extension/background/lazy.js'
 import { describe, expect, spyOn, test } from 'bun:test'
 import { createConnectionRuntime } from '../extension/background/connection.js'
+import { createConnectionChromeListeners } from '../extension/background/connection-listeners.js'
 import type { createPlaywrightCdpBridge } from '../extension/background/playwright-cdp.js'
 import { createExtensionState } from '../extension/background/state.js'
 import { invalidatePageRefs } from '../extension/background/targeting.js'
@@ -760,6 +761,7 @@ describe('extension background connection', () => {
       tabs: { onRemoved: { addListener: () => {} } },
       debugger: { onEvent: { addListener: () => {} } },
       alarms: {
+        get: async () => undefined,
         create: (name: string, info: { periodInMinutes?: number } = {}) => {
           createdAlarms.push({ name, periodInMinutes: info.periodInMinutes })
         },
@@ -798,6 +800,8 @@ describe('extension background connection', () => {
 
     try {
       runtime.registerChromeListeners()
+      // get-before-create 先 await alarms.get 再决定是否 create，需要等一个微任务
+      await flushMicrotasks()
       expect(createdAlarms).toEqual([{ name: 'autobrowser-keepalive', periodInMinutes: 0.5 }])
       expect(alarmListeners).toHaveLength(1)
 
@@ -826,6 +830,64 @@ describe('extension background connection', () => {
     } finally {
       defineGlobalValue('chrome', originalGlobals.chrome)
       defineGlobalValue('WebSocket', originalGlobals.WebSocket)
+    }
+  })
+
+  test('reuses an existing keepalive alarm instead of resetting its schedule on every worker start', async () => {
+    const originalGlobals = { chrome: globalThis.chrome }
+    const createdAlarms: Array<{ name: string; periodInMinutes?: number | undefined }> = []
+    let existingAlarm: { name: string; periodInMinutes?: number } | undefined
+
+    defineGlobalValue('chrome', {
+      runtime: {
+        onInstalled: { addListener: () => {} },
+        onStartup: { addListener: () => {} },
+        onMessage: { addListener: () => {} },
+      },
+      tabs: { onRemoved: { addListener: () => {} } },
+      storage: { onChanged: { addListener: () => {} } },
+      alarms: {
+        get: async (name: string) => (existingAlarm?.name === name ? existingAlarm : undefined),
+        create: (name: string, info: { periodInMinutes?: number } = {}) => {
+          createdAlarms.push({ name, periodInMinutes: info.periodInMinutes })
+        },
+        onAlarm: { addListener: () => {} },
+      },
+    })
+
+    try {
+      const state = createExtensionState(57978)
+      const listeners = createConnectionChromeListeners({
+        state,
+        clearTabRuntimeState: () => {},
+        detachDebugger: async () => {},
+        getDialogStatus: () => ({}),
+        getToken: async () => '',
+        saveToken: async () => {},
+        connect: async () => {},
+        requestReconnect: () => {},
+        persistDiagnostics: () => {},
+      })
+
+      // 已存在且周期一致：不重复 create，避免把下次触发时间推后
+      existingAlarm = { name: 'autobrowser-keepalive', periodInMinutes: 0.5 }
+      listeners.registerChromeListeners()
+      await flushMicrotasks()
+      expect(createdAlarms).toEqual([])
+
+      // 已存在但周期不一致：重建
+      existingAlarm = { name: 'autobrowser-keepalive', periodInMinutes: 1 }
+      listeners.registerChromeListeners()
+      await flushMicrotasks()
+      expect(createdAlarms).toEqual([{ name: 'autobrowser-keepalive', periodInMinutes: 0.5 }])
+
+      // 不存在：创建
+      existingAlarm = undefined
+      listeners.registerChromeListeners()
+      await flushMicrotasks()
+      expect(createdAlarms).toHaveLength(2)
+    } finally {
+      defineGlobalValue('chrome', originalGlobals.chrome)
     }
   })
 
@@ -905,6 +967,7 @@ describe('extension background connection', () => {
       tabs: { onRemoved: { addListener: () => {} } },
       debugger: { onEvent: { addListener: () => {} } },
       alarms: {
+        get: async () => undefined,
         create: () => {},
         onAlarm: {
           addListener: (listener: (alarm: { name?: string }) => void) =>

@@ -5,6 +5,7 @@ import { stubTab } from './test-doubles.js'
 
 function createHarness() {
   const state = createExtensionState(57978)
+  state.targeting.attachedTabs.add(1)
   const sendCalls: Array<{
     tabId: number
     method: string

@@ -89,13 +89,42 @@ export function validateObserveArgs(
         })
       }
 
-      if (candidates !== undefined && position !== undefined) {
+      // 协议共享字段 limit 对 find 是 candidates 的别名（CLI --limit 已映射成 candidates）；
+      // 类型/非负整数已由公共字段校验处理，这里补正数、互斥与 locate 专用约束。
+      const limit = readOptionalNonNegativeIntegerField(normalizedArgs, 'limit', command)
+      if (limit !== undefined && limit < 1) {
+        throw createCommandArgsValidationError(command, 'limit must be a positive integer', {
+          field: 'limit',
+          value: limit,
+        })
+      }
+
+      if (candidates !== undefined && limit !== undefined) {
         throw createCommandArgsValidationError(
           command,
-          'candidates cannot be combined with position',
+          'candidates cannot be combined with limit',
           {
-            field: 'candidates',
-            value: candidates,
+            field: 'limit',
+            value: limit,
+          },
+        )
+      }
+
+      // 统一成实际生效的 Top-N 描述，后面的 position 互斥与 locate 专用校验共用同一套错误文案
+      const topN =
+        candidates !== undefined
+          ? { field: 'candidates', value: candidates }
+          : limit !== undefined
+            ? { field: 'limit', value: limit }
+            : null
+
+      if (topN && position !== undefined) {
+        throw createCommandArgsValidationError(
+          command,
+          `${topN.field} cannot be combined with position`,
+          {
+            field: topN.field,
+            value: topN.value,
           },
         )
       }
@@ -119,10 +148,10 @@ export function validateObserveArgs(
 
       // action 枚举已由前置 validateProtocolActionArgs 按 FIND_ACTIONS 校验；此处保留字段级规则
 
-      if (candidates !== undefined && action !== 'locate') {
+      if (topN && action !== 'locate') {
         throw createCommandArgsValidationError(
           command,
-          'candidates only supports the locate action',
+          `${topN.field} only supports the locate action`,
           {
             field: 'action',
             value: action,

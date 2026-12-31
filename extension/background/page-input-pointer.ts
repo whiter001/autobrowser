@@ -213,6 +213,69 @@ const DOM_CLICK_PRECHECK_SOURCE = `
   }
 `
 
+// DOM 回退点击的合成事件序列：node.click() 只派发 click，不移动焦点也不派发 pointer/mouse 按下，
+// 而 antd（rc-picker 日期输入框等）靠 focus/mousedown 才展开面板或提交受控更新，仅 click() 打不开。
+// 可聚焦目标先 focus（preventScroll 避免页面被滚走），再按真实鼠标顺序派发
+// pointerdown/mousedown/pointerup/mouseup，最后才调用 node.click()。
+// 与 DOM_CLICK_PRECHECK_SOURCE 一样会被插值进页面模板字符串执行：只能引用入参、局部变量与
+// 页面全局（document/window），并逐项降级缺失的 DOM 能力（测试替身没有 PointerEvent/dispatchEvent），
+// 保证单个事件构造或派发失败不影响后续 node.click()。
+const DOM_FALLBACK_CLICK_SOURCE = `
+  function dispatchDomFallbackClick(node) {
+    if (!node || node.disabled === true || node.inert === true) return;
+    try {
+      if (typeof node.focus === 'function') node.focus({ preventScroll: true });
+    } catch (error) {}
+    if (typeof node.dispatchEvent !== 'function') return;
+    let clientX = 0;
+    let clientY = 0;
+    try {
+      if (typeof node.getBoundingClientRect === 'function') {
+        const rect = node.getBoundingClientRect();
+        if (rect) {
+          clientX = rect.left + rect.width / 2;
+          clientY = rect.top + rect.height / 2;
+        }
+      }
+    } catch (error) {}
+    const doc = node.ownerDocument || (typeof document === 'undefined' ? null : document);
+    const view = (doc && doc.defaultView) || (typeof window === 'undefined' ? null : window);
+    const PointerCtor = typeof PointerEvent === 'function'
+      ? PointerEvent
+      : (view && typeof view.PointerEvent === 'function' ? view.PointerEvent : null);
+    const MouseCtor = typeof MouseEvent === 'function'
+      ? MouseEvent
+      : (view && typeof view.MouseEvent === 'function' ? view.MouseEvent : null);
+    const EventCtor = typeof Event === 'function' ? Event : null;
+    const Ctor = PointerCtor || MouseCtor;
+    const init = {
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+      view: view,
+      button: 0,
+      clientX: clientX,
+      clientY: clientY
+    };
+    const types = ['pointerdown', 'mousedown', 'pointerup', 'mouseup'];
+    for (const type of types) {
+      try {
+        let event = null;
+        if (Ctor) {
+          event = new Ctor(type, init);
+        } else if (EventCtor) {
+          // 没有 PointerEvent/MouseEvent 的环境（旧文档或测试替身）退回 Event 并补上坐标字段
+          event = new EventCtor(type, init);
+          try {
+            Object.assign(event, { clientX: clientX, clientY: clientY, button: 0, view: view });
+          } catch (error) {}
+        }
+        if (event) node.dispatchEvent(event);
+      } catch (error) {}
+    }
+  }
+`
+
 function readClickBlocker(value: unknown): ClickBlockerInfo | null {
   if (!isRecord(value)) return null
   return {
@@ -542,6 +605,7 @@ export function createPointerCommands(
         ${MONACO_INPUT_HELPER_SOURCE}
         ${ANT_SELECT_PROBE_SOURCE}
         ${DOM_CLICK_PRECHECK_SOURCE}
+        ${DOM_FALLBACK_CLICK_SOURCE}
         const node = deepQuerySelector(document, ${JSON.stringify(selector)});
         if (!node) return { found: false, events: [], domClicked: false };
         const key = Symbol.for('autobrowser.click.observation');
@@ -569,6 +633,8 @@ export function createPointerCommands(
         const monaco = findMonacoInput(node);
         if (monaco) focusMonacoInput(monaco);
         const antSelect = findAntSelectRoot(node);
+        // 先补 focus + pointer/mouse 序列，让依赖 focus/mousedown 的受控组件（antd/rc-picker）正常响应
+        dispatchDomFallbackClick(node);
         node.click();
         if (!antSelect) return { found: true, events, domClicked: true };
         // 回退脚本自己先把展开态读一遍：调用方据此决定是否还需要键盘补救
@@ -1102,6 +1168,7 @@ export function createPointerCommands(
           `(() => {
           ${MONACO_INPUT_HELPER_SOURCE}
           ${DOM_CLICK_PRECHECK_SOURCE}
+          ${DOM_FALLBACK_CLICK_SOURCE}
           const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
           if (!node) return { found: false };
           const downloadHint = node.hasAttribute('download') || (typeof node.href === 'string' && /\\/dl(?:\\/|$)|\\.(epub|mobi|pdf|zip|rar|7z|mp3|mp4)(?:$|[?#])/i.test(node.href));
@@ -1116,9 +1183,10 @@ export function createPointerCommands(
               ...(blocked.blocker ? { blocker: blocked.blocker } : {})
             };
           }
-          // 同上：先补齐 Monaco 隐藏输入的焦点，再触发 DOM click
+          // 同上：先补齐 Monaco 隐藏输入的焦点，再补 focus + pointer/mouse 序列，最后触发 DOM click
           const monaco = findMonacoInput(node);
           if (monaco) focusMonacoInput(monaco);
+          dispatchDomFallbackClick(node);
           node.click();
           return { found: true, downloadHint, downloadUrl, selector: ${JSON.stringify(selector)} };
         })()`,
@@ -1142,6 +1210,8 @@ export function createPointerCommands(
         }
         downloadHint ||= jsResult.downloadHint === true
         downloadUrl ||= typeof jsResult.downloadUrl === 'string' ? jsResult.downloadUrl : undefined
+        // 确实走了页面内 node.click() 兜底，与 CDP 观测回退路径保持同一 domFallback 标记
+        domFallback = true
       }
     }
 

@@ -497,7 +497,7 @@ describe('page input click CDP-first priority', () => {
 
     const result = await pageInput.clickSelector(1, '#btn', null, 1000)
 
-    expect(result).toEqual({ found: true, selector: '#btn' })
+    expect(result).toEqual({ found: true, selector: '#btn', domFallback: true })
     expect(evaluateCalls).toHaveLength(2)
     expect(evaluateCalls[1]).toContain('node.click()')
     expect(debuggerCalls.some((call) => call.method === 'Input.dispatchMouseEvent')).toBe(false)
@@ -943,6 +943,7 @@ describe('Monaco focus on DOM click fallback', () => {
     await expect(h.pageInput.clickSelector(1, MONACO_SELECTOR, null, 1000)).resolves.toEqual({
       found: true,
       selector: MONACO_SELECTOR,
+      domFallback: true,
     })
     expect(h.document.activeElement).toBe(h.input)
     expect(h.clicks).toEqual(['click'])

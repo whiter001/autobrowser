@@ -651,7 +651,8 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
       '开启后结果多出 delivery:{status:"delivered",trusted:true,events:[...]}；ready 失败报 CLICK_NOT_READY，命中其他元素报 CLICK_NOT_DELIVERED，输入已发出但无证据报 CLICK_DELIVERY_UNKNOWN。',
       'delivery 只证明 trusted 输入到达目标，不证明业务提交/接口成功；也不会在失败后用 DOM click 重放。',
       '--timeout-ms <ms>  click 总预算（默认沿用现有 30000 毫秒，范围 1..1800000）；开启 --verify-delivery 时 ready 等待取它与 15000 毫秒的较小值，点击后的导航等待仍用该预算。',
-      '默认不开启送达验证：CDP 鼠标事件未命中但目标通过可点性预检时仍走 DOM 回退并标 domFallback: true（不等于业务成功，需核对页面状态）。若目标不可点（禁用、隐藏、零尺寸、视口外或被遮罩/其它元素遮挡），不再盲目 node.click()，而是报 CLICK_NOT_READY 或 CLICK_NOT_DELIVERED（details.delivery 带 reason/blocker）：请按提示用 --within/更精确 ref 定位活跃分支、滚动到可见位置或加 --verify-delivery。',
+      'CSS 选择器穿透嵌套 open shadow root（含 qiankun 微应用）；closed root 无法穿透。',
+      '默认不开启送达验证：CDP 鼠标事件未命中但目标通过可点性预检时走 DOM 回退（先 focus + 合成 pointerdown/mousedown/pointerup/mouseup 序列再 node.click()，可触发依赖 focus/mousedown 的 antd 日期面板等控件）并标 domFallback: true（不等于业务成功，需核对页面状态）。若目标不可点（禁用、隐藏、零尺寸、视口外或被遮罩/其它元素遮挡），不盲目回退而是报 CLICK_NOT_READY 或 CLICK_NOT_DELIVERED（details.delivery 带 reason/blocker）：请按提示用 --within/更精确 ref 定位活跃分支、滚动到可见位置或加 --verify-delivery。',
     ],
   ],
   dblclick: ['双击指定选择器。', 'autobrowser dblclick <selector>'],
@@ -676,7 +677,8 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
       '--exact  要求精确匹配（exact-name 策略始终精确匹配）',
       '文本/name 匹配忽略 CJK 之间的空白（含多空格）与零宽空格 U+200B：find text 新增、find role button --name 确定 均可命中“新 增”/“确 定”（英文词间空格不受影响，返回的 text/name 保留原文）。按钮可访问名优先取可见文本，带长描述 title 属性时 --name 按可见文本匹配即可。常见下拉选项（li.el-select-dropdown__item、div.ant-select-item-option）按 role=option 识别，可直接 find role option --name ... 定位或点击。',
       '--position <first|last|nth=N>  显式按 DOM 顺序选择匹配项；未指定 position 时默认选择会优先取中心可点（elementFromPoint 命中、在视口内）的候选，写操作仍遵守 AMBIGUOUS_TARGET 歧义保护',
-      '--candidates <n>  先用 locate 查看排序后的候选，再选择目标',
+      '--candidates <n> / --limit <n>  先用 locate 查看排序后的 Top-N 候选（--limit 是 --candidates 别名，两者不要同传；仅 locate 可用、不与 --position 同用）',
+      '定位与 CSS 选择器穿透嵌套 open shadow root（如 qiankun 微应用内容），无需先手写递归 eval；fill 派发的 input/change 带 composed:true 可跨 shadow 边界触发受控组件更新。',
       '--within <css|@eN>  从外到内逐层收窄容器，可重复且最多 6 层；每层必须是 CSS 选择器或 @eN 引用，并且在上一层内唯一；同层命中多个容器时优先采用唯一可见容器。',
       '--timeout <ms> / --timeout-ms <ms>  未命中或元素尚未可见时在此时限内自动重查（默认 2000ms，上限 30000ms），命中立即返回；0 表示只做单次即时查询。超时后 locate 仍返回 empty:true/emptyReason:NO_MATCH，动作类返回 ELEMENT_NOT_FOUND。',
       '容器层失败时返回 WITHIN_SCOPE_NOT_FOUND（该层未命中）、WITHIN_SCOPE_AMBIGUOUS（该层命中多个）或 WITHIN_SCOPE_ESCAPE（目标只在上一层容器外）；details 带 layer/selector/candidates，按提示收窄容器而不是放弃。',
@@ -1363,7 +1365,7 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     '为当前目标标签页（--tab 或工作区目标）添加网络路由，或列出路由；规则只拦截作用 tab 的请求，不影响其它标签页/工作区。',
     'autobrowser network route <url> [--abort] [--body <json>|--body-file <path>] [--resource-type <type>] [--status <n>] [--content-type <mime>] [--header "Name: Value"]... [--remove-headers <a,b>]',
     [
-      '路由只作用于解析出的目标 tab（每条 route 带 tabId 字段）；若目标 tab 的 Fetch 拦截开启失败会报错并回滚，不会留下假生效规则。',
+      '路由只作用于解析出的目标 tab（每条 route 带 tabId 字段）；同一 tab 对同一 pattern 重复 route 会直接替换旧规则（最新 mock 立即生效，无需先 unroute）；不同 pattern 仍可叠加。若目标 tab 未 attach 或 Fetch 拦截开启失败会报错并回滚，不会留下假生效规则；Fetch.* CDP 调用有 5s 硬截止。',
       '--abort  让匹配的请求失败',
       '--body <json>  模拟响应体（默认 200 + application/json）',
       '--body-file <path>  从 UTF-8 文件读取响应体 JSON（支持 BOM）；与 --body 互斥，大响应推荐用它，避免 Windows 命令行约 32KB 上限',
@@ -1382,6 +1384,10 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
   'network.unroute': [
     '移除作用于当前目标标签页的路由；省略 url 即移除该 tab 的路由，不影响其它标签页/工作区的路由。',
     'autobrowser network unroute [url]',
+    [
+      'url 会自动去除首尾空白后按 pattern 精确匹配，一次移除所有匹配规则；即使 tab 已 detach/关闭也能清理内存路由。',
+      '返回除最新 routes 外还带 removedCount 与 removedIds：切换 mock 后可核对 removedCount，删了 0 条也会幂等成功。',
+    ],
   ],
   'network.requests': [
     '列出已捕获的请求。',

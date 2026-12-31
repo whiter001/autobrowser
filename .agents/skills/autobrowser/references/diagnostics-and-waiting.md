@@ -37,10 +37,10 @@
 - 字面量查询含正则元字符且在有文本的页面上零命中时，结果会带 `hint`：它说明本次按字面量匹配、元字符不是操作符，并给出 `/pattern/flags` 改写示例（如 `签到|打卡|抽奖` -> `/签到|打卡|抽奖/`）。有命中、显式正则、无元字符的普通查询和 `NO_DATA` 都不会带该字段；看到 `hint` 就先按提示改用正则重试，而不是断言页面没内容。
 - `--start-line <n>` 是 1 起算的正安全整数，默认 1。若 `truncated:true` 且有 `nextStartLine:201`，保持查询和 tab/frame 不变，运行 `search "error" --context 3 --limit 20 --start-line 201` 续读。页面变更后行号可能变化，应重新搜索确认。
 - 微前端壳页的顶层 `snapshot`/`search` 不包含 iframe 内部 DOM；先根据顶层结果的 `frames[]` 和 frame `src` 确认路由，再执行 `frame <@fN|selector>`。frame 选择会持续生效；回到壳页用 `frame top`，跨文档点击优先使用刚观察到的 ref 或显式 `--frame`，不要依赖不同文档中相同的 `@eN` 编号。
-- qiankun 等使用 open shadowRoot 的子应用无需先退回手写 eval：`snapshot`/`find` 会穿透嵌套 open root，`wait --text` 也读取其中的文本。结果的 `shadowRootsVisited` 证明实际进入的 root 数，`unvisitedShadowRoots` 表示被深度上限截断；closed root 对页面脚本不可见，无法承诺穿透。大 DOM 仍有节点与输出预算，未命中时结合这些字段、目标 frame 和可见性判断，不要直接当成元素不存在。
+- qiankun 等使用 open shadowRoot 的子应用无需先退回手写 eval：`snapshot`/`find`/CSS 选择器动作（click/fill/type/get 等）会穿透嵌套 open root，`wait --text` 也读取其中的文本。结果的 `shadowRootsVisited` 证明实际进入的 root 数，`unvisitedShadowRoots` 表示被深度上限截断；closed root 对页面脚本不可见，无法承诺穿透。`fill`/`select` 的 input/change 事件带 `composed:true` 可跨 shadow 边界触发 React 受控更新；`click` 的 DOM 回退（`domFallback:true`）会先 focus 并补 pointer/mousedown 等序列再 `node.click()`，依赖 focus/mousedown 展开的 antd 日期面板可先试它或 `click` 后 `type` + 单独 `press Enter`。大 DOM 仍有节点与输出预算，未命中时结合这些字段、目标 frame 和可见性判断，不要直接当成元素不存在。
 - `snapshot`/`find` 在同一 document 内不复用已分配 ref；这不代表被删除节点仍有效。导航后 ref stale，删除/重渲染后先刷新 snapshot。
 - `snapshot --changed` 包含 checked/disabled 等状态变化与 `removedRefs`；基线按 document/frame 隔离。输出有 200000 UTF-8 字节预算，`truncated` 时用 `--target`/`--role` 收窄或 `--changed` 查看后续变化；只有实际交付的元素进入基线。页面元素多导致抽屉/表单字段排在截断之外时，直接用 `snapshot --target '.ant-drawer' --changed`（或位置参数 `snapshot '.ant-drawer'`）定点抓子树；文档/刷新导致 `documentId` 变化时 `--changed` 返回 `full:true` 是设计行为，不是 diff 失效。
-- `find --name` 默认 substring，不是 exact；需要精确匹配用 `--exact`，`exact-name` 策略恒精确。只读 locate/text 默认取 first；写操作多匹配且未显式 position 时返回 `AMBIGUOUS_TARGET` 和候选。先检查 `--candidates 3`、收窄条件，再明确选择 `--position first|last|nth=N` 或使用确认后的 ref，不盲目重复写操作。
+- `find --name` 默认 substring，不是 exact；需要精确匹配用 `--exact`，`exact-name` 策略恒精确。只读 locate/text 默认取 first；写操作多匹配且未显式 position 时返回 `AMBIGUOUS_TARGET` 和候选。先检查 `--candidates 3`（别名 `--limit 3`，仅 locate 可用）或收窄条件，再明确选择 `--position first|last|nth=N` 或使用确认后的 ref，不盲目重复写操作。
 
 ## 多 AI 场景诊断
 

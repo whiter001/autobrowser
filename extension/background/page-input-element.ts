@@ -70,9 +70,19 @@ export function createElementCommands(pageContext: PageInputContext) {
         const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
         if (!node) return { found: false };
         node.focus();
-        node.value = ${JSON.stringify(value)};
-        node.dispatchEvent(new Event('input', { bubbles: true }));
-        node.dispatchEvent(new Event('change', { bubbles: true }));
+        // React 会在元素自身包装 value setter 并追踪旧值，直接赋值会被当成无变化；
+        // 优先用 HTMLSelectElement 原型上的原生 setter，再派发可跨 shadow 边界的 composed 事件。
+        const view = node.ownerDocument && node.ownerDocument.defaultView;
+        const descriptor = view && view.HTMLSelectElement
+          ? Object.getOwnPropertyDescriptor(view.HTMLSelectElement.prototype, 'value')
+          : null;
+        if (descriptor && typeof descriptor.set === 'function') {
+          descriptor.set.call(node, ${JSON.stringify(value)});
+        } else {
+          node.value = ${JSON.stringify(value)};
+        }
+        node.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        node.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
         return { found: true, value: node.value };
       })()`,
       withFrameSelectorOptions(frameSelector),

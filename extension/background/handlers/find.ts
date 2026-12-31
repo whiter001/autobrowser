@@ -127,7 +127,11 @@ export function createFindCommandHandler({ pageInput, pageObserve }: FindCommand
     }
     const actionValue = readStringArg(args, 'value')
     const position = readStringArg(args, 'position').trim()
-    const candidatesCount = Math.floor(readNumberArg(args, 'candidates', 0))
+    // candidates 与协议共享字段 limit 同义（Top-N）：candidates 优先，缺省时回落 limit；
+    // 上限截断（200）仍由 findSemanticTarget 内部统一处理。
+    const rawCandidates = Math.floor(readNumberArg(args, 'candidates', 0))
+    const rawLimit = Math.floor(readNumberArg(args, 'limit', 0))
+    const candidatesCount = rawCandidates > 0 ? rawCandidates : rawLimit > 0 ? rawLimit : 0
     // within 优先走协议校验（batch 已在 relay 侧拦截），这里只做透传；
     // 直接调用扩展时由 findSemanticTarget 内部统一归一 string|string[]
     const within = args.within

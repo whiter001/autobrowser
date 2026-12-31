@@ -144,13 +144,30 @@ export function createConnectionChromeListeners({
    * 让被回收的 worker 也能定期醒来重新拨号。
    */
   function ensureKeepaliveAlarm(): void {
-    try {
-      void chrome.alarms?.create?.(KEEPALIVE_ALARM_NAME, {
-        periodInMinutes: KEEPALIVE_ALARM_PERIOD_MINUTES,
-      })
-    } catch (error) {
+    void syncKeepaliveAlarm().catch((error) => {
       console.warn('failed to register autobrowser keepalive alarm', error)
+    })
+  }
+
+  async function syncKeepaliveAlarm(): Promise<void> {
+    const alarms = chrome.alarms
+    if (!alarms || typeof alarms.create !== 'function') {
+      return
     }
+
+    // get-before-create：Chrome 语义下不带 when/delay 的 alarms.create 会把下次触发时间
+    // 重置为 30s 后。SW 频繁启动时每次都无条件 create 会不断推后 alarm，反而拖延断线重连；
+    // 已存在且周期一致时直接复用。测试 mock 缺 get 时退回原有 create 行为。
+    if (typeof alarms.get === 'function') {
+      const existing = await alarms.get(KEEPALIVE_ALARM_NAME)
+      if (existing && existing.periodInMinutes === KEEPALIVE_ALARM_PERIOD_MINUTES) {
+        return
+      }
+    }
+
+    await alarms.create(KEEPALIVE_ALARM_NAME, {
+      periodInMinutes: KEEPALIVE_ALARM_PERIOD_MINUTES,
+    })
   }
 
   /** 只有当前没有可用连接时才重拨，避免把正常的连接打掉重来 */

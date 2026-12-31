@@ -80,7 +80,7 @@ interface FindArgs {
   exact: boolean
   /** first / last / nth=N，缺省为 first */
   position?: string
-  /** >0 时返回按质量排序的 Top-N 候选列表，而不是单个目标 */
+  /** >0 时返回按质量排序的 Top-N 候选列表，而不是单个目标；协议字段 limit 是它的别名 */
   candidates?: number
   /** 从外到内逐层收窄的容器（CSS 或 @eN），最多 6 层，每层必须唯一 */
   within?: string[]
@@ -1045,6 +1045,8 @@ export function parseFindArgs(rest: string[]): FindArgs {
   }
 
   const positionals: string[] = []
+  // --candidates 与 --limit 语义相同（Top-N）；记录来源只用于报错文案，两者同时出现直接报冲突
+  let topNOption: '--candidates' | '--limit' | undefined
 
   for (let index = 2; index < rest.length; index += 1) {
     const value = rest[index]!
@@ -1096,15 +1098,19 @@ export function parseFindArgs(rest: string[]): FindArgs {
       continue
     }
 
-    if (value === '--candidates') {
+    if (value === '--candidates' || value === '--limit') {
+      if (topNOption !== undefined) {
+        throw new Error(`find ${topNOption} cannot be combined with ${value}`)
+      }
       const rawCount = rest[index + 1]
       if (rawCount === undefined) {
-        throw new Error('missing candidates value')
+        throw new Error(`missing ${value.slice(2)} value`)
       }
       const count = Number(rawCount)
       if (!Number.isInteger(count) || count < 1) {
-        throw new Error('candidates must be a positive integer')
+        throw new Error(`${value.slice(2)} must be a positive integer`)
       }
+      topNOption = value
       findArgs.candidates = count
       index += 1
       continue
@@ -1134,7 +1140,7 @@ export function parseFindArgs(rest: string[]): FindArgs {
   }
 
   if (findArgs.candidates !== undefined && findArgs.position !== undefined) {
-    throw new Error('find --candidates cannot be combined with --position')
+    throw new Error(`find ${topNOption ?? '--candidates'} cannot be combined with --position`)
   }
 
   if (positionals.length === 0) {
@@ -1147,7 +1153,9 @@ export function parseFindArgs(rest: string[]): FindArgs {
   }
 
   if (findArgs.candidates !== undefined && action !== 'locate') {
-    throw new Error(`find --candidates only supports the locate action: ${action}`)
+    throw new Error(
+      `find ${topNOption ?? '--candidates'} only supports the locate action: ${action}`,
+    )
   }
 
   findArgs.action = action

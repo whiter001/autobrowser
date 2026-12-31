@@ -63,9 +63,22 @@ describe('command outcome classification', () => {
       ['snapshot', {}],
       ['get', { attr: 'url' }],
       ['tab.list', {}],
+      ['tab', { action: 'list' }],
       ['status', {}],
       ['command', { action: 'status' }],
       ['command', { action: 'list' }],
+      // descriptor 标了 readonlyAllowed 的纯读命令与只读 action
+      ['console', { action: 'list' }],
+      ['console', {}],
+      ['errors', { action: 'list' }],
+      ['errors', {}],
+      ['actions', { action: 'list' }],
+      ['actions', {}],
+      ['media', { action: 'list' }],
+      ['read_page', {}],
+      ['search', { query: 'x' }],
+      ['is', { state: 'visible', selector: '#a' }],
+      ['wait', { type: 'selector', selector: '#a' }],
     ]
     for (const [command, args] of retryable) {
       expect({ command, retry: canRetryCommandAfterDisconnect(command, args) }).toEqual({
@@ -87,7 +100,19 @@ describe('command outcome classification', () => {
       ['batch', { steps: [] }],
       ['network', { action: 'requests' }],
       ['tab.attach', { tabId: 1 }],
+      ['tab', { action: 'new' }],
+      ['tab', { action: 'close' }],
       ['command', { action: 'cancel' }],
+      // find 的 action 含 click/fill/type 等写操作，不能自动重试
+      ['find', { action: 'locate', selector: '#a' }],
+      ['find', { action: 'click', selector: '#a' }],
+      // readonlyAllowed 命令里的写 action / 有副作用参数必须精确拦截
+      ['console', { action: 'clear' }],
+      ['errors', { action: 'clear' }],
+      ['actions', { action: 'clear' }],
+      ['media', { action: 'list', resolve: true }],
+      ['wait', { type: 'fn', fn: 'location.reload()' }],
+      ['wait', { fn: 'location.reload()' }],
     ]
     for (const [command, args] of notRetryable) {
       expect({ command, retry: canRetryCommandAfterDisconnect(command, args) }).toEqual({

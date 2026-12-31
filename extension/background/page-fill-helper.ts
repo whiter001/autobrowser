@@ -71,8 +71,10 @@ export function applyFillValue(
     }
     node.focus()
     setValue(matched.value)
-    node.dispatchEvent(new Event('input', { bubbles: true }))
-    node.dispatchEvent(new Event('change', { bubbles: true }))
+    // shadow root 内的事件必须带 composed 才能越过 shadow 边界到达 document/body 上的委托监听
+    // （React 16 与 qiankun 微应用的受控表单常挂在 Shadow DOM 内，缺 composed 时 state 不更新）
+    node.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
+    node.dispatchEvent(new Event('change', { bubbles: true, composed: true }))
     return { found: true }
   }
 
@@ -86,16 +88,16 @@ export function applyFillValue(
     }
     node.focus()
     node.checked = normalized === 'true'
-    node.dispatchEvent(new Event('input', { bubbles: true }))
-    node.dispatchEvent(new Event('change', { bubbles: true }))
+    node.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
+    node.dispatchEvent(new Event('change', { bubbles: true, composed: true }))
     return { found: true, checked: node.checked }
   }
 
   if (node.isContentEditable && tagName !== 'INPUT' && tagName !== 'TEXTAREA') {
     node.focus()
     node.textContent = value
-    node.dispatchEvent(new Event('input', { bubbles: true }))
-    node.dispatchEvent(new Event('change', { bubbles: true }))
+    node.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
+    node.dispatchEvent(new Event('change', { bubbles: true, composed: true }))
     return { found: true }
   }
 
@@ -105,7 +107,7 @@ export function applyFillValue(
 
   node.focus()
   setValue(value)
-  node.dispatchEvent(new Event('input', { bubbles: true }))
-  node.dispatchEvent(new Event('change', { bubbles: true }))
+  node.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
+  node.dispatchEvent(new Event('change', { bubbles: true, composed: true }))
   return { found: true }
 }

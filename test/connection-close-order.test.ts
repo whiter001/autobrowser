@@ -267,6 +267,7 @@ function createDisplacedHarness() {
     tabs: { onRemoved: { addListener: () => {} } },
     debugger: { onEvent: { addListener: () => {} } },
     alarms: {
+      get: async () => undefined,
       create: () => {},
       onAlarm: {
         addListener: (listener: (alarm: { name?: string }) => void) =>
@@ -451,15 +452,21 @@ describe('extension heartbeat', () => {
       expect(intervals[0]?.delay).toBe(15_000)
       expect(timeouts).toHaveLength(1)
       expect(timeouts[0]?.delay).toBe(EXTENSION_HEARTBEAT_TIMEOUT_MS)
-      expect(timeouts[0]?.delay).toBe(15_000)
+      expect(timeouts[0]?.delay).toBe(30_000)
 
-      // interval 后续心跳：清掉上一次 ack 超时定时器并重新计时
+      // interval 后续心跳：未收到 ack 前不重排超时计时器（由 ack 到达时清除），
+      // 避免每 15s 重置导致 30s 超时永远触发不到
       intervals[0]!.callback()
       expect(sent).toHaveLength(2)
-      expect(timeouts).toHaveLength(2)
+      expect(timeouts).toHaveLength(1)
 
+      // 超时判定以真实墙钟为准：把发送时间与最近 ack 都推到阈值之外，模拟真实静默超时
+      state.connection.lastHeartbeatSentAt = new Date(
+        Date.now() - EXTENSION_HEARTBEAT_TIMEOUT_MS - 1_000,
+      ).toISOString()
+      state.connection.lastHeartbeatAt = null
       // 心跳超时：置 disconnected 错误并关闭 socket
-      timeouts[1]!.callback()
+      timeouts[0]!.callback()
       expect(statuses.at(-1)).toBe('disconnected')
       expect(errors.at(-1)).toEqual({
         message: 'relay heartbeat timeout',

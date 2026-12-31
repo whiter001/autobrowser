@@ -58,7 +58,12 @@ export const MAX_DOWNLOAD_RETRY_DELAY_MS = 60_000
 /** relay / 扩展连接与心跳相关。 */
 export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 45_000
 export const EXTENSION_HEARTBEAT_INTERVAL_MS = 15_000
-export const EXTENSION_HEARTBEAT_TIMEOUT_MS = 15_000
+/**
+ * 扩展发出心跳后等待 relay 回执的上限。必须大于心跳间隔（15s）才能容忍 SW 事件循环
+ * 一次卡顿，又要小于 relay 的 45s 静默超时，让扩展在 relay 判定前先自行重连；
+ * 取 30s（约两个心跳周期），避免旧值 15s 与间隔相等时一次调度延迟就误断健康连接。
+ */
+export const EXTENSION_HEARTBEAT_TIMEOUT_MS = 30_000
 export const RECONNECT_MAX_DELAY_MS = 60_000
 export const CONNECTION_WAIT_TIMEOUT_MS = 30_000
 
