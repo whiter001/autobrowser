@@ -5,6 +5,7 @@ import {
   deepGetElementById,
   deepQuerySelector,
   deepQuerySelectorAll,
+  deepQuerySelectorPreferVisible,
   deepTextIncludes,
   isDeepActiveElement,
 } from '../extension/background/deep-dom.js'
@@ -20,6 +21,7 @@ type MockNode = {
   style?: { display?: string; visibility?: string; opacity?: string | number } | null
   getAttribute?: (name: string) => string | null
   checkVisibility?: (options?: { checkVisibilityCSS?: boolean; checkOpacity?: boolean }) => boolean
+  getBoundingClientRect?: () => { width: number; height: number } | null
   ownerDocument?: {
     defaultView?: {
       getComputedStyle?: () => {
@@ -398,6 +400,94 @@ describe('deep dom traversal helpers', () => {
 
     expect(deepTextIncludes(root, 'missing', 25, 3)).toBe(false)
     expect(visits).toBe(4)
+  })
+
+  test('prefers the first visible candidate when the selector matches hidden copies first', () => {
+    const hiddenCopy: MockNode = {
+      tagName: 'BUTTON',
+      id: 'hidden-copy',
+      getBoundingClientRect: () => ({ width: 0, height: 0 }),
+    }
+    const visibleCopy: MockNode = {
+      tagName: 'BUTTON',
+      id: 'visible-copy',
+      getBoundingClientRect: () => ({ width: 695, height: 50 }),
+    }
+    const firstHost: MockNode = {
+      tagName: 'DIV',
+      shadowRoot: new MockRoot([hiddenCopy]),
+    }
+    const secondHost: MockNode = {
+      tagName: 'DIV',
+      shadowRoot: new MockRoot([visibleCopy]),
+    }
+    const root = new MockRoot([firstHost, secondHost])
+
+    expect(deepQuerySelectorAll(root, 'button')).toEqual([hiddenCopy, visibleCopy])
+    expect(deepQuerySelectorPreferVisible(root, 'button')).toBe(visibleCopy)
+  })
+
+  test('falls back to the first candidate when every candidate is hidden', () => {
+    const firstHidden: MockNode = {
+      tagName: 'BUTTON',
+      getBoundingClientRect: () => ({ width: 0, height: 0 }),
+    }
+    const secondHidden: MockNode = {
+      tagName: 'BUTTON',
+      style: { display: 'none' },
+    }
+    const host: MockNode = {
+      tagName: 'DIV',
+      shadowRoot: new MockRoot([firstHidden, secondHidden]),
+    }
+    const root = new MockRoot([host])
+
+    expect(deepQuerySelectorPreferVisible(root, 'button')).toBe(firstHidden)
+  })
+
+  test('returns null when no candidate matches', () => {
+    const root = new MockRoot([{ tagName: 'DIV' }])
+    expect(deepQuerySelectorPreferVisible(root, 'button')).toBeNull()
+  })
+
+  test('finds a visible candidate beyond 200 hidden matches without truncating', () => {
+    const candidates: MockNode[] = []
+    for (let index = 0; index < 250; index += 1) {
+      candidates.push({
+        tagName: 'BUTTON',
+        id: `hidden-${index}`,
+        getBoundingClientRect: () => ({ width: 0, height: 0 }),
+      })
+    }
+    const visible: MockNode = {
+      tagName: 'BUTTON',
+      id: 'visible-251',
+      getBoundingClientRect: () => ({ width: 10, height: 10 }),
+    }
+    candidates.push(visible)
+    const root = new MockRoot(candidates)
+
+    expect(deepQuerySelectorPreferVisible(root, 'button')).toBe(visible)
+  })
+
+  test('stops at the first visible match instead of scanning later candidates', () => {
+    const candidates: MockNode[] = Array.from({ length: 501 }, (_, index) => ({
+      tagName: 'BUTTON',
+      id: `visible-${index}`,
+      getBoundingClientRect: () => ({ width: 10, height: 10 }),
+    }))
+    const root = new MockRoot(candidates)
+    let matchCalls = 0
+    for (const candidate of candidates) {
+      const original = candidate.matches!
+      candidate.matches = (selector: string) => {
+        matchCalls += 1
+        return original(selector)
+      }
+    }
+
+    expect(deepQuerySelectorPreferVisible(root, 'button')).toBe(candidates[0]!)
+    expect(matchCalls).toBe(1)
   })
 
   test('traversal stats report visited and depth-limited open shadow roots', () => {

@@ -67,6 +67,31 @@ describe('tab and window CLI requests', () => {
     }
   })
 
+  test('uses global --tab as fallback handle for tab control subcommands', async () => {
+    const cases: Array<{ argv: string[]; command: string; args: Record<string, unknown> }> = [
+      { argv: ['--tab', 't9', 'tab', 'mute'], command: 'tab.mute', args: { handle: 't9' } },
+      { argv: ['--tab', 't9', 'tab', 'pin'], command: 'tab.pin', args: { handle: 't9' } },
+      {
+        argv: ['--tab', 't9', 'tab', 'duplicate'],
+        command: 'tab.duplicate',
+        args: { handle: 't9' },
+      },
+      // 位置参数优先于全局 --tab
+      { argv: ['--tab', 't9', 'tab', 'mute', 't2'], command: 'tab.mute', args: { handle: 't2' } },
+      { argv: ['--tab', 't9', 'tab', 'close'], command: 'tab.close', args: { handle: 't9' } },
+      { argv: ['--tab', 't9', 'tab', 'detach'], command: 'tab.detach', args: { handle: 't9' } },
+      // 既无位置参数也无 --tab 时仍用当前目标标签
+      { argv: ['tab', 'mute'], command: 'tab.mute', args: {} },
+    ]
+    for (const entry of cases) {
+      const result = await runCli(entry.argv)
+
+      expect(result.exitCode).toBe(0)
+      expect(result.fetchCalls).toHaveLength(1)
+      expect(result.fetchCalls[0]!.body).toEqual({ command: entry.command, args: entry.args })
+    }
+  })
+
   test('rejects extra arguments and unknown options before sending a request', async () => {
     for (const argv of [
       ['tab', 'pin', 't1', 'extra'],

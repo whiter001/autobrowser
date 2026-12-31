@@ -385,6 +385,41 @@ describe('click readiness script', () => {
     expect(dom.run(buildClickReadinessSource('#btn'))).toMatchObject({ ready: true })
   })
 
+  test('accepts a shadow target descendant whose parentNode is the target button', () => {
+    // 命中 shadow 内目标 button 的后代 span 时，compose 必须先在 shadow 树内沿 parentNode
+    // 回到目标 button，而不是直接跳到 host 把目标自身误判为遮挡。
+    const { dom, target } = createTargetDom()
+    target.tagName = 'BUTTON'
+    const host = new FakeElement(dom.document)
+    host.id = 'mdn-color-theme'
+    const span = new FakeElement(dom.document)
+    span.tagName = 'SPAN'
+    span.textContent = '主题'
+    span.parentNode = target
+    span.rootNode = { host }
+    dom.document.hit = span
+
+    expect(dom.run(buildClickReadinessSource('#btn'))).toMatchObject({ ready: true })
+  })
+
+  test('still reports an external overlay over a shadow target descendant as obstructed', () => {
+    const { dom, target } = createTargetDom()
+    target.tagName = 'BUTTON'
+    const span = new FakeElement(dom.document)
+    span.parentNode = target
+    span.rootNode = { host: target }
+    const overlay = dom.addElement('#overlay')
+    overlay.id = 'overlay'
+    overlay.className = 'mask'
+    dom.document.hit = overlay
+
+    expect(dom.run(buildClickReadinessSource('#btn'))).toMatchObject({
+      ready: false,
+      reason: 'obstructed',
+      blocker: { tag: 'div', id: 'overlay', className: 'mask' },
+    })
+  })
+
   test('reports ready when the hit is inside an open shadow root retargeted to its host', () => {
     const dom = new FakeDom()
     const host = new FakeElement(dom.document)

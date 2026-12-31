@@ -72,6 +72,75 @@ describe('page input element not found handling', () => {
   })
 })
 
+describe('is checked state', () => {
+  function createStatePageInput(node: unknown) {
+    return createPageInputDomain(
+      stub<PageInputDependencies>({
+        state: createExtensionState(1),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: stub<ResolveElementSelectorForTab>(
+          async (_tabId: unknown, selector: unknown) => ({
+            tab: { id: 1 },
+            resolvedSelector: selector,
+          }),
+        ),
+        resolveFrameTarget: stubResolveFrameTarget({}),
+        getFrameExecutionContext: stubGetFrameExecutionContext({}),
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => ({
+            tab: { id: 1 },
+            response: { result: undefined },
+            value: executePageExpression(expression, {
+              querySelectorAll: () => [node],
+            }),
+          }),
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
+  }
+
+  test('reads aria-checked for elements without a checked property', async () => {
+    const pageInput = createStatePageInput({
+      tagName: 'BUTTON',
+      matches: (selector: string) => selector === '#switch',
+      getAttribute: (name: string) => (name === 'aria-checked' ? 'true' : null),
+    })
+
+    await expect(pageInput.checkIsState(1, '#switch', 'checked', null)).resolves.toEqual({
+      found: true,
+      state: 'checked',
+      value: true,
+    })
+  })
+
+  test('keeps native checked semantics when the element has a checked property', async () => {
+    const pageInput = createStatePageInput({
+      tagName: 'INPUT',
+      type: 'checkbox',
+      checked: false,
+      matches: (selector: string) => selector === '#native',
+      getAttribute: (name: string) => (name === 'aria-checked' ? 'true' : null),
+    })
+
+    await expect(pageInput.checkIsState(1, '#native', 'checked', null)).resolves.toEqual({
+      found: true,
+      state: 'checked',
+      value: false,
+    })
+  })
+
+  test('returns false when the element is missing', async () => {
+    const pageInput = createStatePageInput(null)
+
+    await expect(pageInput.checkIsState(1, '#missing', 'checked', null)).resolves.toEqual({
+      found: true,
+      state: 'checked',
+      value: false,
+    })
+  })
+})
+
 describe('get url/title via tab metadata', () => {
   function createMetadataPageInput() {
     const evaluateCalls: string[] = []

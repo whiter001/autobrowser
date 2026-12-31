@@ -330,6 +330,173 @@ describe('page observe search', () => {
     expect(result.hint).toContain('/签到|打卡|抽奖/')
   })
 
+  test('includes visible open shadow root text in search matches', async () => {
+    const shadowButton = {
+      tagName: 'BUTTON',
+      childNodes: [{ nodeType: 3, textContent: '记住语言' }],
+    }
+    const shadowRoot = {
+      childNodes: [],
+      querySelectorAll: (selector: string) => (selector === '*' ? [shadowButton] : []),
+    }
+    const host = {
+      tagName: 'MDN-COLOR-THEME',
+      shadowRoot,
+      querySelectorAll: () => [],
+    }
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: createObserveState(),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            const value = new Function('document', `return ${expression}`)({
+              readyState: 'complete',
+              body: { innerText: '主页面内容' },
+              querySelectorAll: (selector: string) => (selector === '*' ? [host] : []),
+            })
+            return { tab: { id: 1 }, response: { result: {} }, value }
+          },
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
+
+    const result = await pageObserve.searchPageText(1, { query: '记住语言', context: 0 }, null)
+
+    expect(result.totalMatches).toBe(1)
+    expect(result.windows[0]?.lines.map((line) => line.text)).toContain('记住语言')
+  })
+
+  test('keeps light DOM line numbers unchanged when shadow text is appended', async () => {
+    const shadowButton = {
+      tagName: 'BUTTON',
+      childNodes: [{ nodeType: 3, textContent: '记住语言' }],
+    }
+    const shadowRoot = {
+      childNodes: [],
+      querySelectorAll: (selector: string) => (selector === '*' ? [shadowButton] : []),
+    }
+    const host = { tagName: 'MDN-COLOR-THEME', shadowRoot, querySelectorAll: () => [] }
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: createObserveState(),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            const value = new Function('document', `return ${expression}`)({
+              readyState: 'complete',
+              body: { innerText: '主页面内容' },
+              querySelectorAll: (selector: string) => (selector === '*' ? [host] : []),
+            })
+            return { tab: { id: 1 }, response: { result: {} }, value }
+          },
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
+
+    const result = await pageObserve.searchPageText(1, { query: '主页面内容', context: 0 }, null)
+
+    expect(result.totalMatches).toBe(1)
+    expect(result.windows[0]?.lines).toEqual([
+      { line: 1, text: '主页面内容', matched: true, truncated: false },
+    ])
+  })
+
+  test('matches adjacent inline shadow text as a single searchable line', async () => {
+    const shadowButton = {
+      tagName: 'BUTTON',
+      childNodes: [
+        { tagName: 'SPAN', childNodes: [{ nodeType: 3, textContent: '记住' }] },
+        { tagName: 'SPAN', childNodes: [{ nodeType: 3, textContent: '语言' }] },
+      ],
+    }
+    const shadowRoot = { childNodes: [shadowButton] }
+    const host = { tagName: 'MDN-COLOR-THEME', shadowRoot, querySelectorAll: () => [] }
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: createObserveState(),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            const value = new Function('document', `return ${expression}`)({
+              readyState: 'complete',
+              body: { innerText: '主页面内容' },
+              querySelectorAll: (selector: string) => (selector === '*' ? [host] : []),
+            })
+            return { tab: { id: 1 }, response: { result: {} }, value }
+          },
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
+
+    const result = await pageObserve.searchPageText(1, { query: '记住语言', context: 0 }, null)
+
+    expect(result.totalMatches).toBe(1)
+    expect(result.windows[0]?.lines.map((line) => line.text)).toContain('记住语言')
+  })
+
+  test('matches inline shadow text mixed with sibling text nodes', async () => {
+    const shadowDiv = {
+      tagName: 'DIV',
+      childNodes: [
+        { nodeType: 3, textContent: 'Hello ' },
+        { tagName: 'SPAN', childNodes: [{ nodeType: 3, textContent: 'world' }] },
+        { nodeType: 3, textContent: '!' },
+      ],
+    }
+    const shadowRoot = { childNodes: [shadowDiv] }
+    const host = { tagName: 'MDN-COLOR-THEME', shadowRoot, querySelectorAll: () => [] }
+    const pageObserve = createPageObserveDomain(
+      stub<PageObserveDependencies>({
+        state: createObserveState(),
+        getTargetTab: async () => stubTab(1),
+        resolveElementSelectorForTab: async () => {
+          throw new Error('not used')
+        },
+        resolveFrameTarget: async () => {
+          throw new Error('not used')
+        },
+        evaluateInTabContext: stub<EvaluateInTabContext>(
+          async (_tabId: unknown, expression: string) => {
+            const value = new Function('document', `return ${expression}`)({
+              readyState: 'complete',
+              body: { innerText: '主页面内容' },
+              querySelectorAll: (selector: string) => (selector === '*' ? [host] : []),
+            })
+            return { tab: { id: 1 }, response: { result: {} }, value }
+          },
+        ),
+        sendDebuggerCommand: stubDebuggerCommand(undefined),
+      }),
+    )
+
+    const result = await pageObserve.searchPageText(1, { query: 'Hello world!' }, null)
+
+    expect(result.totalMatches).toBe(1)
+    expect(result.windows[0]?.lines.map((line) => line.text)).toContain('Hello world!')
+  })
+
   test('reads readyState from the live document instead of hardcoding complete', async () => {
     const expressions: string[] = []
     const pageObserve = createPageObserveDomain(

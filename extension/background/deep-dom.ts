@@ -16,6 +16,7 @@ interface DeepDomNodeLike {
   } | null
   shadowRoot?: DeepDomRootLike | null
   matches?: (selector: string) => boolean
+  getBoundingClientRect?: () => { width?: number; height?: number } | null
 }
 
 interface DeepDomTextNodeLike {
@@ -354,6 +355,87 @@ export function deepQuerySelector(
   maxDepth: number = 25,
 ): DeepDomNodeLike | null {
   return deepQuerySelectorAll(root, selector, maxDepth, 1)[0] || null
+}
+
+/** 节点是否可见：跳过隐藏属性/样式，有渲染盒时排除 0x0 的隐藏副本。 */
+function isDeepDomNodeVisible(node: DeepDomNodeLike): boolean {
+  if (node.hidden === true) return false
+  if (typeof node.getAttribute === 'function') {
+    const hiddenAttribute = node.getAttribute('hidden')
+    if (hiddenAttribute !== null && hiddenAttribute !== undefined) return false
+  }
+  if (node.style && (node.style.display === 'none' || node.style.visibility === 'hidden')) {
+    return false
+  }
+  if (typeof node.checkVisibility === 'function') {
+    try {
+      if (!node.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true })) return false
+    } catch {
+      // 非标准/残缺 mock：回落到样式与几何判断。
+    }
+  }
+  const view = node.ownerDocument?.defaultView
+  if (view && typeof view.getComputedStyle === 'function') {
+    try {
+      const style = view.getComputedStyle(node)
+      if (style && (style.display === 'none' || style.visibility === 'hidden')) return false
+    } catch {
+      // mock 的 getComputedStyle 可能不完整，保持可见。
+    }
+  }
+  if (typeof node.getBoundingClientRect === 'function') {
+    try {
+      const rect = node.getBoundingClientRect()
+      if (rect && ((rect.width ?? 0) <= 0 || (rect.height ?? 0) <= 0)) return false
+    } catch {
+      // 几何读取异常时按样式判断结果为准。
+    }
+  }
+  return true
+}
+
+/**
+ * 与 deepQuerySelector 相同的深度查询，但多命中时优先返回第一个可见候选。
+ *
+ * 同一选择器常同时命中隐藏副本与真实可见元素（例如组件库为样式/测量保留的 0x0 input），
+ * 单取第一个会落到隐藏副本上，导致 fill/read-back 与 type/focus 操作不同节点。
+ * 惰性遍历：匹配到第一个可见节点立刻停止；全部候选都不可见时回退第一个候选，
+ * 保持隐藏 input 等既有场景可用。maxMatches 只限制参与判断的匹配节点数。
+ */
+export function deepQuerySelectorPreferVisible(
+  root: DeepDomRootLike | null | undefined,
+  selector: string,
+  maxDepth: number = 25,
+  maxMatches: number = 50_000,
+): DeepDomNodeLike | null {
+  const depthLimit = normalizeMaxDepth(maxDepth)
+  const matchLimit = normalizeMaxNodes(maxMatches)
+  let first: DeepDomNodeLike | null = null
+  let found: DeepDomNodeLike | null = null
+  let matched = 0
+
+  walkDeepDomRoots<Set<DeepDomNodeLike> | null>(root, depthLimit, {
+    stopCheck: () => found !== null || matched >= matchLimit,
+    // :scope 必须相对查询根求值，不能用 node.matches 改成相对候选节点。
+    prepareRoot: (currentRoot) =>
+      selector.includes(':scope') ? new Set(toArray(currentRoot.querySelectorAll(selector))) : null,
+    visitNode: (node, _depth, scoped) => {
+      if (found !== null) return 'stop-all'
+      if (matched >= matchLimit) return 'stop-all'
+      const isMatch = scoped
+        ? scoped.has(node)
+        : typeof node.matches === 'function' && node.matches(selector)
+      if (!isMatch) return undefined
+      matched += 1
+      if (first === null) first = node
+      if (isDeepDomNodeVisible(node)) {
+        found = node
+        return 'stop-all'
+      }
+      return matched >= matchLimit ? 'stop-all' : undefined
+    },
+  })
+  return found ?? first
 }
 
 /**

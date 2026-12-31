@@ -93,14 +93,17 @@ const BLOCKER_DESCRIBE_SOURCE = `const describe = (value) => {
     return { tag, id: value.id || null, className: className || null, text: text || null };
   };`
 
-// 事件/shadow 命中判断：从节点沿 composed 树向上找到目标，覆盖 shadow host 的情况
+// 事件/shadow 命中判断：从节点沿 composed 树向上找到目标，覆盖 shadow host 的情况。
+// 必须先走 parentNode：shadow 内目标的后代（如目标 button 里的 span）命中后应先在
+// shadow 树内向上回到目标；只有走到 shadow root 自身（parentNode 为 null）时才跨出到 host，
+// 否则会直接跳到 host 而跳过 shadow 内的目标。
 const COMPOSE_SOURCE = `const compose = (start, target) => {
     let current = start;
     for (let depth = 0; current && depth < 50; depth += 1) {
       if (current === target) return true;
+      if (current.parentNode) { current = current.parentNode; continue; }
       const root = typeof current.getRootNode === 'function' ? current.getRootNode() : null;
-      if (root && root.host) { current = root.host; continue; }
-      current = current.parentNode || null;
+      current = root && root.host ? root.host : null;
     }
     return false;
   };`

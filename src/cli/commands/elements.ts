@@ -347,8 +347,16 @@ const SCROLL_NUMBER_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
  * - 两个数字是页面 XY 滚动（先 deltaX 后 deltaY）。
  *
  * 其余按"选择器 + deltaX + deltaY"理解，兼容 scroll '#main' 0 1800 与 scroll '' 0 1800。
+ * 不支持 -- 开头的选项（如 --direction/--amount）：直接拒绝并提示改用位置参数。
  */
 export function parseScrollArgs(rest: string[]): ScrollArgs {
+  for (const token of rest) {
+    if (token.startsWith('--')) {
+      throw new Error(
+        `unsupported scroll option: ${token} (use positional arguments, e.g. 'scroll 1500' or 'scroll 0 1500')`,
+      )
+    }
+  }
   const [first] = rest
 
   if (first !== undefined && SCROLL_NUMBER_PATTERN.test(first.trim())) {

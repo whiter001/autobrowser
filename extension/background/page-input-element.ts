@@ -37,7 +37,7 @@ export function createElementCommands(pageContext: PageInputContext) {
       tab.id,
       `(() => {
         ${MONACO_INPUT_HELPER_SOURCE}
-        const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
+        const node = deepQuerySelectorPreferVisible(document, ${JSON.stringify(resolvedSelector)});
         if (!node) return { found: false };
         const monaco = findMonacoInput(node);
         if (monaco) return { found: true, monaco: true, ...focusMonacoInput(monaco) };
@@ -67,7 +67,7 @@ export function createElementCommands(pageContext: PageInputContext) {
     const { value: result } = await evaluateInTabContext<ElementActionResult>(
       tab.id,
       `(() => {
-        const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
+        const node = deepQuerySelectorPreferVisible(document, ${JSON.stringify(resolvedSelector)});
         if (!node) return { found: false };
         node.focus();
         // React 会在元素自身包装 value setter 并追踪旧值，直接赋值会被当成无变化；
@@ -106,7 +106,7 @@ export function createElementCommands(pageContext: PageInputContext) {
     >(
       tab.id,
       `(() => {
-        const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
+        const node = deepQuerySelectorPreferVisible(document, ${JSON.stringify(resolvedSelector)});
         if (!node) return { found: false };
         const current = node.checked === true;
         // 已经是目标状态就直接返回：幂等，不聚焦、不点击、不派发事件，
@@ -137,7 +137,7 @@ export function createElementCommands(pageContext: PageInputContext) {
     const { value: current } = await evaluateInTabContext<ElementActionResult>(
       tab.id,
       `(() => {
-        const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
+        const node = deepQuerySelectorPreferVisible(document, ${JSON.stringify(resolvedSelector)});
         if (!node) return { found: true, checked: ${checked} };
         return { found: true, checked: node.checked === true };
       })()`,
@@ -165,13 +165,24 @@ export function createElementCommands(pageContext: PageInputContext) {
         ${
           selector
             ? `
-        const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
+        const node = deepQuerySelectorPreferVisible(document, ${JSON.stringify(resolvedSelector)});
         if (!node) return { found: false };
-        node.scrollIntoView({ block: 'center', inline: 'center' });
+        try {
+          node.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+        } catch (error) {
+          // jsdom/旧实现可能不认 behavior 选项，回退原参数保持可用。
+          node.scrollIntoView({ block: 'center', inline: 'center' });
+        }
         `
             : ''
         }
-        window.scrollBy(${deltaX}, ${deltaY});
+        try {
+          window.scrollBy({ left: ${deltaX}, top: ${deltaY}, behavior: 'instant' });
+        } catch (error) {
+          // CSS scroll-behavior: smooth 会让滚动异步进行、后台 rAF 节流时可能完全不生效，
+          // 优先 instant；不支持 options 的 mock/jsdom 回退到两参数形式。
+          window.scrollBy(${deltaX}, ${deltaY});
+        }
         return { found: true, scrolled: true };
       })()`,
       withFrameSelectorOptions(
@@ -196,7 +207,7 @@ export function createElementCommands(pageContext: PageInputContext) {
     const { tab, resolvedSelector } = await resolveElementSelectorForTab(tabId, selector)
     const checkJs = {
       visible: `(() => {
-        const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
+        const node = deepQuerySelectorPreferVisible(document, ${JSON.stringify(resolvedSelector)});
         if (!node) return false;
         const rect = node.getBoundingClientRect();
         const style = node.ownerDocument.defaultView.getComputedStyle(node);
@@ -204,19 +215,21 @@ export function createElementCommands(pageContext: PageInputContext) {
           style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
       })()`,
       enabled: `(() => {
-        const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
+        const node = deepQuerySelectorPreferVisible(document, ${JSON.stringify(resolvedSelector)});
         return node && !node.disabled;
       })()`,
       checked: `(() => {
-        const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
-        return node && node.checked === true;
+        const node = deepQuerySelectorPreferVisible(document, ${JSON.stringify(resolvedSelector)});
+        if (!node) return false;
+        if ('checked' in node) return node.checked === true;
+        return typeof node.getAttribute === 'function' && node.getAttribute('aria-checked') === 'true';
       })()`,
       disabled: `(() => {
-        const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
+        const node = deepQuerySelectorPreferVisible(document, ${JSON.stringify(resolvedSelector)});
         return node && node.disabled === true;
       })()`,
       focused: `(() => {
-        const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
+        const node = deepQuerySelectorPreferVisible(document, ${JSON.stringify(resolvedSelector)});
         return node && isDeepActiveElement(document, node);
       })()`,
     }
@@ -268,7 +281,7 @@ export function createElementCommands(pageContext: PageInputContext) {
       const { value } = await evaluateInTabContext<{ found: boolean; value: TValue }>(
         resolvedTabId,
         `(() => {
-          const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
+          const node = deepQuerySelectorPreferVisible(document, ${JSON.stringify(resolvedSelector)});
           if (!node) return { found: false };
           return { found: true, value: (${valueExpression}) };
         })()`,
@@ -362,7 +375,7 @@ export function createElementCommands(pageContext: PageInputContext) {
       `(() => {
         ${getFillValueHelperSource()}
         ${MONACO_INPUT_HELPER_SOURCE}
-        const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
+        const node = deepQuerySelectorPreferVisible(document, ${JSON.stringify(resolvedSelector)});
         if (!node) {
           return { found: false };
         }
@@ -454,7 +467,7 @@ export function createElementCommands(pageContext: PageInputContext) {
         tabId,
         `(() => {
           ${MONACO_INPUT_HELPER_SOURCE}
-          const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
+          const node = deepQuerySelectorPreferVisible(document, ${JSON.stringify(resolvedSelector)});
           const monaco = node && findMonacoInput(node);
           const focused = hasMonacoInputFocus(monaco?.input);
           return { focused, text: focused ? copyMonacoSelection(monaco.input) : null };
@@ -506,7 +519,7 @@ export function createElementCommands(pageContext: PageInputContext) {
       const { value } = await evaluateInTabContext<{ observedValue: string | null }>(
         tab.id,
         `(() => {
-          const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
+          const node = deepQuerySelectorPreferVisible(document, ${JSON.stringify(resolvedSelector)});
           if (!node) return { observedValue: null };
           const current = node.type === 'checkbox' || node.type === 'radio'
             ? String(node.checked)
@@ -542,7 +555,7 @@ export function createElementCommands(pageContext: PageInputContext) {
     await evaluateInTabContext(
       tab.id,
       `(() => {
-        const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
+        const node = deepQuerySelectorPreferVisible(document, ${JSON.stringify(resolvedSelector)});
         if (!node) return { found: false };
         node.focus();
         return { found: true };
@@ -651,9 +664,13 @@ export function createElementCommands(pageContext: PageInputContext) {
       tab.id,
       `(() => {
         try {
-          const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
+          const node = deepQuerySelectorPreferVisible(document, ${JSON.stringify(resolvedSelector)});
           if (!node) return { found: false, reason: 'element not found' };
-          node.scrollIntoView({ block: 'center', inline: 'center' });
+          try {
+            node.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+          } catch (error) {
+            node.scrollIntoView({ block: 'center', inline: 'center' });
+          }
           return { found: true, selector: ${JSON.stringify(selector)} };
         } catch (error) {
           return {
@@ -702,7 +719,7 @@ export function createElementCommands(pageContext: PageInputContext) {
         expression: `(() => {
         ${getPageContextHelpersSource()}
 
-        const node = deepQuerySelector(document, ${JSON.stringify(resolvedSelector)});
+        const node = deepQuerySelectorPreferVisible(document, ${JSON.stringify(resolvedSelector)});
         return node && node.tagName === 'INPUT' && node.type === 'file' ? node : null;
       })()`,
         awaitPromise: true,

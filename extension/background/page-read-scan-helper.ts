@@ -1,4 +1,5 @@
 import type { ReadPageStopReason } from '../../src/core/read-page.js'
+import { collectOpenShadowText } from './shadow-text.js'
 
 /** 页内扫描读取的样式属性；只在编译期使用，不参与序列化。 */
 interface ReadPageScanStyle {
@@ -330,6 +331,9 @@ export async function scanPageText(
   }
 
   const capture = createReadPageTextCapture()
+  // shadow 文本用独立捕获流做跨屏重叠去重：拼进 light 每屏文本会破坏 light 的重叠去重，
+  // 而只在结束时取一次又会漏掉滚动虚拟化/懒加载后变化的 shadow 内容。
+  const shadowCapture = createReadPageTextCapture()
 
   const originalScrollTop = getScrollTop()
   let screens = 0
@@ -375,6 +379,7 @@ export async function scanPageText(
       if (detectDocumentChange()) break
 
       capture.append(readScreenText())
+      shadowCapture.append(collectOpenShadowText(doc))
       screens += 1
 
       if (capture.chars >= captureLimit) {
@@ -432,17 +437,52 @@ export async function scanPageText(
     }
   }
 
+  const truncateText = (value: string, limit: number): { text: string; truncated: boolean } => {
+    if (value.length <= limit) return { text: value, truncated: false }
+    let cut = value.slice(0, Math.max(0, limit))
+    const last = cut.charCodeAt(cut.length - 1)
+    if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, cut.length - 1)
+    return { text: cut, truncated: true }
+  }
+
   let text = capture.lines.join('\n')
   if (text.length > captureLimit) {
-    text = text.slice(0, captureLimit)
-    const last = text.charCodeAt(text.length - 1)
-    if (last >= 0xd800 && last <= 0xdbff) text = text.slice(0, text.length - 1)
+    text = truncateText(text, captureLimit).text
     stopReason = 'captureLimit'
     complete = false
   }
+  // shadow 文本只在扫描结束后追加一次：若拼进每屏文本，light DOM 跨屏增长时
+  // 相邻屏的前缀/后缀重叠去重会失效，导致正文与 shadow 块在多屏间反复重复。
+  // 页面在扫描期间已经导航时丢弃全部 shadow 捕获，避免把新页面 shadow 混进旧页面结果。
+  const shadowText = !documentChanged && !locationChanged() ? shadowCapture.lines.join('\n') : ''
+  if (shadowText) {
+    if (!text) {
+      const truncatedShadow = truncateText(shadowText, captureLimit)
+      text = truncatedShadow.text
+      if (truncatedShadow.truncated) {
+        stopReason = 'captureLimit'
+        complete = false
+      }
+    } else {
+      const available = captureLimit - text.length
+      // 至少给分隔换行和 shadow 文本各留 1 个字符，否则视为预算耗尽。
+      if (available > 1) {
+        const truncatedShadow = truncateText(shadowText, available - 1)
+        if (truncatedShadow.text) text = `${text}\n${truncatedShadow.text}`
+        if (truncatedShadow.truncated) {
+          stopReason = 'captureLimit'
+          complete = false
+        }
+      } else {
+        stopReason = 'captureLimit'
+        complete = false
+      }
+    }
+  }
   if (!text.trim()) {
     // 空文本不能证明「已读完」：没有文本就明确说明没有读到内容。
-    stopReason = 'noText'
+    // captureLimit 截断到空（如只剩半个代理对）时保留预算耗尽原因，不误报 noText。
+    if (stopReason !== 'captureLimit') stopReason = 'noText'
     complete = false
   }
 

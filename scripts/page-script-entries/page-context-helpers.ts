@@ -14,6 +14,7 @@ import {
   deepGetElementById,
   deepQuerySelector,
   deepQuerySelectorAll,
+  deepQuerySelectorPreferVisible,
   deepTextIncludes,
   isDeepActiveElement,
   normalizeMaxDepth,
@@ -50,6 +51,7 @@ target.__autobrowserPageScriptExports = {
   deepTextIncludes,
   deepQuerySelectorAll,
   deepQuerySelector,
+  deepQuerySelectorPreferVisible,
   deepGetElementById,
   isDeepActiveElement,
 }

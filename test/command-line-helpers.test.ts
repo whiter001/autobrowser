@@ -705,6 +705,10 @@ describe('cli helpers', () => {
       'unexpected extra argument for scroll',
     )
     expect(() => parseScrollArgs(['600', 'soon'])).toThrow('invalid scroll deltaY')
+    // 选项风格参数不能被当成 CSS 选择器或数字
+    expect(() => parseScrollArgs(['--direction', 'down', '--amount', '1500'])).toThrow(
+      'unsupported scroll option',
+    )
   })
 
   test('routes numeric scroll arguments as page scrolling instead of CSS selectors', async () => {
@@ -748,6 +752,12 @@ describe('cli helpers', () => {
     expect(cliErrorPayload(extra.stdout).error.message).toContain(
       'unexpected extra argument for scroll',
     )
+
+    const optionStyle = await runCli(['scroll', '--direction', 'down', '--amount', '1500'])
+    expect(optionStyle.exitCode).toBe(1)
+    expect(optionStyle.fetchCalls).toHaveLength(0)
+    expect(cliErrorPayload(optionStyle.stdout).error.code).toBe('CLI_INVALID_ARGUMENT')
+    expect(cliErrorPayload(optionStyle.stdout).error.message).toContain('unsupported scroll option')
   })
 
   test('documents the three scroll forms in help output', async () => {

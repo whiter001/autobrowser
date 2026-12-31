@@ -264,22 +264,41 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
     'autobrowser tab attach <tN> [--readonly]',
     ['当该标签页归属其他工作区时失败并返回 TAB_BUSY。'],
   ],
-  'tab.detach': ['解除标签页与当前工作区的附着，不关闭也不重载它。', 'autobrowser tab detach [tN]'],
+  'tab.detach': [
+    '解除标签页与当前工作区的附着，不关闭也不重载它。',
+    'autobrowser tab detach [tN]',
+    ['不传位置 tN 时可用全局 --tab <tN> 指定目标标签；位置参数与 --tab 同时给出时位置参数优先。'],
+  ],
   'tab.select': ['按句柄选择标签页。', 'autobrowser tab select <tN>'],
   'tab.close': [
     '关闭当前标签页或指定标签页（用 `close all` 关闭全部标签页；工作区模式下 close all 仅关闭归属的标签页）。',
     'autobrowser tab close [tN]',
+    ['不传位置 tN 时可用全局 --tab <tN> 指定目标标签；位置参数与 --tab 同时给出时位置参数优先。'],
   ],
-  'tab.pin': ['置顶标签；不传 tN 时用当前目标标签。', 'autobrowser tab pin [tN]'],
-  'tab.unpin': ['取消标签置顶；不传 tN 时用当前目标标签。', 'autobrowser tab unpin [tN]'],
+  'tab.pin': [
+    '置顶标签；不传 tN 时用当前目标标签。',
+    'autobrowser tab pin [tN]',
+    ['不传位置 tN 时可用全局 --tab <tN> 指定目标标签；位置参数与 --tab 同时给出时位置参数优先。'],
+  ],
+  'tab.unpin': [
+    '取消标签置顶；不传 tN 时用当前目标标签。',
+    'autobrowser tab unpin [tN]',
+    ['不传位置 tN 时可用全局 --tab <tN> 指定目标标签；位置参数与 --tab 同时给出时位置参数优先。'],
+  ],
   'tab.mute': [
     '静音标签；mute 是浏览器级标签静音（不限于 video 元素），不传 tN 时用当前目标标签。',
     'autobrowser tab mute [tN]',
+    ['不传位置 tN 时可用全局 --tab <tN> 指定目标标签；位置参数与 --tab 同时给出时位置参数优先。'],
   ],
-  'tab.unmute': ['取消标签静音；不传 tN 时用当前目标标签。', 'autobrowser tab unmute [tN]'],
+  'tab.unmute': [
+    '取消标签静音；不传 tN 时用当前目标标签。',
+    'autobrowser tab unmute [tN]',
+    ['不传位置 tN 时可用全局 --tab <tN> 指定目标标签；位置参数与 --tab 同时给出时位置参数优先。'],
+  ],
   'tab.duplicate': [
     '复制标签并返回新 tab 摘要，但不改变当前目标标签；不传 tN 时复制当前目标标签。',
     'autobrowser tab duplicate [tN]',
+    ['不传位置 tN 时可用全局 --tab <tN> 指定目标标签；位置参数与 --tab 同时给出时位置参数优先。'],
   ],
   'tab.closed': [
     '查看并恢复最近关闭的标签页或窗口（基于 Chrome sessions API；与 history 不同，恢复能带回原窗口和浏览历史栈）。',
@@ -746,6 +765,8 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
       '选择器：滚动指定元素。scroll "#main" 0 1800 中第二个参数是 deltaX、第三个是 deltaY。',
       'scroll "" 0 1800 是空选择器写法，等价于页面纵向滚动 1800。',
       '滚动距离必须是有限数字，多余的位置参数会被拒绝。',
+      '不支持 --direction/--amount 等选项：纵向滚动直接 autobrowser scroll 1500 或 autobrowser scroll 0 1500。',
+      '页面滚动与 scrollintoview 使用 instant 行为，避免 CSS scroll-behavior:smooth 与后台标签动画节流导致滚动不动。',
     ],
   ],
   scrollintoview: [
@@ -763,7 +784,13 @@ const HELP_TEXT: Record<string, HelpTextEntry> = {
   ],
   upload: ['通过文件输入框上传文件。', 'autobrowser upload <selector> <files...>'],
   frame: ['选择一个 frame。', 'autobrowser frame <@fN|selector|top>'],
-  is: ['检查元素状态。', 'autobrowser is <visible|enabled|checked|disabled|focused> <selector>'],
+  is: [
+    '检查元素状态。',
+    'autobrowser is <visible|enabled|checked|disabled|focused> <selector>',
+    [
+      'checked 先看原生 checked 属性；无该属性的元素（如 role=switch / role=checkbox）读取 aria-checked="true"。',
+    ],
+  ],
   get: [
     '读取页面或元素数据。',
     'autobrowser get <attribute> [selector]',

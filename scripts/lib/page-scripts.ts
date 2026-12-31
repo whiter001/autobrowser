@@ -70,6 +70,7 @@ const WRAPPED_SCRIPTS: readonly WrappedScriptSpec[] = [
       'deepTextIncludes',
       'deepQuerySelectorAll',
       'deepQuerySelector',
+      'deepQuerySelectorPreferVisible',
       'deepGetElementById',
       'isDeepActiveElement',
     ],
@@ -127,7 +128,7 @@ const WRAPPED_SCRIPTS: readonly WrappedScriptSpec[] = [
     constant: 'SEARCH_TEXT_MATCH_HELPERS_SOURCE',
     entry: 'scripts/page-script-entries/search-text-match-helpers.ts',
     accessor: 'getSearchTextMatchHelpersSource',
-    bindings: ['computeSearchPageTextMatches'],
+    bindings: ['computeSearchPageTextMatches', 'collectOpenShadowText'],
   },
   {
     constant: 'READ_PAGE_SCAN_HELPERS_SOURCE',

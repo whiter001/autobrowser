@@ -34,7 +34,8 @@ function helpRequestedInArgs(args: string[], context: CommandContext, helpPath: 
 
 /**
  * 可选 handle 的标签控制子命令（pin/unpin/mute/unmute/duplicate）：帮助优先于参数错误，
- * `--` 开头的 token 视为不支持的选项而不是 handle；不传 handle 时用当前目标标签。
+ * `--` 开头的 token 视为不支持的选项而不是 handle；不传位置 handle 时用全局 `--tab`
+ * 兜底，再没有就用当前目标标签。
  */
 async function handleTabControlAction(
   tabAction: string,
@@ -54,7 +55,10 @@ async function handleTabControlAction(
       details: { path: `tab ${tabAction}` },
     })
   }
-  await requestAndWrite(context, `tab.${tabAction}`, handle ? { handle } : {})
+  // 控制面子命令的描述符没有 tab: true，connection-flow 不会注入 args.tabId；
+  // 这里把全局 --tab 作为位置参数的兜底写进 handle（位置参数优先），不发 tabId。
+  const target = handle || context.flags.tab || undefined
+  await requestAndWrite(context, `tab.${tabAction}`, target ? { handle: target } : {})
   return 0
 }
 
@@ -346,7 +350,8 @@ async function handleTab(rest: string[], context: CommandContext): Promise<numbe
       const handle = tabArgs[0]
       if (helpRequested(handle, context, ['tab', 'detach'])) return 0
       if (handle?.startsWith('--')) throw new Error(`unsupported tab detach option: ${handle}`)
-      await requestAndWrite(context, 'tab.detach', handle ? { handle } : {})
+      const target = handle || context.flags.tab || undefined
+      await requestAndWrite(context, 'tab.detach', target ? { handle: target } : {})
       return 0
     }
 
@@ -364,7 +369,8 @@ async function handleTab(rest: string[], context: CommandContext): Promise<numbe
       if (helpRequested(handle, context, ['tab', 'close'])) {
         return 0
       }
-      await requestAndWrite(context, 'tab.close', handle ? { handle } : {})
+      const target = handle || context.flags.tab || undefined
+      await requestAndWrite(context, 'tab.close', target ? { handle: target } : {})
       return 0
     }
 

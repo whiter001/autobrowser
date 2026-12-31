@@ -91,8 +91,10 @@ export function createSearchFeature({
         const limit = ${limit};
         const lineMax = ${SEARCH_LINE_MAX_LENGTH};
         const readyState = document.readyState;
-        const rawText = document.body?.innerText ?? '';
 ${getSearchTextMatchHelpersSource()}
+        const lightText = document.body?.innerText ?? '';
+        const shadowText = collectOpenShadowText(document);
+        const rawText = lightText && shadowText ? lightText + '\\n' + shadowText : lightText || shadowText;
         return computeSearchPageTextMatches(rawText, query, pattern, regexFlags,
           context, limit, lineMax, readyState, ${startLine},
           ${options.responseFormat === 'detailed' ? 100_000 : 32_768},
